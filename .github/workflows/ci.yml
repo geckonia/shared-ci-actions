@@ -22,6 +22,10 @@ jobs:
           persist-credentials: false
       - name: Lockfile crate-list parser tests
         run: bash lockfile-crates/lockfile-crates-test.sh
+      - name: Narration checker tests
+        run: |
+          python3 -m unittest discover -s narration-check/tests
+          python3 narration-check/scripts/check-narration-comments.py --self-test
       - name: Fixture repository
         id: fixture
         run: |
@@ -77,4 +81,47 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: geckonia/narration-check-action@387ece2f9d7350853886f4648496182912bd582a # v1.0.0
+      - uses: ./narration-check
+
+  narration-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fixture repository
+        id: fixture
+        run: |
+          set -euo pipefail
+          mkdir -p fixture/src fixture/fixtures
+          git -C fixture init -b main -q
+          git -C fixture config user.name Test
+          git -C fixture config user.email test@example.invalid
+          printf '%s\n' '# Fixture' > fixture/README.md
+          git -C fixture add -A
+          git -C fixture commit -q -m base
+          echo "base=$(git -C fixture rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          printf '%s\n' '// Interim shim for now.' 'fn main() {}' > fixture/src/lib.rs
+          printf '\043 Interim shim for now.\n' > fixture/fixtures/upstream.conf
+          printf '%s\n' 'fixtures/upstream.conf' > fixture/.narration-allowlist
+          git -C fixture add -A
+          git -C fixture commit -q -m fixture
+      - name: Action flags the fixture
+        id: flagged
+        continue-on-error: true
+        uses: ./narration-check
+        with:
+          working-directory: fixture
+          base: ${{ steps.fixture.outputs.base }}
+      - name: Fixture run failed
+        env:
+          OUTCOME: ${{ steps.flagged.outcome }}
+        run: test "$OUTCOME" = failure
+      - name: Action with paths and allowlist inputs
+        uses: ./narration-check
+        with:
+          working-directory: fixture
+          base: ${{ steps.fixture.outputs.base }}
+          paths: fixtures
+          allowlist-file: .narration-allowlist
