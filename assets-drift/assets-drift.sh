@@ -226,9 +226,12 @@ fi
 cargo_args+=(--bin "$gen_bin")
 
 if [ "$mode" = "in-place" ]; then
-  rm -rf -- "${asset_dirs[@]}"
+  # The snapshot excludes the asset directories, so it runs
+  # before removal: an entry outside them that cannot be read
+  # fails the run with the committed assets still in place.
   python3 "$script_dir/snapshot-tree.py" before "$snapshot_state" \
     "" "${asset_dirs[@]}"
+  rm -rf -- "${asset_dirs[@]}"
   cargo "${cargo_args[@]}"
   git diff --exit-code -- "${asset_dirs[@]}"
   # Ignored files count: a generated file matching a .gitignore

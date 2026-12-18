@@ -69,6 +69,7 @@ shared repository has no Cargo project for them to check.
   value or missing config file, an invalid `assets-drift` generator, package, feature,
   mode, or asset directory, a symlinked or overlapping asset
   directory, dirty asset directories, an
+  unreadable entry outside the asset directories, an
   `output-dir` overlapping a committed asset directory or
   holding an entry outside the asset directory base names,
   generated output outside the asset directories, a

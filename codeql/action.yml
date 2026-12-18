@@ -19,8 +19,9 @@ inputs:
     description: >-
       Build command for build-mode manual, run between CodeQL init
       and analyze. Required with manual, and a comment-only or
-      no-op-only command fails; rejected with any other build
-      mode.
+      no-op-only command fails, through assignments and wrappers
+      such as env and bash -c alike; rejected with any other
+      build mode. An unrecognized command counts as building.
     required: false
     default: ""
   queries:

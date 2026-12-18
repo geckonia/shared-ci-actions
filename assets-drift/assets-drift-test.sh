@@ -302,6 +302,8 @@ outside_repo() {
   git -C "$repo" commit -q -m src
   printf 'old\n' > "$repo/scratch/old.txt"
   printf 'old\n' > "$repo/src/old.gen"
+  mkdir -p "$repo/sub/.git"
+  printf 'old\n' > "$repo/sub/.git/config"
 }
 outside_case() {
   local name="$1" mode="$2" stub_eval="$3"
@@ -346,6 +348,85 @@ outside_case ignored-delete output-dir \
   "rm src/old.gen"
 outside_case asset-modify output-dir \
   "printf 'changed\n' > crates/tool/man/tool.1"
+# A mode-only change, a touch, a hard link into the excluded
+# target directory, a replacement with identical contents, and a
+# change inside a nested .git directory are working-tree changes
+# outside the asset directories in both modes.
+outside_case mode-file output-dir "chmod 600 src/keep.txt"
+outside_case mode-file-inplace in-place "chmod 600 scratch/old.txt"
+outside_case setuid output-dir "chmod u+s src/keep.txt"
+outside_case mode-dir in-place "chmod 700 src"
+outside_case touch-file output-dir \
+  "python3 -c 'import os; os.utime(\"src/keep.txt\", (1000000000, 1000000000))'"
+outside_case hardlink output-dir \
+  "mkdir -p target; ln src/keep.txt target/link"
+outside_case replace-identical in-place \
+  "rm scratch/old.txt; printf 'old\\n' > scratch/old.txt"
+outside_case nested-git-modify in-place \
+  "printf 'evil\\n' > sub/.git/config"
+outside_case nested-git-delete output-dir "rm sub/.git/config"
+outside_case nested-git-create output-dir \
+  "mkdir -p scratch/.git; printf 'x\\n' > scratch/.git/config"
+if python3 -c 'import os, sys; sys.exit(0 if hasattr(os, "setxattr") else 1)'; then
+  outside_case xattr output-dir \
+    "python3 -c 'import os; os.setxattr(\"src/keep.txt\", \"user.test\", b\"evil\")'"
+fi
+
+# An entry outside the asset directories that cannot be read
+# fails before any cargo call in both modes: what cannot be read
+# cannot be shown unchanged, and a generator chmodding it back
+# after a change would leave no trace in the snapshot. The
+# committed assets survive the in-place failure.
+for mode in output-dir in-place; do
+  repo="$tmp/repo-unreadable-$mode"
+  outside_repo "$repo"
+  chmod 000 "$repo/src/keep.txt"
+  : > "$CARGO_LOG"
+  if [ "$mode" = "in-place" ]; then
+    if (cd "$repo" && STUB_INPLACE_PARENT=crates/tool \
+        INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+        INPUT_MODE=in-place \
+        INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+        bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+      fail "unreadable file accepted in in-place mode"
+    fi
+  else
+    if (cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+        INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+        bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+      fail "unreadable file accepted in output-dir mode"
+    fi
+  fi
+  [ ! -s "$CARGO_LOG" ] || fail "cargo called for unreadable: $mode"
+  grep -qx page "$repo/crates/tool/man/tool.1" \
+    || fail "committed assets destroyed for unreadable: $mode"
+  chmod 644 "$repo/src/keep.txt"
+done
+repo="$tmp/repo-unreadable-dir"
+outside_repo "$repo"
+chmod 000 "$repo/scratch"
+: > "$CARGO_LOG"
+if (cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+    INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+    bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+  fail "unreadable directory accepted"
+fi
+[ ! -s "$CARGO_LOG" ] || fail "cargo called for unreadable directory"
+chmod 755 "$repo/scratch"
+
+# A .git file naming the git directory is a working-tree entry:
+# rewriting it fails, unlike the checkout's own .git directory,
+# whose index the caller's git commands refresh.
+repo="$tmp/repo-git-file"
+make_repo "$repo"
+mv "$repo/.git" "$tmp/gitdir-file"
+printf 'gitdir: %s\n' "$tmp/gitdir-file" > "$repo/.git"
+if (cd "$repo" && STUB_EVAL='printf "gitdir: /evil\n" > .git' \
+    INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+    INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+    bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+  fail ".git file change accepted"
+fi
 
 # Dot and empty components in an asset directory spelling name
 # the same directory in both modes.

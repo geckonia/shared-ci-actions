@@ -51,59 +51,15 @@ case " $supported " in
 esac
 # A whitespace-only, comment-only, or no-op-only command builds
 # nothing between init and analyze, the same as no command. The
-# command splits on shell separators; a segment that only prints,
-# sets shell state, or exits is not a build segment, and a
-# command with no build segment fails. A build segment beside
-# no-op segments is a build command.
-build_segments=$(printf '%s' "$build_command" | tr '\r\n' ';;' \
-  | sed -e 's/&&/;/g' -e 's/||/;/g' -e 's/[|&]/;/g')
-builds=0
-saved_ifs=$IFS
-IFS=';'
-set -f
-# The unquoted expansion is the segment split itself.
-# shellcheck disable=SC2206
-segments=($build_segments)
-set +f
-IFS=$saved_ifs
-for segment in ${segments[@]+"${segments[@]}"}; do
-  segment="${segment#"${segment%%[![:space:]]*}"}"
-  segment="${segment%"${segment##*[![:space:]]}"}"
-  case "$segment" in
-    '#'*) segment="" ;;
-    *' #'*) segment="${segment%%' #'*}" ;;
-  esac
-  segment="${segment#"${segment%%[![:space:]]*}"}"
-  segment="${segment%"${segment##*[![:space:]]}"}"
-  while true; do
-    case "$segment" in
-      '('*|'{'*|'!'*)
-        segment="${segment#?}"
-        segment="${segment#"${segment%%[![:space:]]*}"}"
-        ;;
-      *')'|*'}')
-        segment="${segment%?}"
-        segment="${segment%"${segment##*[![:space:]]}"}"
-        ;;
-      'command '*|'builtin '*|'exec '*)
-        segment="${segment#* }"
-        segment="${segment#"${segment%%[![:space:]]*}"}"
-        ;;
-      *) break ;;
-    esac
-  done
-  case "$segment" in
-    ""|:|true|false|exit|exit\ *|return|return\ *|echo|echo\ *|\
-printf|printf\ *|pwd|cd|cd\ *|export\ *|set|set\ *|unset\ *|\
-umask\ *|shift|shift\ *) ;;
-    *)
-      if ! [[ "$segment" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$ ]]; then
-        builds=1
-      fi
-      ;;
-  esac
-done
-if [ "$build_mode" = "manual" ] && [ "$builds" -eq 0 ]; then
+# helper beside this script resolves shell separators outside
+# quotes, comments, and heredoc bodies, assignments, wrappers
+# such as env and bash -c, and segments that only print, set
+# shell state, wait, or exit; a command with no segment that
+# builds fails. An unrecognized command counts as building, so a
+# custom build script or tool passes.
+script_dir=$(cd "$(dirname "$0")" && pwd)
+if [ "$build_mode" = "manual" ] \
+    && ! python3 "$script_dir/check-build-command.py"; then
   echo "build-mode manual needs a build-command input that builds: the build runs between CodeQL init and analyze" >&2
   exit 2
 fi
