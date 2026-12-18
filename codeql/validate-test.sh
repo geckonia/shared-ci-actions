@@ -48,6 +48,18 @@ invalid c-cpp manual "" true "   "
 invalid c-cpp manual "" true " 	 "
 invalid c-cpp autobuild "" true "   "
 valid c-cpp manual "" true " make -j4 "
+# A comment-only or no-op-only command builds nothing.
+invalid c-cpp manual "" true "# make"
+invalid c-cpp manual "" true ":"
+invalid c-cpp manual "" true "true"
+invalid c-cpp manual "" true "true # build"
+invalid c-cpp manual "" true ":; true"
+invalid c-cpp manual "" true "(true)"
+invalid c-cpp manual "" true "exit 0"
+invalid c-cpp manual "" true "echo building"
+valid c-cpp manual "" true "true && make -j4"
+valid c-cpp manual "" true "# build
+make -j4"
 invalid c-cpp autobuild "" true "make"
 invalid c-cpp none "" true "make"
 # Malformed queries and category.

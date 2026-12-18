@@ -16,7 +16,8 @@ inputs:
   deny-args:
     description: >-
       cargo-deny check categories for the deny check: "check", or
-      "check" plus any of advisories, bans, licenses, sources, for
+      "check" plus any of advisories, bans, licenses, sources, or
+      "check all" standing alone, for
       example "check advisories" for an advisories-only run. Options
       are not accepted. Feature selection stays with deny.toml; no
       --all-features is added.

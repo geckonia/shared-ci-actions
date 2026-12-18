@@ -23,7 +23,7 @@ inputs:
     default: ""
   allow-licenses:
     description: >-
-      Comma-separated SPDX license allow list, mirroring the
+      Comma-separated SPDX license expressions, mirroring the
       consuming repository deny.toml. Empty allows every license
       unless the config file restricts them.
     required: false

@@ -85,17 +85,23 @@ for check in "${requested[@]}"; do
   fi
 done
 
-cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-case "$cargo_home" in
-  /*) ;;
-  *) cargo_home="$PWD/$cargo_home" ;;
-esac
 # The .exe suffix is the Windows installed name. On another OS a
 # stale .exe in CARGO_HOME/bin is not the installed tool and
 # running it would replace the check.
 tool_suffix=""
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) tool_suffix=".exe" ;;
+esac
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+if [ -n "$tool_suffix" ]; then
+  # A Windows CARGO_HOME spells its separators with backslashes
+  # and its root as a drive or UNC share: C:\Users\...\.cargo is
+  # absolute, not a relative path under the working directory.
+  cargo_home="${cargo_home//\\//}"
+fi
+case "$cargo_home" in
+  /*|[A-Za-z]:*) ;;
+  *) cargo_home="$PWD/$cargo_home" ;;
 esac
 tool_path() {
   printf '%s\n' "$cargo_home/bin/$1$tool_suffix"

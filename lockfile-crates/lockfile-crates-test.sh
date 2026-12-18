@@ -345,6 +345,22 @@ for spec in "INPUT_BASE=--output=/tmp/x" "INPUT_BASE=missing-ref" \
   fi
 done
 
+# An output naming the lockfile through a symlinked parent, a
+# dot-segment parent, or a symlink to the lockfile itself fails,
+# and the lockfile survives.
+ln -s . "$repo/link"
+mkdir -p "$repo/sub"
+ln -s Cargo.lock "$repo/lock-link"
+for output in link/Cargo.lock sub/../Cargo.lock ./Cargo.lock \
+    lock-link; do
+  if (cd "$repo" && INPUT_BASE="$base" INPUT_OUTPUT="$output" \
+      bash "$SCRIPT_FILE") > /dev/null 2>&1; then
+    script_fail "output over the lockfile accepted: $output"
+  fi
+  grep -qx 'name = "zzz"' "$repo/Cargo.lock" \
+    || script_fail "lockfile overwritten through: $output"
+done
+
 # No Cargo.lock at the base or HEAD fails instead of writing an
 # empty list.
 repo="${TMP}/repo-nolock"
