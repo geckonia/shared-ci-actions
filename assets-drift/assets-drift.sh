@@ -4,24 +4,33 @@
 #
 # output-dir mode: the generator takes an output directory argument
 # and writes each asset directory under its base name there; each
-# committed directory diffs against the generated one, so an asset
-# the generator stops emitting and one it adds both fail.
+# committed directory compares against the generated one (paths,
+# file types, modes, symlink targets, contents), so an asset the
+# generator stops emitting and one it adds both fail.
 # in-place mode: the asset directories are removed first, the
-# generator runs with no argument and rewrites them, and a git diff
-# or untracked file in them fails. Removal first makes an asset the
-# generator no longer emits surface as a deletion.
+# generator runs with no argument and rewrites them, and a git
+# diff or an untracked or ignored file in them fails. Removal
+# first makes an asset the generator no longer emits surface as a
+# deletion.
+#
+# The asset directories must be clean in git in both modes: a
+# dirty committed asset compares against the working tree, not
+# against what is committed, and in-place removal would destroy
+# the uncommitted edit. `cargo run` is a built-in command, so a
+# repository cargo alias cannot shadow it.
 set -euo pipefail
 
+script_dir=$(cd "$(dirname "$0")" && pwd)
 gen_bin="${INPUT_GEN_BIN:-}"
 package="${INPUT_PACKAGE:-}"
-mode="${INPUT_MODE:-output-dir}"
+mode="${INPUT_MODE-output-dir}"
 output_dir="${INPUT_OUTPUT_DIR:-}"
 
-if ! [[ "$gen_bin" =~ ^[A-Za-z0-9_-]+$ ]]; then
+if ! [[ "$gen_bin" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
   echo "invalid gen-bin input: $gen_bin" >&2
   exit 2
 fi
-if [ -n "$package" ] && ! [[ "$package" =~ ^[A-Za-z0-9_-]+$ ]]; then
+if [ -n "$package" ] && ! [[ "$package" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; then
   echo "invalid package input: $package" >&2
   exit 2
 fi
@@ -40,19 +49,38 @@ fi
 features_input=$(printf '%s' "${INPUT_FEATURES:-}" | tr ',\n\t' '   ')
 read -r -a features <<< "$features_input"
 for feature in ${features[@]+"${features[@]}"}; do
-  if ! [[ "$feature" =~ ^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)?$ ]]; then
+  if ! [[ "$feature" =~ ^[A-Za-z0-9][A-Za-z0-9_+.-]*(\?/[A-Za-z0-9][A-Za-z0-9_+.-]*|[/:][A-Za-z0-9][A-Za-z0-9_+.-]*)?$ ]]; then
     echo "invalid features input entry: $feature" >&2
     exit 2
   fi
 done
 
-dirs_input=$(printf '%s' "${INPUT_ASSET_DIRS:-}" | tr ',\n\t' '   ')
-read -r -a asset_dirs <<< "$dirs_input"
+# Asset directories are space-separated, or one per line when the
+# input contains a newline; the line form names directories with
+# spaces in their names.
+dirs_input="${INPUT_ASSET_DIRS:-}"
+asset_dirs=()
+case "$dirs_input" in
+  *$'\n'*)
+    while IFS= read -r line; do
+      line="${line%$'\r'}"
+      line="${line#"${line%%[![:space:]]*}"}"
+      line="${line%"${line##*[![:space:]]}"}"
+      if [ -n "$line" ]; then
+        asset_dirs+=("$line")
+      fi
+    done <<< "$dirs_input"
+    ;;
+  *)
+    normalized=$(printf '%s' "$dirs_input" | tr ',\t' '  ')
+    read -r -a asset_dirs <<< "$normalized"
+    ;;
+esac
 if [ "${#asset_dirs[@]}" -eq 0 ]; then
   echo "asset-dirs input is empty" >&2
   exit 2
 fi
-declare -A base_names=()
+base_names=" "
 for dir in "${asset_dirs[@]}"; do
   case "$dir" in
     /*|.|..|../*|*/..|*/../*)
@@ -65,12 +93,31 @@ for dir in "${asset_dirs[@]}"; do
     exit 2
   fi
   base_name=$(basename "$dir")
-  if [ -n "${base_names[$base_name]:-}" ]; then
-    echo "asset-dirs entries share a base name: $base_name" >&2
+  case "$base_names" in
+    *" $base_name "*)
+      echo "asset-dirs entries share a base name: $base_name" >&2
+      exit 2
+      ;;
+  esac
+  base_names="$base_names$base_name "
+done
+
+in_git=0
+if git rev-parse --git-dir > /dev/null 2>&1; then
+  in_git=1
+fi
+if [ "$mode" = "in-place" ] && [ "$in_git" -eq 0 ]; then
+  echo "in-place mode needs a git checkout: $PWD" >&2
+  exit 2
+fi
+if [ "$in_git" -eq 1 ]; then
+  dirty=$(git status --porcelain --ignored=matching -- "${asset_dirs[@]}")
+  if [ -n "$dirty" ]; then
+    echo "asset directories are not clean in git:" >&2
+    echo "$dirty" >&2
     exit 2
   fi
-  base_names[$base_name]=1
-done
+fi
 
 cargo_args=(run --locked)
 if [ -n "$package" ]; then
@@ -85,7 +132,9 @@ if [ "$mode" = "in-place" ]; then
   rm -rf -- "${asset_dirs[@]}"
   cargo "${cargo_args[@]}"
   git diff --exit-code -- "${asset_dirs[@]}"
-  untracked=$(git status --porcelain -- "${asset_dirs[@]}")
+  # Ignored files count: a generated file matching a .gitignore
+  # pattern is still an uncommitted asset.
+  untracked=$(git status --porcelain --ignored=matching -- "${asset_dirs[@]}")
   if [ -n "$untracked" ]; then
     echo "untracked generated assets:" >&2
     echo "$untracked" >&2
@@ -97,22 +146,33 @@ fi
 if [ -z "$output_dir" ]; then
   output_dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/assets-drift.XXXXXX")
 fi
-case "$output_dir" in
-  /|.)
-    echo "invalid output-dir input: $output_dir" >&2
-    exit 2
-    ;;
-esac
-for dir in "${asset_dirs[@]}"; do
-  case "$output_dir" in
-    "$dir"|"$dir"/*)
-      echo "output-dir input is inside a committed asset directory: $output_dir" >&2
-      exit 2
-      ;;
-  esac
-done
+if [ -e "$output_dir" ] && [ ! -d "$output_dir" ]; then
+  echo "output-dir input does not name a directory: $output_dir" >&2
+  exit 2
+fi
+# The output directory must not overlap a committed asset
+# directory in either direction, through any spelling or symlink:
+# an ancestor output directory makes the generator overwrite the
+# committed assets and compare them against themselves.
+python3 "$script_dir/check-output-dir.py" "$output_dir" "${asset_dirs[@]}"
 mkdir -p "$output_dir"
-cargo "${cargo_args[@]}" -- "$output_dir"
+# A supplied output directory can hold a previous run's assets.
+# The generated subdirectories start empty, so an asset the
+# generator stops emitting cannot pass from the stale copy.
 for dir in "${asset_dirs[@]}"; do
-  diff -r "$dir" "$output_dir/$(basename "$dir")"
+  rm -rf -- "${output_dir:?}/$(basename "$dir")"
 done
+cargo "${cargo_args[@]}" -- "$output_dir"
+status=0
+for dir in "${asset_dirs[@]}"; do
+  generated="$output_dir/$(basename "$dir")"
+  if [ ! -d "$generated" ]; then
+    echo "generator did not write asset directory: $generated" >&2
+    status=1
+    continue
+  fi
+  if ! python3 "$script_dir/compare-trees.py" "$dir" "$generated"; then
+    status=1
+  fi
+done
+exit "$status"

@@ -7,13 +7,27 @@ inputs:
     description: CodeQL language to analyze, for example rust or actions.
     required: true
   build-mode:
-    description: "CodeQL build mode: none, autobuild, or manual."
+    description: >-
+      CodeQL build mode: none, autobuild, or manual. The pair must
+      be one CodeQL supports: none for actions,
+      javascript-typescript, python, ruby, and rust; autobuild or
+      manual for go and swift; any of the three for c-cpp, csharp,
+      and java-kotlin.
     required: false
     default: none
+  build-command:
+    description: >-
+      Build command for build-mode manual, run between CodeQL init
+      and analyze. Required with manual; rejected with any other
+      build mode.
+    required: false
+    default: ""
   queries:
     description: >-
-      Query suite passed to CodeQL init. Empty uses the CodeQL
-      default suite.
+      Query suites passed to CodeQL init, comma-separated. A
+      non-empty value replaces the config-file queries; prefix
+      with + to add to them. Empty uses the config-file queries or
+      the CodeQL default suite.
     required: false
     default: security-and-quality
   category:
@@ -23,7 +37,10 @@ inputs:
     required: false
     default: ""
   upload:
-    description: Upload the SARIF results to code scanning.
+    description: >-
+      Upload the SARIF results to code scanning: true, false, or
+      failure-only. With false the results are not uploaded and
+      findings do not gate the job.
     required: false
     default: "true"
 runs:
@@ -34,20 +51,28 @@ runs:
       env:
         INPUT_LANGUAGE: ${{ inputs.language }}
         INPUT_BUILD_MODE: ${{ inputs.build-mode }}
+        INPUT_BUILD_COMMAND: ${{ inputs.build-command }}
         INPUT_QUERIES: ${{ inputs.queries }}
+        INPUT_CATEGORY: ${{ inputs.category }}
         INPUT_UPLOAD: ${{ inputs.upload }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
         bash "$action_path/validate.sh"
     - name: Initialize CodeQL
-      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         languages: ${{ inputs.language }}
         build-mode: ${{ inputs.build-mode }}
         queries: ${{ inputs.queries }}
+    - name: Build for CodeQL
+      if: inputs.build-mode == 'manual'
+      shell: bash
+      env:
+        INPUT_BUILD_COMMAND: ${{ inputs.build-command }}
+      run: bash -euo pipefail -c "$INPUT_BUILD_COMMAND"
     - name: Perform CodeQL Analysis
-      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         category: ${{ inputs.category || format('/language:{0}', inputs.language) }}
         upload: ${{ inputs.upload }}

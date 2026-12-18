@@ -27,16 +27,19 @@ inputs:
   mode:
     description: >-
       output-dir passes an output directory argument to the
-      generator and diffs each asset directory against it.
-      in-place removes the asset directories, runs the generator
-      with no argument, and fails on a git diff or untracked files
-      in them.
+      generator and compares each asset directory against it,
+      contents and executable bits included. in-place removes the
+      asset directories, runs the generator with no argument, and
+      fails on a git diff or untracked or ignored files in them.
+      The asset directories must be clean in git in both modes.
     required: false
     default: output-dir
   output-dir:
     description: >-
       Output directory for output-dir mode. Empty uses a fresh
-      directory under the runner temp directory.
+      directory under the runner temp directory. A supplied
+      directory must not overlap a committed asset directory;
+      its generated subdirectories start empty.
     required: false
     default: ""
   working-directory:
