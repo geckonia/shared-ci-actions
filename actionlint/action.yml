@@ -6,8 +6,9 @@ inputs:
   shellcheck-globs:
     description: >-
       Space-separated shell globs naming the scripts shellcheck
-      checks. A glob with no match contributes no file; no matched
-      file at all fails the step. Empty skips the shellcheck step.
+      checks, whole-file. Every glob must match at least one file:
+      an emptied directory fails the step instead of passing
+      without checking anything. Empty skips the shellcheck step.
     required: false
     default: "scripts/*.sh .github/workflows/*.sh"
   working-directory:
@@ -27,10 +28,11 @@ runs:
         ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 # linux_amd64
       run: |
         set -euo pipefail
-        curl -sSfL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o /tmp/actionlint.tar.gz
-        echo "${ACTIONLINT_SHA256}  /tmp/actionlint.tar.gz" | sha256sum -c -
-        tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
-        /tmp/actionlint -version
+        cd "${RUNNER_TEMP:-/tmp}"
+        curl -fsSL --retry 3 -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+        echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c -
+        tar -xzf actionlint.tar.gz actionlint
+        ./actionlint -version
     - name: Assert shellcheck present
       # actionlint drops a rule whose external tool is missing and
       # still exits 0.
@@ -39,7 +41,7 @@ runs:
     - name: actionlint
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      run: /tmp/actionlint -color
+      run: '"${RUNNER_TEMP:-/tmp}/actionlint" -color'
     - name: shellcheck scripts
       if: inputs.shellcheck-globs != ''
       shell: bash
@@ -54,12 +56,12 @@ runs:
           # The unquoted expansion is the glob itself.
           # shellcheck disable=SC2206
           matches=($pattern)
-          files+=(${matches[@]+"${matches[@]}"})
+          if [ "${#matches[@]}" -eq 0 ]; then
+            echo "shellcheck-globs entry matched no file: $pattern" >&2
+            exit 1
+          fi
+          files+=("${matches[@]}")
         done
-        if [ "${#files[@]}" -eq 0 ]; then
-          echo "shellcheck-globs matched no file: $INPUT_SHELLCHECK_GLOBS" >&2
-          exit 1
-        fi
         shellcheck "${files[@]}"
 branding:
   icon: check-circle
