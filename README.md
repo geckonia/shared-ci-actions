@@ -371,6 +371,46 @@ keeps the schedule.
           token: ${{ github.token }}
 ```
 
+### `post-release-bump`
+
+Opens the post-release development bump PR: computes the next
+patch (or takes `next`), skips a pre-release or a main that already
+moved past the released version, runs the consuming repository
+`bump-command` with `NEXT` and `RELEASED` in the environment,
+stages only `paths` (exact paths or directories,
+relative to the checkout root), fails on any change outside `allowed` (or the
+paths themselves), pushes `release/bump-<next>`, and opens the PR
+with rebase auto-merge. The version surfaces stay repository-owned:
+each repository bump script rewrites its own manifest, lockfile,
+generated assets, and packaging files.
+
+`token` must be a fine-grained PAT with `contents:write` and
+`pull-requests:write`. Events a PAT creates trigger workflows, so
+CI runs on the bump PR; events the workflow `GITHUB_TOKEN` creates
+start no workflows, and an installation token (`ghs_`) is rejected
+instead of opening a PR that sits without CI. The calling job
+checks out the base branch with full history and
+`persist-credentials: false`, installs its toolchain, and grants
+`contents: read`: every write authenticates with the PAT. A re-run
+reuses the pushed branch and open PR.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/post-release-bump@<full-commit-sha> # v1.3.0
+        with:
+          token: ${{ secrets.LOCKFILE_REFRESH_PAT }}
+          released: ${{ needs.check-version.outputs.version }}
+          paths: |
+            Cargo.toml
+            Cargo.lock
+            man
+            packaging/obs/_service
+          allowed: |
+            ^Cargo\.toml$
+            ^Cargo\.lock$
+            ^man/[^/]*\.1$
+            ^packaging/obs/_service$
+```
+
 ## Inputs
 
 | Action | Input | Default | Meaning |
@@ -426,6 +466,18 @@ keeps the schedule.
 | `toolchain-pin` | `upstream-repository` | `dtolnay/rust-toolchain` | Repository holding the pinned action. |
 | `toolchain-pin` | `token` | empty | Token for the GitHub API lookup. |
 | `toolchain-pin` | `working-directory` | `.` | Directory holding the workflow files. |
+| `post-release-bump` | `token` | required | Fine-grained PAT with contents and pull-requests write. Installation tokens are rejected. |
+| `post-release-bump` | `released` | required | Released bare `X.Y.Z`. A pre-release suffix skips. |
+| `post-release-bump` | `next` | empty | Next version. Empty computes the next patch. |
+| `post-release-bump` | `bump-command` | `bash scripts/bump-version.sh "$NEXT"` | Repository bump command, with `NEXT` and `RELEASED` set. |
+| `post-release-bump` | `manifest` | `Cargo.toml` | Manifest holding the current package or workspace version. |
+| `post-release-bump` | `paths` | `Cargo.toml`, `Cargo.lock`, `man` | Newline-separated pathspecs to stage. |
+| `post-release-bump` | `allowed` | empty | Newline-separated path regexes. Empty derives them from `paths`. |
+| `post-release-bump` | `base` | `main` | Bump PR base branch. |
+| `post-release-bump` | `branch-prefix` | `release/bump-` | Bump branch prefix. |
+| `post-release-bump` | `title` / `body` | empty | PR title and body. Empty derives both. |
+| `post-release-bump` | `auto-merge` | `true` | Enable rebase auto-merge: `true` or `false`. |
+| `post-release-bump` | `working-directory` | `.` | Directory holding the checkout. |
 
 ## Permissions
 
@@ -438,6 +490,7 @@ cannot request permissions themselves.
 | `codeql` | `security-events: write`, `contents: read`, `actions: read` for a private repository |
 | `dependency-review` | `contents: read`, plus `pull-requests: write` when the summary comment is on; the repository dependency graph must be enabled |
 | `debug-rerun` | `actions: write` |
+| `post-release-bump` | `contents: read`; writes use the PAT input |
 | `toolchain-pin` | `contents: read` when the token reads a private upstream repository; a public upstream needs no permission |
 
 ## Portability
@@ -445,8 +498,8 @@ cannot request permissions themselves.
 The scripts run under bash and use the Python 3 standard
 library, with one exception: `toolchain-pin` parses workflow
 YAML with PyYAML, which `python3` on the runner must import, and
-fails when it cannot. `read-rust-version` needs Python 3.11 or
-newer for `tomllib`. No GNU-only grep or date flags and no bash
+fails when it cannot. `read-rust-version` and `post-release-bump` need
+Python 3.11 or newer for `tomllib`. No GNU-only grep or date flags and no bash
 4 associative arrays, so the scripts run on macOS runners with
 bash 3.2; a recursive `**` component glob in `toolchain-pin`
 `files` or `actionlint` `shellcheck-globs` needs bash 4 globstar

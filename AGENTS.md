@@ -3,8 +3,8 @@
 Composite GitHub Actions shared by the Geckonia repositories:
 `actionlint/`, `typos/`, `lockfile-crates/`, `narration-check/`,
 `read-rust-version/`, `freshness/`, `codeql/`,
-`dependency-review/`, `assets-drift/`, `debug-rerun/`, and
-`toolchain-pin/`. Every action is a composite action: the calling
+`dependency-review/`, `assets-drift/`, `debug-rerun/`, `toolchain-pin/`, and
+`post-release-bump/`. Every action is a composite action: the calling
 repository keeps its workflow triggers, job names, permissions,
 matrix, and concurrency, so required status checks keep their
 names and a `workflow_run` or schedule trigger stays where GitHub
@@ -27,6 +27,7 @@ bash dependency-review/validate-test.sh
 bash assets-drift/assets-drift-test.sh
 bash debug-rerun/debug-rerun-test.sh
 bash toolchain-pin/toolchain-pin-test.sh
+bash post-release-bump/post-release-bump-test.sh
 python3 -m unittest discover -s narration-check/tests
 python3 -m unittest discover -s read-rust-version
 python3 narration-check/scripts/check-narration-comments.py --self-test
@@ -81,7 +82,11 @@ shared repository has no Cargo project for them to check.
   step `uses:` value, a ref-less dtolnay uses value, a non-SHA
   pin, more than one pin, or a future-dated pin exit non-zero.
   `toolchain-pin` parses workflow YAML with PyYAML and exits non-zero when
-  `python3` cannot import it. Empty `dependency-review`
+  `python3` cannot import it. An empty or installation-token
+  `post-release-bump` token, a non-bare released or next version,
+  a dirty checkout, a bump changing nothing, and a change outside
+  the allowed paths exit non-zero; a pre-release or an
+  already-moved main is a no-op success. Empty `dependency-review`
   severity and comment inputs are valid: they leave the config
   file, or the upstream default, in force. A guarded
   `debug-rerun` run (other conclusion, later attempt, itself) is
