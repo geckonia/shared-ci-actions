@@ -156,8 +156,8 @@ diff --git a/Cargo.lock b/Cargo.lock
 EOF
 check "no package change" "${TMP}/empty.diff" ""
 
-# Only a checksum changes inside a package block: the crate list
-# is unchanged, so the parser emits nothing.
+# Only a checksum changes inside a package block: the package
+# reports as changed, so a lockfile change lists a line.
 cat > "${TMP}/checksum.diff" <<'EOF'
 diff --git a/Cargo.lock b/Cargo.lock
 --- a/Cargo.lock
@@ -170,7 +170,7 @@ diff --git a/Cargo.lock b/Cargo.lock
 -checksum = "aaa"
 +checksum = "bbb"
 EOF
-check "checksum-only change" "${TMP}/checksum.diff" ""
+check "checksum-only change" "${TMP}/checksum.diff" "- foo 1.0.0 (changed)"
 
 # A package removed and another added in the same place diffs as
 # one block with a changed name line. Equal versions: the swap
@@ -215,6 +215,81 @@ diff --git a/Cargo.lock b/Cargo.lock
 EOF
 check "adjacent swap, different versions" "${TMP}/swap-diff.diff" "- sss 1.0.0 (removed)
 - ttt 2.0.0 (new)"
+
+# Only a source or a dependencies entry changes: the package
+# reports as changed at its unchanged version.
+cat > "${TMP}/source.diff" <<'EOF'
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -500,7 +500,7 @@
+ [[package]]
+ name = "foo"
+ version = "1.0.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
++source = "git+https://example.invalid/foo#abc"
+ checksum = "aaa"
+EOF
+check "source-only change" "${TMP}/source.diff" "- foo 1.0.0 (changed)"
+
+cat > "${TMP}/deps.diff" <<'EOF'
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -500,7 +500,7 @@
+ [[package]]
+ name = "foo"
+ version = "1.0.0"
+ dependencies = [
+- "bar",
++ "baz",
+ ]
+EOF
+check "dependencies-only change" "${TMP}/deps.diff" "- foo 1.0.0 (changed)"
+
+# A checksum change in the top-level metadata names no package.
+cat > "${TMP}/metadata.diff" <<'EOF'
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -900,3 +900,3 @@
+ [metadata]
+-"checksum foo 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)" = "aaa"
++"checksum foo 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)" = "bbb"
+EOF
+check "metadata checksum change" "${TMP}/metadata.diff" ""
+
+# A CRLF lockfile diff parses to clean lines with no carriage
+# returns or stray quotes.
+printf '%s\r\n' \
+  'diff --git a/Cargo.lock b/Cargo.lock' \
+  '@@ -1,5 +1,5 @@' \
+  ' [[package]]' \
+  ' name = "foo"' \
+  '-version = "1.0.0"' \
+  '+version = "1.1.0"' \
+  ' [[package]]' \
+  ' name = "bar"' \
+  ' version = "2.0.0"' \
+  > "${TMP}/crlf.diff"
+check "CRLF lockfile" "${TMP}/crlf.diff" "- foo 1.0.0 -> 1.1.0"
+
+# An added blank line between blocks changes no package.
+cat > "${TMP}/blank.diff" <<'EOF'
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -500,7 +500,8 @@
+ [[package]]
+ name = "foo"
+ version = "1.0.0"
+ checksum = "aaa"
++
+ [[package]]
+ name = "bar"
+ version = "2.0.0"
+EOF
+check "added blank line" "${TMP}/blank.diff" ""
 
 # Script-level checks against real repositories.
 make_lock_repo() {
@@ -312,6 +387,16 @@ if (cd "$repo" && INPUT_BASE=HEAD~1 INPUT_OUTPUT=updated.txt \
     || script_fail "deleted lockfile output: $(cat "$repo/updated.txt")"
 else
   script_fail "deleted lockfile run failed"
+fi
+
+# A dash-named output is a path, not an option.
+repo="${TMP}/repo-added"
+if (cd "$repo" && INPUT_BASE=HEAD~1 INPUT_OUTPUT=-updated.txt \
+    bash "$SCRIPT_FILE"); then
+  [ -f "$repo/-updated.txt" ] \
+    || script_fail "dash output not written"
+else
+  script_fail "dash output rejected"
 fi
 
 if [ "${failures}" -ne 0 ]; then

@@ -90,12 +90,15 @@ case "$cargo_home" in
   /*) ;;
   *) cargo_home="$PWD/$cargo_home" ;;
 esac
+# The .exe suffix is the Windows installed name. On another OS a
+# stale .exe in CARGO_HOME/bin is not the installed tool and
+# running it would replace the check.
+tool_suffix=""
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) tool_suffix=".exe" ;;
+esac
 tool_path() {
-  if [ -f "$cargo_home/bin/$1.exe" ]; then
-    printf '%s\n' "$cargo_home/bin/$1.exe"
-  else
-    printf '%s\n' "$cargo_home/bin/$1"
-  fi
+  printf '%s\n' "$cargo_home/bin/$1$tool_suffix"
 }
 
 # One install per tool, so a failure names the tool that failed.

@@ -8,7 +8,9 @@
 #   - <name> <old> -> <new>   (version changed)
 #   - <name> <new> (new)      (package added)
 #   - <name> <old> (removed)  (package dropped)
-# A block with no version change contributes nothing.
+#   - <name> <version> (changed)  (source, checksum, or
+#     dependencies changed at an unchanged version)
+# A block with no change contributes nothing.
 #
 # Old and new name/version are tracked separately. When a package
 # is removed and another added in the same place, git diffs the two
@@ -29,15 +31,21 @@ function flush() {
         printf "- %s %s (new)\n", name, new_ver;
       else if (new_ver == "" && old_ver != "")
         printf "- %s %s (removed)\n", name, old_ver;
+      else if (changed && old_ver != "" && old_ver == new_ver)
+        printf "- %s %s (changed)\n", name, old_ver;
     }
   }
   old_name = ""; new_name = ""; old_ver = ""; new_ver = "";
+  changed = 0;
 }
 function value(line) {
   sub(/^[^"]*"/, "", line);
   sub(/"$/, "", line);
   return line;
 }
+# A CRLF lockfile diffs with carriage returns at line ends; the
+# record parses without one.
+{ sub(/\r$/, "") }
 /^diff / { flush(); next }
 /^@@/ { flush(); next }
 /^[ +-]\[.*\]$/ { flush(); next }
@@ -47,4 +55,9 @@ function value(line) {
 /^-version = "/ { old_ver = value($0); next }
 /^\+version = "/ { new_ver = value($0); next }
 /^ version = "/ { old_ver = value($0); new_ver = old_ver; next }
+# Source, checksum, and dependencies lines: a change here at an
+# unchanged name and version is a changed package. Diff headers
+# for the file itself carry no package name at flush time.
+(/^-/ && !/^--- / && $0 !~ /^- *$/) || \
+  (/^\+/ && !/^\+\+\+ / && $0 !~ /^\+ *$/) { changed = 1 }
 END { flush() }

@@ -171,6 +171,15 @@ class ReadRustVersionTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
 
+    def test_workspace_inheritance_non_bool_fails(self):
+        for value in ("1", "1.0", '"true"'):
+            result, _, _ = self.run_script(
+                "[package]\n"
+                f"rust-version = {{ workspace = {value} }}\n"
+                '[workspace.package]\nrust-version = "1.90.0"\n'
+            )
+            self.assertEqual(result.returncode, 2, value)
+
     def test_non_table_package_fails_without_traceback(self):
         result, _, _ = self.run_script('package = "x"\n')
         self.assertEqual(result.returncode, 2)

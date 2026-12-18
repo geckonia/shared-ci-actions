@@ -105,4 +105,44 @@ if TOOL_FAIL_ON=cargo-audit INPUT_CHECKS="audit" \
   fail "failing cargo-audit accepted"
 fi
 
+# A stale .exe beside the real tool runs nothing on a non-Windows
+# runner: the installed binary is the check.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) ;;
+  *)
+    cat > "$tmp/cargo-home/bin/cargo-audit.exe" <<'STUB'
+#!/usr/bin/env bash
+printf 'cargo-audit.exe\n' >> "$CARGO_LOG"
+STUB
+    chmod +x "$tmp/cargo-home/bin/cargo-audit.exe"
+    : > "$CARGO_LOG"
+    if TOOL_FAIL_ON=cargo-audit INPUT_CHECKS="audit" \
+        bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
+      fail "stale .exe masked a failing cargo-audit"
+    fi
+    if grep -q 'cargo-audit\.exe' "$CARGO_LOG"; then
+      fail ".exe ran on a non-Windows runner"
+    fi
+    rm "$tmp/cargo-home/bin/cargo-audit.exe"
+    ;;
+esac
+
+# On a Windows runner the .exe installed name is the tool.
+cat > "$tmp/bin/uname" <<'STUB'
+#!/usr/bin/env bash
+printf 'MINGW64_NT-10.0\n'
+STUB
+chmod +x "$tmp/bin/uname"
+cat > "$tmp/cargo-home/bin/cargo-audit.exe" <<'STUB'
+#!/usr/bin/env bash
+printf 'cargo-audit.exe %s\n' "$*" >> "$CARGO_LOG"
+STUB
+chmod +x "$tmp/cargo-home/bin/cargo-audit.exe"
+: > "$CARGO_LOG"
+INPUT_CHECKS="audit" bash "$script_dir/freshness.sh" > /dev/null \
+  || fail "Windows .exe tool rejected"
+grep -qx 'cargo-audit.exe audit' "$CARGO_LOG" \
+  || fail "Windows .exe tool not run: $(cat "$CARGO_LOG")"
+rm "$tmp/bin/uname" "$tmp/cargo-home/bin/cargo-audit.exe"
+
 echo "freshness tests passed"
