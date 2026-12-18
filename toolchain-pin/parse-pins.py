@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Print the dtolnay/rust-toolchain refs used by workflow files.
 
-The files parse as YAML with PyYAML: every `uses:` value in the
-parsed structure counts, in flow mapping, quoted-key, folded
-scalar, anchored, and job-level shapes alike. A commented-out pin
-or a mention in a run script is not a uses value and contributes
-nothing. The owner and repository match case-insensitively, as
-GitHub resolves them, and a full-SHA ref prints lowercase, so the
-same SHA in upper and lower case is one pin.
+The files parse as YAML with PyYAML: the `uses:` value of every
+job and every step counts, in flow mapping, quoted-key, folded
+scalar, anchored, and job-level shapes alike, in a workflow
+`jobs:` mapping and in a composite action `runs:` steps list. A
+`uses:` key anywhere else is an input or environment value, not
+an action reference, and contributes nothing; a commented-out pin
+or a mention in a run script contributes nothing either. The
+owner and repository match case-insensitively, as GitHub resolves
+them, and a full-SHA ref prints lowercase, so the same SHA in
+upper and lower case is one pin.
 
-A file that cannot be read as UTF-8 text, is not valid YAML, has
-a duplicate mapping key, or has a non-string uses value exits 2
-naming the file: an unreadable workflow file is unchecked, never
+A file that cannot be read as UTF-8 text, is not valid YAML, is
+nested past the parser recursion limit, has a duplicate mapping
+key, or has a non-string job or step uses value exits 2 naming
+the file: an unreadable workflow file is unchecked, never
 skipped. A dtolnay/rust-toolchain uses value with no ref exits 2:
 it names the default branch, not a pin. PyYAML missing exits 2.
 """
@@ -75,37 +79,45 @@ class PinError(Exception):
     pass
 
 
-def collect(node, refs, seen):
-    # Anchored mappings and sequences are shared objects; walking
-    # each once keeps alias reuse from multiplying the walk, and
-    # a self-referential anchor terminates.
-    if isinstance(node, (dict, list)):
-        if id(node) in seen:
-            return
-        seen.add(id(node))
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if key == "uses":
-                if not isinstance(value, str):
-                    raise PinError(
-                        f"uses value is not a string: {value!r}"
-                    )
-                uses = value.strip()
-                pin = PIN.fullmatch(uses)
-                if pin:
-                    ref = pin.group(1)
-                    if SHA.fullmatch(ref):
-                        ref = ref.lower()
-                    refs.add(ref)
-                elif REPO.fullmatch(uses):
-                    raise PinError(
-                        f"dtolnay/rust-toolchain uses value has "
-                        f"no ref: {uses}"
-                    )
-            collect(value, refs, seen)
-    elif isinstance(node, list):
-        for item in node:
-            collect(item, refs, seen)
+def record_uses(value, refs):
+    if not isinstance(value, str):
+        raise PinError(f"uses value is not a string: {value!r}")
+    uses = value.strip()
+    pin = PIN.fullmatch(uses)
+    if pin:
+        ref = pin.group(1)
+        if SHA.fullmatch(ref):
+            ref = ref.lower()
+        refs.add(ref)
+    elif REPO.fullmatch(uses):
+        raise PinError(
+            f"dtolnay/rust-toolchain uses value has no ref: {uses}"
+        )
+
+
+def collect_steps(steps, refs):
+    if isinstance(steps, list):
+        for step in steps:
+            if isinstance(step, dict) and "uses" in step:
+                record_uses(step["uses"], refs)
+
+
+def collect(document, refs):
+    # Only a job or step uses value names an action. Anchored and
+    # merged job and step mappings arrive here already flattened
+    # by the parser, so their uses values count in place.
+    if not isinstance(document, dict):
+        return
+    jobs = document.get("jobs")
+    if isinstance(jobs, dict):
+        for job in jobs.values():
+            if isinstance(job, dict):
+                if "uses" in job:
+                    record_uses(job["uses"], refs)
+                collect_steps(job.get("steps"), refs)
+    runs = document.get("runs")
+    if isinstance(runs, dict):
+        collect_steps(runs.get("steps"), refs)
 
 
 def main(argv):
@@ -124,9 +136,16 @@ def main(argv):
             print(f"cannot parse workflow file {path}: {error}",
                   file=sys.stderr)
             return 2
+        except RecursionError:
+            print(
+                f"cannot parse workflow file {path}: "
+                "YAML nesting past the parser recursion limit",
+                file=sys.stderr,
+            )
+            return 2
         try:
             for document in documents:
-                collect(document, refs, set())
+                collect(document, refs)
         except PinError as error:
             print(f"{path}: {error}", file=sys.stderr)
             return 2

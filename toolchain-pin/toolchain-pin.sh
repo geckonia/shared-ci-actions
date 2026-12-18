@@ -60,6 +60,28 @@ if ! [[ "$branch" =~ ^[A-Za-z0-9_./-]+$ ]] \
   echo "invalid branch input: $branch" >&2
   exit 2
 fi
+# Every ref component is a name: none begins with a dot and none
+# ends with .lock, in any position, as git check-ref-format reads
+# a branch or tag name.
+branch_rest="$branch"
+while [ -n "$branch_rest" ]; do
+  case "$branch_rest" in
+    */*)
+      branch_component="${branch_rest%%/*}"
+      branch_rest="${branch_rest#*/}"
+      ;;
+    *)
+      branch_component="$branch_rest"
+      branch_rest=""
+      ;;
+  esac
+  case "$branch_component" in
+    ""|.*|*.lock)
+      echo "invalid branch input: $branch" >&2
+      exit 2
+      ;;
+  esac
+done
 owner="${upstream%%/*}"
 repo="${upstream#*/}"
 if [ "$owner" = "$upstream" ] \
@@ -77,8 +99,9 @@ fi
 
 shopt -s nullglob
 # globstar is bash 4; macOS bash 3.2 has no such option and
-# expands ** as *. A recursive pattern there fails instead of
-# matching a narrower file set.
+# expands ** as *. A ** component is the recursive shape; **.yml
+# expands as *.yml under both and is not recursive. A recursive
+# pattern on bash 3.2 fails instead of matching a narrower set.
 globstar=0
 if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
   shopt -s globstar
@@ -86,13 +109,10 @@ if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
 fi
 files=()
 for pattern in "${patterns[@]}"; do
-  if [ "$globstar" -eq 0 ]; then
-    case "$pattern" in
-      *'**'*)
-        echo "files input recursive glob needs bash 4 globstar: $pattern" >&2
-        exit 2
-        ;;
-    esac
+  if [ "$globstar" -eq 0 ] \
+      && [[ "$pattern" =~ (^|/)\*\*+(/|$) ]]; then
+    echo "files input recursive glob needs bash 4 globstar: $pattern" >&2
+    exit 2
   fi
   # The unquoted expansion is the glob itself. IFS is newline-only
   # for the expansion so a pattern naming a file with spaces in
@@ -214,7 +234,7 @@ except Exception:
   if [ -n "$head_sha" ]; then
     echo "pin is older than $max_age_days days; re-pin to the current $branch HEAD $head_sha" >&2
   else
-    echo "pin is older than $max_age_days days; re-pin to the current $branch HEAD" >&2
+    echo "pin is older than $max_age_days days; the current $branch HEAD does not resolve upstream" >&2
   fi
   exit 1
 fi

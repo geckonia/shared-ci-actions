@@ -247,7 +247,7 @@ jobs:
       - name: Fixture workflow
         run: |
           mkdir -p fixture/.github/workflows
-          printf '%s\n' '      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1' > fixture/.github/workflows/test.yml
+          printf '%s\n' 'jobs:' '  test:' '    steps:' '      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1' > fixture/.github/workflows/test.yml
       - uses: ./toolchain-pin
         with:
           working-directory: fixture
@@ -273,8 +273,8 @@ jobs:
           git -C fixture-assets config user.email test@example.invalid
           git -C fixture-assets add -A
           git -C fixture-assets commit -q -m fixture
-          printf '%s\n' '      - uses: dtolnay/rust-toolchain@stable' > fixture-pin/.github/workflows/test.yml
-          printf '%s\n' '      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31' '      - {uses: dtolnay/rust-toolchain@stable}' > fixture-pin-flow/.github/workflows/test.yml
+          printf '%s\n' 'jobs:' '  test:' '    steps:' '      - uses: dtolnay/rust-toolchain@stable' > fixture-pin/.github/workflows/test.yml
+          printf '%s\n' 'jobs:' '  test:' '    steps:' '      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31' '      - {uses: dtolnay/rust-toolchain@stable}' > fixture-pin-flow/.github/workflows/test.yml
           printf '%s\n' '[package]' 'rust-version = "stable"' > fixture-version/Cargo.toml
       - id: actionlint-glob
         continue-on-error: true

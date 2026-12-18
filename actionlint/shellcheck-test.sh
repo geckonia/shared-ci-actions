@@ -47,6 +47,15 @@ INPUT_SHELLCHECK_GLOBS="scripts/with space.sh
 grep -qx "scripts/with space.sh" "$SHELLCHECK_LOG" \
   || fail "space-named file not checked: $(cat "$SHELLCHECK_LOG")"
 
+# A ** that is not a whole path component expands as * under
+# every bash and needs no globstar.
+: > "$SHELLCHECK_LOG"
+INPUT_SHELLCHECK_GLOBS="scripts/**.sh" \
+  bash "$script_dir/shellcheck.sh" \
+  || fail "non-component ** glob rejected"
+grep -qx "scripts/a.sh" "$SHELLCHECK_LOG" \
+  || fail "a.sh not checked by **.sh glob"
+
 # An empty input fails.
 if INPUT_SHELLCHECK_GLOBS="" bash "$script_dir/shellcheck.sh" \
     > /dev/null 2>&1; then
