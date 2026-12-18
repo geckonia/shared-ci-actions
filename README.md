@@ -215,7 +215,12 @@ validated against the modes CodeQL supports: `none` for
 for `c-cpp`, `csharp`, and `java-kotlin`. `build-mode: manual`
 requires a non-empty `build-command`, which runs between init
 and analyze; a whitespace-only, comment-only, or no-op-only
-command (`:`, `true`, and their combinations) fails validation.
+command fails validation. Segments that only print, set shell
+state, wait, or exit are no-ops however they are spelled, through
+assignments and wrappers such as `env`, `timeout`, and `bash -c`
+alike, and a separator inside quotes or a comment starts no
+segment. An unrecognized command counts as building, so a custom
+build script or tool passes.
 The query suite defaults to `security-and-quality` and replaces
 the config-file queries; prefix `queries` with `+` to add to
 them, or set it empty for the config-file queries or the CodeQL
@@ -244,9 +249,13 @@ the summary comment). The license allow list mirrors the
 consuming repository `deny.toml` and stays in the calling
 workflow, as do
 per-package exemptions for dependencies that are never linked
-into a shipped artifact. `fail-on-severity` and
-`comment-summary-in-pr` default to empty: a wrapper default would
-shadow the `config-file` values, so empty leaves the config file
+into a shipped artifact. License entries validate as SPDX
+expressions whose identifiers start and end with a letter or
+digit, and package URLs validate with a single version `@` in
+the final path segment and valid percent-encodings.
+`fail-on-severity` and `comment-summary-in-pr` default to empty:
+a wrapper default would shadow
+the `config-file` values, so empty leaves the config file
 in force, or the upstream defaults (`low` severity, `never`
 comment) when no config file sets them. Set both explicitly, as
 in the example, when no config file carries them.
@@ -280,7 +289,10 @@ names. Generated output outside the asset directories fails in
 both modes: a new entry in the output directory, or a created,
 changed, or deleted tracked, untracked, or ignored file in the
 working tree outside the asset directories, is output nobody
-committed or compared. No component of an asset directory is a
+committed or compared. A mode-only change, a touch, and a change
+inside a nested `.git` count as changes, and an entry outside
+the asset directories that cannot be read fails the run before
+the generator starts. No component of an asset directory is a
 symlink, and a spelling with dot or empty components (`./man`,
 `man/`) names the same directory as the plain spelling.
 In `in-place` mode the asset directories are removed, the

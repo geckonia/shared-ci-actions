@@ -4,11 +4,17 @@
 License entries are SPDX license expressions: license identifiers
 and LicenseRef and DocumentRef forms joined by AND and OR, with
 WITH naming an exception, parentheses grouping, and a trailing +
-on a license identifier. An unbalanced parenthesis or a trailing
-operator is not an expression and fails. Package URL entries are
-pkg:type/name values with an optional version, qualifiers, and
-subpath; a version or qualifier value may hold a colon, as in a
-docker sha256 digest or a repository_url qualifier.
+on a license identifier. An identifier starts and ends with a
+letter or digit, with single dots or dashes between groups, so
+LicenseRef- and MIT. are not identifiers. An unbalanced
+parenthesis or a trailing operator is not an expression and
+fails. Package URL entries are pkg:type/name values with an
+optional version, qualifiers, and subpath; a version or qualifier
+value may hold a colon, as in a docker sha256 digest or a
+repository_url qualifier. The version separator is the single @
+in the final path segment, an @ elsewhere starts a scope segment
+such as an npm @scope, and every percent sign starts a valid
+percent-encoding.
 """
 
 import os
@@ -16,18 +22,27 @@ import re
 import sys
 
 IDENTIFIER = re.compile(r"[A-Za-z0-9.:-]+")
-LICENSE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*")
-EXCEPTION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*")
-IDSTRING = r"[A-Za-z0-9.-]+"
+IDSTRING = r"[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*"
+LICENSE_ID = re.compile(IDSTRING)
+EXCEPTION_ID = re.compile(IDSTRING)
 LICENSE_REF = re.compile(rf"LicenseRef-{IDSTRING}")
 DOCUMENT_REF = re.compile(
     rf"DocumentRef-{IDSTRING}:LicenseRef-{IDSTRING}"
 )
-PURL_TYPE = re.compile(r"[A-Za-z][A-Za-z0-9.+-]*")
+PURL_TYPE = re.compile(
+    r"[A-Za-z](?:[A-Za-z0-9]|[.+-](?=[A-Za-z0-9]))*"
+)
 PURL_SEGMENT = re.compile(r"[A-Za-z0-9._~%@+:-]+")
-PURL_VERSION = re.compile(r"[A-Za-z0-9._~%+:-]+")
-QUALIFIER_KEY = re.compile(r"[A-Za-z][A-Za-z0-9._-]*")
+PURL_UNIT = r"(?:[A-Za-z0-9]|%[0-9A-Fa-f]{2})"
+PURL_VERSION = re.compile(
+    rf"{PURL_UNIT}+(?:[._~+:-]{PURL_UNIT}+)*"
+)
+QUALIFIER_KEY = re.compile(
+    r"[A-Za-z](?:[A-Za-z0-9]|[._-](?=[A-Za-z0-9]))*"
+)
 QUALIFIER_VALUE = re.compile(r"[A-Za-z0-9._~%+:/@=?-]+")
+PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
+ENCODED = re.compile(r"%([0-9A-Fa-f]{2})")
 OPERATORS = ("AND", "OR", "WITH")
 
 
@@ -96,6 +111,10 @@ class Parser:
             if (
                 exception is None
                 or exception in OPERATORS
+                or exception in ("LicenseRef", "DocumentRef")
+                or exception.startswith(
+                    ("LicenseRef-", "DocumentRef-")
+                )
                 or not EXCEPTION_ID.fullmatch(exception)
             ):
                 raise ExpressionError(str(exception))
@@ -118,6 +137,10 @@ class Parser:
             raise ExpressionError(str(token))
         if DOCUMENT_REF.fullmatch(token) or LICENSE_REF.fullmatch(token):
             return False
+        if token in ("LicenseRef", "DocumentRef") or token.startswith(
+            ("LicenseRef-", "DocumentRef-")
+        ):
+            raise ExpressionError(token)
         if not LICENSE_ID.fullmatch(token):
             raise ExpressionError(token)
         if self.peek() == "+":
@@ -137,6 +160,46 @@ def valid_license_expression(entry):
     return True
 
 
+def valid_percent(text):
+    return not PERCENT.search(text)
+
+
+def decoded(segment):
+    return ENCODED.sub(
+        lambda match: chr(int(match.group(1), 16)), segment
+    )
+
+
+def valid_segment(segment, subpath=False):
+    if segment in ("", ".", ".."):
+        return False
+    if decoded(segment) in (".", ".."):
+        return False
+    if not PURL_SEGMENT.fullmatch(segment):
+        return False
+    if not valid_percent(segment):
+        return False
+    if not any(char.isalnum() for char in segment):
+        return False
+    if not subpath:
+        # A colon in a name segment is a tag spelling, not a
+        # package URL name; the version carries the colon.
+        if ":" in segment:
+            return False
+        # An @ in a name segment starts a scope, as in an npm
+        # @scope. Any other @ is a version separator in the
+        # wrong segment, as in a version holding a slash.
+        if "@" in segment and (
+            not segment.startswith("@")
+            or segment.count("@") != 1
+            or not any(
+                char.isalpha() for char in segment[1:]
+            )
+        ):
+            return False
+    return True
+
+
 def valid_purl(entry):
     if any(char.isspace() for char in entry):
         return False
@@ -146,8 +209,7 @@ def valid_purl(entry):
     if "#" in rest:
         rest, subpath = rest.split("#", 1)
         if not subpath or any(
-            segment in ("", ".", "..")
-            or not PURL_SEGMENT.fullmatch(segment)
+            not valid_segment(segment, subpath=True)
             for segment in subpath.split("/")
         ):
             return False
@@ -162,6 +224,8 @@ def valid_purl(entry):
                 not separator
                 or not QUALIFIER_KEY.fullmatch(key)
                 or not QUALIFIER_VALUE.fullmatch(value)
+                or not valid_percent(value)
+                or not any(char.isalnum() for char in value)
                 or key.lower() in keys
             ):
                 return False
@@ -171,17 +235,20 @@ def valid_purl(entry):
     purl_type, path = rest.split("/", 1)
     if not PURL_TYPE.fullmatch(purl_type):
         return False
-    if "@" in path:
-        name, _, version = path.rpartition("@")
-        if "/" not in version:
-            if not name or not PURL_VERSION.fullmatch(version):
-                return False
-            path = name
-    return bool(path) and all(
-        segment not in ("", ".", "..")
-        and PURL_SEGMENT.fullmatch(segment)
-        for segment in path.split("/")
-    )
+    segments = path.split("/")
+    last = segments[-1]
+    if "@" in last and not (
+        last.startswith("@") and last.count("@") == 1
+    ):
+        if last.startswith("@"):
+            name, separator, version = last[1:].partition("@")
+            name = "@" + name if separator else last
+        else:
+            name, _, version = last.partition("@")
+        if not name or not PURL_VERSION.fullmatch(version):
+            return False
+        segments[-1] = name
+    return all(valid_segment(segment) for segment in segments)
 
 
 def entries(value):

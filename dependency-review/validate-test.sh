@@ -63,5 +63,38 @@ invalid high "" "" "MIT; rm -rf"
 invalid high "" "" "" "serde"
 invalid high "" "" "" "pkg:cargo/serde,"
 invalid high "" "" "" "https://example.invalid/serde"
+# An identifier ending in a dot or dash, a bare LicenseRef, a
+# second @ in a version, a slash in a version, and an invalid
+# percent-encoding are shapes the upstream action rejects.
+for license in \
+  "LicenseRef-" "MIT." "MIT-" "MIT--x" "MIT..x" \
+  "LicenseRef-foo." "DocumentRef-x-:LicenseRef-y" \
+  "MIT WITH Foo-" "LicenseRef" "DocumentRef-x" \
+  "LicenseRef-foo+"; do
+  invalid high "" "" "$license"
+done
+for license in \
+  "0BSD" "LicenseRef-foo.bar-1" "DocumentRef-doc-1:LicenseRef-foo" \
+  "GPL-2.0-only WITH Classpath-exception-2.0"; do
+  valid high "" "" "$license"
+done
+for purl in \
+  "pkg:cargo/foo@1.0@2" "pkg:docker/foo@sha256:abc/def" \
+  "pkg:cargo/foo@%zz" "pkg:cargo/%zz" "pkg:cargo/foo@1%2" \
+  "pkg:cargo/foo?arch=%zz" "pkg:cargo/foo#sub/%zz" \
+  "pkg:cargo/foo@1.0/bar" "pkg:cargo/foo@@1" \
+  "pkg:cargo/foo@1.0-" "pkg:cargo/foo@.1" "pkg:cargo/foo@1." \
+  "pkg:cargo/foo@sha256:" "pkg:cargo/foo:bar" \
+  "pkg:cargo/%2e%2e/foo" "pkg:cargo/@1.0"; do
+  invalid high "" "" "" "$purl"
+done
+for purl in \
+  "pkg:npm/%40angular/animation@12.3.1" \
+  "pkg:npm/@angular/animation@12.3.1" \
+  "pkg:cargo/foo@1.0%402" "pkg:cargo/foo@1.0-alpha+001" \
+  "pkg:maven/org.apache.commons/commons-lang3@3.12.0" \
+  "pkg:github/owner/.github"; do
+  valid high "" "" "" "$purl"
+done
 
 echo "dependency-review validate tests passed"
