@@ -40,7 +40,9 @@ runs:
         INPUT_COMMENT_SUMMARY_IN_PR: ${{ inputs.comment-summary-in-pr }}
         INPUT_CONFIG_FILE: ${{ inputs.config-file }}
         ACTION_PATH: ${{ github.action_path }}
-      run: bash "$ACTION_PATH/validate.sh"
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/validate.sh"
     - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
       with:
         fail-on-severity: ${{ inputs.fail-on-severity }}

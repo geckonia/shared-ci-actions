@@ -33,7 +33,13 @@ runs:
         INPUT_MANIFEST: ${{ inputs.manifest }}
         INPUT_EXPORT_RUSTUP_TOOLCHAIN: ${{ inputs.export-rustup-toolchain }}
         ACTION_PATH: ${{ github.action_path }}
-      run: python3 "$ACTION_PATH/read-rust-version.py"
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\\' '/')
+        if python3 --version > /dev/null 2>&1; then
+          python3 "$action_path/read-rust-version.py"
+        else
+          python "$action_path/read-rust-version.py"
+        fi
 branding:
   icon: settings
   color: orange

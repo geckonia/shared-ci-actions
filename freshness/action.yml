@@ -34,7 +34,9 @@ runs:
         INPUT_CHECKS: ${{ inputs.checks }}
         INPUT_DENY_ARGS: ${{ inputs.deny-args }}
         ACTION_PATH: ${{ github.action_path }}
-      run: bash "$ACTION_PATH/freshness.sh"
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/freshness.sh"
 branding:
   icon: refresh-cw
   color: green

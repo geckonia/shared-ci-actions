@@ -46,7 +46,9 @@ runs:
         INPUT_WORKFLOW_NAME: ${{ inputs.workflow-name }}
         INPUT_SELF_NAME: ${{ inputs.self-name }}
         ACTION_PATH: ${{ github.action_path }}
-      run: bash "$ACTION_PATH/debug-rerun.sh"
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/debug-rerun.sh"
 branding:
   icon: rotate-ccw
   color: orange

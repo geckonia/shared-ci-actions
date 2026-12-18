@@ -49,7 +49,9 @@ runs:
         INPUT_UPSTREAM_REPOSITORY: ${{ inputs.upstream-repository }}
         INPUT_TOKEN: ${{ inputs.token }}
         ACTION_PATH: ${{ github.action_path }}
-      run: bash "$ACTION_PATH/toolchain-pin.sh"
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/toolchain-pin.sh"
 branding:
   icon: anchor
   color: red
