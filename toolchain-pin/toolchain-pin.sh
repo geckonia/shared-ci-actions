@@ -75,9 +75,25 @@ if [ -n "${INPUT_TOKEN:-}" ] \
   exit 2
 fi
 
-shopt -s nullglob globstar
+shopt -s nullglob
+# globstar is bash 4; macOS bash 3.2 has no such option and
+# expands ** as *. A recursive pattern there fails instead of
+# matching a narrower file set.
+globstar=0
+if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+  shopt -s globstar
+  globstar=1
+fi
 files=()
 for pattern in "${patterns[@]}"; do
+  if [ "$globstar" -eq 0 ]; then
+    case "$pattern" in
+      *'**'*)
+        echo "files input recursive glob needs bash 4 globstar: $pattern" >&2
+        exit 2
+        ;;
+    esac
+  fi
   # The unquoted expansion is the glob itself. IFS is newline-only
   # for the expansion so a pattern naming a file with spaces in
   # its name is not word-split into two patterns.
@@ -87,18 +103,8 @@ for pattern in "${patterns[@]}"; do
   matches=($pattern)
   IFS=$saved_ifs
   if [ "${#matches[@]}" -eq 0 ]; then
-    # The default file list names .yaml files a repository may
-    # not have, so a glob matching nothing contributes no file; a
-    # plain path matching nothing is an error.
-    case "$pattern" in
-      *'*'*|*'?'*|*'['*)
-        continue
-        ;;
-      *)
-        echo "files input names no file: $pattern" >&2
-        exit 2
-        ;;
-    esac
+    echo "files input names no file: $pattern" >&2
+    exit 2
   fi
   files+=("${matches[@]}")
 done
@@ -121,13 +127,16 @@ fi
 pinned=""
 count=0
 while IFS= read -r ref; do
-  count=$((count + 1))
   if ! [[ "$ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
     echo "dtolnay/rust-toolchain ref is not a full commit SHA: $ref" >&2
     exit 2
   fi
   # Hex SHAs are case-insensitive; the pin compares lowercase.
-  pinned=$(printf '%s' "$ref" | tr 'A-F' 'a-f')
+  normalized=$(printf '%s' "$ref" | tr 'A-F' 'a-f')
+  if [ "$normalized" != "$pinned" ]; then
+    count=$((count + 1))
+    pinned="$normalized"
+  fi
 done <<< "$refs"
 if [ "$count" -ne 1 ]; then
   echo "expected one dtolnay pin, found $count:" >&2

@@ -43,9 +43,25 @@ if [ "${#patterns[@]}" -eq 0 ]; then
   exit 2
 fi
 
-shopt -s nullglob globstar
+shopt -s nullglob
+# globstar is bash 4; bash 3.2 has no such option and expands
+# ** as *. A recursive pattern there fails instead of matching
+# a narrower file set.
+globstar=0
+if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+  shopt -s globstar
+  globstar=1
+fi
 files=()
 for pattern in "${patterns[@]}"; do
+  if [ "$globstar" -eq 0 ]; then
+    case "$pattern" in
+      *'**'*)
+        echo "shellcheck-globs recursive glob needs bash 4 globstar: $pattern" >&2
+        exit 2
+        ;;
+    esac
+  fi
   # The unquoted expansion is the glob itself. IFS is newline-only
   # for the expansion so a pattern naming a file with spaces in
   # its name is not word-split into two patterns.
@@ -60,4 +76,4 @@ for pattern in "${patterns[@]}"; do
   fi
   files+=("${matches[@]}")
 done
-shellcheck "${files[@]}"
+shellcheck -- "${files[@]}"

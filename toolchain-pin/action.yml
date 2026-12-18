@@ -8,11 +8,12 @@ inputs:
   files:
     description: >-
       Workflow files or globs holding the dtolnay/rust-toolchain
-      pin, space-separated or one per line. Every file must exist
-      and be readable, every pin must be a full commit SHA, and
-      all pins must be one SHA.
+      pin, space-separated or one per line. Every entry must match
+      at least one readable file, every pin must be a full commit
+      SHA, and all pins must be one SHA. The workflow files parse
+      as YAML; python3 needs PyYAML importable.
     required: false
-    default: ".github/workflows/*.yml .github/workflows/*.yaml"
+    default: ".github/workflows/*.y*ml"
   max-age-days:
     description: >-
       Fail when the pinned commit is older than this many days, so
