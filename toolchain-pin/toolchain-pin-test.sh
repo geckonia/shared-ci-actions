@@ -23,7 +23,7 @@ case "$url" in
   */commits/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee)
     printf '{"commit":{"committer":{"date":"2027-06-01T00:00:00Z"}}}\n'
     ;;
-  */commits/stable|*/commits/master)
+  */commits/stable|*/commits/master|*/commits/feature/x)
     printf '{"sha":"cccccccccccccccccccccccccccccccccccccccc"}\n'
     ;;
   *)
@@ -43,7 +43,8 @@ fail() {
 }
 
 pin_file() {
-  printf '      - uses: dtolnay/rust-toolchain@%s # stable\n' "$2" > "$1"
+  printf '%s\n' 'jobs:' '  test:' '    steps:' \
+    "      - uses: dtolnay/rust-toolchain@$2 # stable" > "$1"
 }
 
 cd "$tmp"
@@ -64,6 +65,7 @@ INPUT_FILES="workflows/*.y*ml" \
 # beside the real one all parse as the one pin.
 printf '%s\n' \
   '# - uses: dtolnay/rust-toolchain@stable' \
+  'jobs:' '  test:' '    steps:' \
   '      - uses: "dtolnay/rust-toolchain@AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' \
   > workflows/test.yml
 INPUT_FILES="workflows/test.yml" \
@@ -84,7 +86,8 @@ grep -q "Authorization: Bearer fixture-token" "$CURL_STDIN_LOG" \
 
 # A case-variant owner still names the pin: a branch ref under it
 # fails the one-SHA check.
-printf '      - uses: Dtolnay/Rust-Toolchain@stable\n' > workflows/test.yml
+printf '%s\n' 'jobs:' '  test:' '    steps:' \
+  '      - uses: Dtolnay/Rust-Toolchain@stable' > workflows/test.yml
 if INPUT_FILES="workflows/test.yml" \
     bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
   fail "case-variant branch pin accepted"
@@ -123,9 +126,12 @@ grep -q "cccccccccccccccccccccccccccccccccccccccc" "$tmp/out" \
 
 # A huge or empty max-age-days fails instead of passing the old
 # pin; empty branch and upstream inputs fail instead of silently
-# taking defaults; a dot-segment upstream fails.
+# taking defaults; a dot-segment upstream fails; a branch with an
+# invalid ref component fails before any lookup.
 for spec in "INPUT_MAX_AGE_DAYS=99999999999999999999999" \
     "INPUT_MAX_AGE_DAYS=" "INPUT_BRANCH=" \
+    "INPUT_BRANCH=x.lock/y" "INPUT_BRANCH=a/.b" \
+    "INPUT_BRANCH=a/b.lock" \
     "INPUT_UPSTREAM_REPOSITORY=" "INPUT_UPSTREAM_REPOSITORY=../.." \
     "INPUT_UPSTREAM_REPOSITORY=owner/.."; do
   # The unquoted expansion splits the NAME=value list for env.
@@ -135,6 +141,14 @@ for spec in "INPUT_MAX_AGE_DAYS=99999999999999999999999" \
     fail "invalid input accepted: $spec"
   fi
 done
+
+# A branch name with a slash resolves and names its HEAD.
+if INPUT_FILES="workflows/test.yml" INPUT_BRANCH="feature/x" \
+    bash "$script_dir/toolchain-pin.sh" > "$tmp/out" 2>&1; then
+  fail "old pin accepted for slash branch"
+fi
+grep -q "feature/x HEAD cccccccccccccccccccccccccccccccccccccccc" \
+  "$tmp/out" || fail "slash branch re-pin message: $(cat "$tmp/out")"
 
 # Resolve-only mode accepts the old pin.
 INPUT_FILES="workflows/test.yml" INPUT_MAX_AGE_DAYS=0 \
@@ -222,6 +236,7 @@ fi
 # A duplicate uses key, a non-string uses value, and invalid YAML
 # beside a good pin fail: the file is unchecked, never skipped.
 printf '%s\n' \
+  'jobs:' '  test:' '    steps:' \
   '      - uses: dtolnay/rust-toolchain@stable' \
   '        uses: dtolnay/rust-toolchain@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
   > workflows/test.yml
@@ -259,6 +274,7 @@ INPUT_FILES="workflows/test.yml" \
 
 # The same SHA in upper and lower case is one pin.
 printf '%s\n' \
+  'jobs:' '  test:' '    steps:' \
   '      - uses: dtolnay/rust-toolchain@AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' \
   '      - uses: dtolnay/rust-toolchain@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
   > workflows/test.yml
@@ -302,6 +318,88 @@ else
   fi
 fi
 rm -rf rec
+
+# A ** that is not a whole path component expands as * under
+# every bash and needs no globstar.
+mkdir -p globtest
+pin_file globtest/test.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+INPUT_FILES="globtest/**.yml" \
+  bash "$script_dir/toolchain-pin.sh" > /dev/null \
+  || fail "non-component ** glob rejected"
+rm -rf globtest
+
+# A uses key in env or with is an input value, not an action
+# reference: beside a good pin it counts for nothing, in string
+# and non-string shapes alike.
+printf '%s\n' \
+  'jobs:' \
+  '  test:' \
+  '    env:' \
+  '      uses: dtolnay/rust-toolchain@stable' \
+  '    steps:' \
+  '      - uses: dtolnay/rust-toolchain@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  '        with:' \
+  '          uses: 12345' \
+  > workflows/test.yml
+INPUT_FILES="workflows/test.yml" \
+  bash "$script_dir/toolchain-pin.sh" > /dev/null \
+  || fail "env or with uses counted as a pin"
+
+# A composite action runs steps list holds step uses values.
+printf '%s\n' \
+  'runs:' \
+  '  using: composite' \
+  '  steps:' \
+  '    - uses: dtolnay/rust-toolchain@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  '    - uses: dtolnay/rust-toolchain@stable' \
+  > workflows/test.yml
+if INPUT_FILES="workflows/test.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "composite action branch pin accepted"
+fi
+
+# A step merged from an anchored mapping carries its uses value;
+# an explicit uses value overriding the merged one is the pin.
+printf '%s\n' \
+  'x-step: &step' \
+  '  uses: dtolnay/rust-toolchain@stable' \
+  'jobs:' \
+  '  test:' \
+  '    steps:' \
+  '      - <<: *step' \
+  > workflows/test.yml
+if INPUT_FILES="workflows/test.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "merged step branch pin accepted"
+fi
+printf '%s\n' \
+  'x-step: &step' \
+  '  uses: dtolnay/rust-toolchain@stable' \
+  'jobs:' \
+  '  test:' \
+  '    steps:' \
+  '      - <<: *step' \
+  '        uses: dtolnay/rust-toolchain@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  > workflows/test.yml
+INPUT_FILES="workflows/test.yml" \
+  bash "$script_dir/toolchain-pin.sh" > /dev/null \
+  || fail "explicit uses overriding merged value rejected"
+
+# Deeply nested YAML fails with a named parse error, not a
+# traceback.
+python3 -c 'print("a: " + "[" * 3000 + "]" * 3000)' \
+  > workflows/deep.yml
+if INPUT_FILES="workflows/deep.yml" \
+    bash "$script_dir/toolchain-pin.sh" > "$tmp/out" 2>&1; then
+  fail "deeply nested YAML accepted"
+fi
+grep -q "cannot parse workflow file" "$tmp/out" \
+  || fail "deep YAML error is unnamed: $(cat "$tmp/out")"
+if grep -q "Traceback" "$tmp/out"; then
+  fail "deep YAML died with a traceback"
+fi
+rm workflows/deep.yml
+pin_file workflows/test.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 # Without PyYAML the pin check fails instead of passing unchecked.
 mkdir -p "$tmp/no-yaml"
