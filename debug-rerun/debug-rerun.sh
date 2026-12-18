@@ -14,26 +14,59 @@ run_id="${INPUT_RUN_ID:-}"
 conclusion="${INPUT_CONCLUSION:-}"
 run_attempt="${INPUT_RUN_ATTEMPT:-}"
 workflow_name="${INPUT_WORKFLOW_NAME:-}"
-self_name="${INPUT_SELF_NAME:-debug-rerun}"
+# An explicitly empty self-name is an error; only an unset
+# variable takes the default.
+self_name="${INPUT_SELF_NAME-debug-rerun}"
 
 if [ -z "${INPUT_TOKEN:-}" ]; then
   echo "token input is empty" >&2
   exit 2
 fi
-if ! [[ "$repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+if ! [[ "$INPUT_TOKEN" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+  echo "invalid token input" >&2
+  exit 2
+fi
+owner="${repository%%/*}"
+repo="${repository#*/}"
+if [ "$owner" = "$repository" ] \
+    || ! [[ "$owner" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]] \
+    || ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+$ ]] \
+    || [ "$repo" = "." ] || [ "$repo" = ".." ]; then
   echo "invalid repository input: $repository" >&2
   exit 2
 fi
-if ! [[ "$run_id" =~ ^[0-9]+$ ]]; then
-  echo "invalid run-id input: $run_id" >&2
+normalize_number() {
+  # Print the value without leading zeros, or nothing when the
+  # input is not a positive integer of bounded length.
+  local value="$1"
+  if ! [[ "$value" =~ ^[0-9]+$ ]] || [ "${#value}" -gt 19 ]; then
+    return 1
+  fi
+  value="${value#"${value%%[!0]*}"}"
+  if [ -z "$value" ]; then
+    return 1
+  fi
+  printf '%s\n' "$value"
+}
+if ! run_id=$(normalize_number "$run_id"); then
+  echo "invalid run-id input: ${INPUT_RUN_ID:-}" >&2
   exit 2
 fi
-if ! [[ "$run_attempt" =~ ^[0-9]+$ ]]; then
-  echo "invalid run-attempt input: $run_attempt" >&2
+if ! run_attempt=$(normalize_number "$run_attempt"); then
+  echo "invalid run-attempt input: ${INPUT_RUN_ATTEMPT:-}" >&2
   exit 2
 fi
 if [ -z "$workflow_name" ]; then
   echo "workflow-name input is empty" >&2
+  exit 2
+fi
+if [ -z "$self_name" ]; then
+  echo "self-name input is empty" >&2
+  exit 2
+fi
+if [[ "$workflow_name" =~ [[:cntrl:]] ]] \
+    || [[ "$self_name" =~ [[:cntrl:]] ]]; then
+  echo "workflow-name and self-name inputs must not contain control characters" >&2
   exit 2
 fi
 case "$conclusion" in
@@ -57,9 +90,11 @@ if [ "$workflow_name" = "$self_name" ]; then
   exit 0
 fi
 
-curl --fail --silent --show-error --max-time 60 -X POST \
-  -H "Authorization: Bearer $INPUT_TOKEN" \
-  -H "Accept: application/vnd.github+json" \
-  -H "X-GitHub-Api-Version: 2022-11-28" \
-  "https://api.github.com/repos/$repository/actions/runs/$run_id/rerun-failed-jobs" \
-  -d '{"enable_debug_logging":true}'
+# The token travels in a curl config on stdin, never in argv,
+# where the process list shows it.
+printf 'header = "Authorization: Bearer %s"\n' "$INPUT_TOKEN" \
+  | curl --fail --silent --show-error --max-time 60 -K - -X POST \
+    -H "Accept: application/vnd.github+json" \
+    -H "X-GitHub-Api-Version: 2022-11-28" \
+    "https://api.github.com/repos/$repository/actions/runs/$run_id/rerun-failed-jobs" \
+    -d '{"enable_debug_logging":true}'

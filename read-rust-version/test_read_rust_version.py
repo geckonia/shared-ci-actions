@@ -9,11 +9,19 @@ SCRIPT = Path(__file__).with_name("read-rust-version.py")
 
 
 class ReadRustVersionTest(unittest.TestCase):
-    def run_script(self, manifest_text, export="true"):
+    def run_script(
+        self, manifest_text, export="true", extra_env=None,
+        manifest_rel="Cargo.toml", extra_files=None,
+    ):
         with tempfile.TemporaryDirectory() as tmp:
-            manifest = Path(tmp) / "Cargo.toml"
+            manifest = Path(tmp) / manifest_rel
+            manifest.parent.mkdir(parents=True, exist_ok=True)
             if manifest_text is not None:
                 manifest.write_text(manifest_text, encoding="utf-8")
+            for rel, text in (extra_files or {}).items():
+                path = Path(tmp) / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
             output = Path(tmp) / "output"
             env_file = Path(tmp) / "env"
             env = {
@@ -22,6 +30,7 @@ class ReadRustVersionTest(unittest.TestCase):
                 "INPUT_EXPORT_RUSTUP_TOOLCHAIN": export,
                 "GITHUB_OUTPUT": str(output),
                 "GITHUB_ENV": str(env_file),
+                **(extra_env or {}),
             }
             result = subprocess.run(
                 [sys.executable, str(SCRIPT)],
@@ -98,6 +107,86 @@ class ReadRustVersionTest(unittest.TestCase):
             '[package]\nrust-version = "1.99.1"\n', export="yes"
         )
         self.assertEqual(result.returncode, 2)
+
+    def test_empty_versions_fail(self):
+        for text in (
+            '[package]\nrust-version = ""\n',
+            '[package]\nrust-version = "1.85"\n'
+            '[workspace.package]\nrust-version = ""\n',
+            '[package]\nrust-version = ""\n'
+            '[workspace.package]\nrust-version = "1.85"\n',
+        ):
+            result, _, _ = self.run_script(text)
+            self.assertEqual(result.returncode, 2, text)
+
+    def test_trailing_newline_version_fails(self):
+        result, output, env = self.run_script(
+            '[package]\nrust-version = "1.85\\n"\n'
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(output, "")
+        self.assertEqual(env, "")
+
+    def test_annotation_injection_is_escaped(self):
+        result, _, _ = self.run_script(
+            '[package]\nrust-version = "1.85\\n::error::injected"\n',
+            extra_env={"GITHUB_ACTIONS": "true"},
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("\n::error::injected", result.stderr)
+        self.assertIn("%0A::error::injected", result.stderr)
+
+    def test_leading_zero_and_huge_components_fail(self):
+        for version in ("01.85", "1.085", "1.85.00", "99999.1"):
+            result, _, _ = self.run_script(
+                f'[package]\nrust-version = "{version}"\n'
+            )
+            self.assertEqual(result.returncode, 2, version)
+
+    def test_inheritance_from_workspace_root_above(self):
+        result, _, _ = self.run_script(
+            "[package]\nrust-version = { workspace = true }\n",
+            manifest_rel="crates/tool/Cargo.toml",
+            extra_files={
+                "Cargo.toml": "[workspace]\n"
+                '[workspace.package]\nrust-version = "1.90.0"\n'
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "1.90.0")
+
+    def test_inheritance_without_workspace_version_fails(self):
+        result, _, _ = self.run_script(
+            "[package]\nrust-version = { workspace = true }\n",
+            manifest_rel="crates/tool/Cargo.toml",
+            extra_files={"Cargo.toml": "[workspace]\n"},
+        )
+        self.assertEqual(result.returncode, 2)
+
+    def test_inheritance_extra_key_fails(self):
+        result, _, _ = self.run_script(
+            "[package]\n"
+            "rust-version = { workspace = true, other = 1 }\n"
+            '[workspace.package]\nrust-version = "1.90.0"\n'
+        )
+        self.assertEqual(result.returncode, 2)
+
+    def test_non_table_package_fails_without_traceback(self):
+        result, _, _ = self.run_script('package = "x"\n')
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_directory_manifest_fails_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT)],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "INPUT_MANIFEST": tmp},
+                check=False,
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":

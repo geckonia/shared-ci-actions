@@ -19,6 +19,8 @@ Run before pushing:
 
 ```sh
 bash lockfile-crates/lockfile-crates-test.sh
+bash actionlint/shellcheck-test.sh
+bash typos/validate-test.sh
 bash freshness/freshness-test.sh
 bash codeql/validate-test.sh
 bash dependency-review/validate-test.sh
@@ -37,7 +39,8 @@ typos
 CI runs the same checks plus fixture runs of the local
 `lockfile-crates`, `narration-check`, `read-rust-version`,
 `codeql`, `dependency-review`, `debug-rerun`, and
-`toolchain-pin` actions. The `freshness` and `assets-drift`
+`toolchain-pin` actions, and a `negative-fixtures` job whose
+steps must all fail. The `freshness` and `assets-drift`
 scripts run against stub `cargo` binaries in their tests: the
 shared repository has no Cargo project for them to check.
 
@@ -49,21 +52,33 @@ shared repository has no Cargo project for them to check.
   including workflow and test comments.
 - Workflow and action pins are full commit SHAs with the version in
   a comment. The actionlint binary is pinned by version and sha256
-  digest. Dependabot proposes updates.
-- Fail closed: an empty `lockfile-crates` `base` or `output` input
-  and a `shellcheck-globs` entry matching no file exit non-zero.
-  An unknown, empty, or repeated `freshness` check, an invalid
-  `codeql` language, build mode, or upload value, an invalid
-  `dependency-review` severity or comment mode, a missing
-  `dependency-review` config file, an invalid `assets-drift`
-  generator, package, feature, mode, or asset directory, a
+  digest and moves by hand; Dependabot proposes the other
+  updates, grouping the codeql init/analyze pair so the two pins
+  move together.
+- Fail closed: an empty or unresolvable `lockfile-crates` `base`,
+  an empty `output` or one naming the Cargo.lock, no Cargo.lock
+  at the base or `HEAD`, and a `shellcheck-globs` entry matching
+  no file exit non-zero. An unknown, empty, or repeated
+  `freshness` check, `deny-args` outside the cargo-deny check
+  categories, an invalid `codeql` language, build mode, upload
+  value, or language/build-mode pair, `manual` without a
+  `build-command` or a `build-command` outside `manual`, an
+  invalid `dependency-review` severity, comment mode, license
+  entry, or package URL, a missing `dependency-review` config
+  file, an invalid `typos` `isolated` value or missing config
+  file, an invalid `assets-drift` generator, package, feature,
+  mode, or asset directory, dirty asset directories, an
+  `output-dir` overlapping a committed asset directory, a
   malformed `debug-rerun` repository, run id, attempt, or
-  conclusion, and a `toolchain-pin` file list naming no file, a
-  non-SHA pin, or more than one pin exit non-zero. A guarded
+  conclusion, and a `toolchain-pin` file list naming no file, an
+  unreadable workflow file, a non-SHA pin, more than one pin, or
+  a future-dated pin exit non-zero. Empty `dependency-review`
+  severity and comment inputs are valid: they leave the config
+  file, or the upstream default, in force. A guarded
   `debug-rerun` run (other conclusion, later attempt, itself) is
   a no-op success. `read-rust-version` exits 2 on a missing
-  manifest, a missing or malformed version, and package and
-  workspace versions that differ.
+  manifest, a missing, empty, or malformed version, and package
+  and workspace versions that differ.
   For `narration-check`, an unresolvable base, a missing allowlist
   file, an invalid path or allowlist entry, a `paths` entry
   matching no file, and an absolute or `..` allowlist-file path

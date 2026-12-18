@@ -35,11 +35,15 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\\' '/')
-        if python3 --version > /dev/null 2>&1; then
-          python3 "$action_path/read-rust-version.py"
-        else
-          python "$action_path/read-rust-version.py"
-        fi
+        # The script parses TOML with the standard-library tomllib,
+        # so the interpreter must be Python 3.11 or newer.
+        for candidate in python3 python; do
+          if "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' > /dev/null 2>&1; then
+            exec "$candidate" "$action_path/read-rust-version.py"
+          fi
+        done
+        echo "read-rust-version needs Python 3.11 or newer on PATH" >&2
+        exit 2
 branding:
   icon: settings
   color: orange
