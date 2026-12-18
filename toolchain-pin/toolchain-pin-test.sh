@@ -55,9 +55,8 @@ INPUT_FILES="workflows/test.yml workflows/release.yml" \
   bash "$script_dir/toolchain-pin.sh" > /dev/null \
   || fail "fresh pin rejected"
 
-# The default glob shape finds the same files; an unmatched .yaml
-# glob contributes nothing.
-INPUT_FILES="workflows/*.yml workflows/*.yaml" \
+# The default glob shape finds the same files.
+INPUT_FILES="workflows/*.y*ml" \
   bash "$script_dir/toolchain-pin.sh" > /dev/null \
   || fail "glob file list rejected"
 
@@ -170,6 +169,146 @@ pin_file workflows/test.yml dddddddddddddddddddddddddddddddddddddddd
 if INPUT_FILES="workflows/test.yml" \
     bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
   fail "unresolvable pin accepted"
+fi
+
+# Every YAML shape of a uses value counts as a pin: flow mapping,
+# quoted key, and folded scalar beside a good SHA pin fail.
+pin_file workflows/test.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+printf '%s\n' \
+  '      - {uses: dtolnay/rust-toolchain@stable}' \
+  >> workflows/test.yml
+if INPUT_FILES="workflows/test.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "flow-mapping branch pin accepted"
+fi
+pin_file workflows/test.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+printf '%s\n' \
+  '      - "uses": dtolnay/rust-toolchain@stable' \
+  >> workflows/test.yml
+if INPUT_FILES="workflows/test.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "quoted-key branch pin accepted"
+fi
+pin_file workflows/test.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+printf '%s\n' \
+  '      - uses: >-' \
+  '          dtolnay/rust-toolchain@stable' \
+  >> workflows/test.yml
+if INPUT_FILES="workflows/test.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "folded-scalar branch pin accepted"
+fi
+
+# A job-level uses value counts, and a dtolnay uses value with no
+# ref counts as an unpinned use.
+pin_file workflows/test.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+printf '%s\n' \
+  '  call:' \
+  '    uses: dtolnay/rust-toolchain@stable' \
+  >> workflows/test.yml
+if INPUT_FILES="workflows/test.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "job-level branch pin accepted"
+fi
+pin_file workflows/test.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+printf '%s\n' \
+  '      - uses: dtolnay/rust-toolchain' \
+  >> workflows/test.yml
+if INPUT_FILES="workflows/test.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "ref-less dtolnay uses accepted"
+fi
+
+# A duplicate uses key, a non-string uses value, and invalid YAML
+# beside a good pin fail: the file is unchecked, never skipped.
+printf '%s\n' \
+  '      - uses: dtolnay/rust-toolchain@stable' \
+  '        uses: dtolnay/rust-toolchain@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  > workflows/test.yml
+if INPUT_FILES="workflows/test.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "duplicate uses key accepted"
+fi
+pin_file workflows/test.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+printf '%s\n' \
+  '      - uses: [dtolnay/rust-toolchain@stable]' \
+  >> workflows/test.yml
+if INPUT_FILES="workflows/test.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "non-string uses value accepted"
+fi
+pin_file workflows/test.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+printf '%s\n' '      - uses: [unclosed' >> workflows/test.yml
+if INPUT_FILES="workflows/test.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "invalid YAML accepted"
+fi
+
+# A mention in a run script is not a uses value.
+printf '%s\n' \
+  'jobs:' \
+  '  test:' \
+  '    steps:' \
+  '      - uses: dtolnay/rust-toolchain@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  '      - run: |' \
+  '          echo "- uses: dtolnay/rust-toolchain@stable"' \
+  > workflows/test.yml
+INPUT_FILES="workflows/test.yml" \
+  bash "$script_dir/toolchain-pin.sh" > /dev/null \
+  || fail "run-script mention counted as a pin"
+
+# The same SHA in upper and lower case is one pin.
+printf '%s\n' \
+  '      - uses: dtolnay/rust-toolchain@AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' \
+  '      - uses: dtolnay/rust-toolchain@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  > workflows/test.yml
+INPUT_FILES="workflows/test.yml" \
+  bash "$script_dir/toolchain-pin.sh" > /dev/null \
+  || fail "upper and lower case SHA counted as two pins"
+
+# An anchored step reused by alias is the one pin.
+printf '%s\n' \
+  'jobs:' \
+  '  test:' \
+  '    steps:' \
+  '      - &pin' \
+  '        uses: dtolnay/rust-toolchain@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  '      - *pin' \
+  > workflows/test.yml
+INPUT_FILES="workflows/test.yml" \
+  bash "$script_dir/toolchain-pin.sh" > /dev/null \
+  || fail "anchored pin rejected"
+
+# A glob matching no file fails beside a file that matches.
+pin_file workflows/test.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+if INPUT_FILES="workflows/test.yml typo-dir/*.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "glob matching no file accepted"
+fi
+
+# A recursive glob needs globstar; bash 3.2 rejects the pattern
+# instead of expanding it non-recursively.
+mkdir -p rec/nested
+pin_file rec/top.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+pin_file rec/nested/deep.yml aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+  INPUT_FILES="rec/**/*.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null \
+    || fail "recursive glob rejected"
+else
+  if INPUT_FILES="rec/**/*.yml" \
+      bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+    fail "recursive glob accepted without globstar"
+  fi
+fi
+rm -rf rec
+
+# Without PyYAML the pin check fails instead of passing unchecked.
+mkdir -p "$tmp/no-yaml"
+printf 'raise ImportError("no yaml")\n' > "$tmp/no-yaml/yaml.py"
+if PYTHONPATH="$tmp/no-yaml" INPUT_FILES="workflows/test.yml" \
+    bash "$script_dir/toolchain-pin.sh" > /dev/null 2>&1; then
+  fail "missing PyYAML accepted"
 fi
 
 echo "toolchain-pin tests passed"

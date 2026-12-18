@@ -1,53 +1,136 @@
 #!/usr/bin/env python3
 """Print the dtolnay/rust-toolchain refs used by workflow files.
 
-Only `uses:` values count: a commented-out pin, a mention in a
-run script, or another action's name contributes nothing. The
-owner and repository match case-insensitively, as GitHub resolves
-them, and a quoted uses value parses without its quotes. A file
-that cannot be read as UTF-8 text exits 2 naming the file: an
-unreadable workflow file is unchecked, never skipped.
+The files parse as YAML with PyYAML: every `uses:` value in the
+parsed structure counts, in flow mapping, quoted-key, folded
+scalar, anchored, and job-level shapes alike. A commented-out pin
+or a mention in a run script is not a uses value and contributes
+nothing. The owner and repository match case-insensitively, as
+GitHub resolves them, and a full-SHA ref prints lowercase, so the
+same SHA in upper and lower case is one pin.
+
+A file that cannot be read as UTF-8 text, is not valid YAML, has
+a duplicate mapping key, or has a non-string uses value exits 2
+naming the file: an unreadable workflow file is unchecked, never
+skipped. A dtolnay/rust-toolchain uses value with no ref exits 2:
+it names the default branch, not a pin. PyYAML missing exits 2.
 """
 
 import re
 import sys
 
-USES = re.compile(r"^\s*-?\s*uses\s*:\s*(.+?)\s*$")
+try:
+    import yaml
+except ImportError:
+    print(
+        "PyYAML is required to parse workflow files: "
+        "python3 cannot import yaml",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
 PIN = re.compile(
-    r"dtolnay/rust-toolchain(?:/[^@\s]+)?@(\S+)$", re.IGNORECASE
+    r"dtolnay/rust-toolchain(?:/[^@\s]+)?@(\S+)", re.IGNORECASE
+)
+REPO = re.compile(r"dtolnay/rust-toolchain(?:/[^@\s]+)?", re.IGNORECASE)
+SHA = re.compile(r"[0-9a-fA-F]{40}")
+
+
+class DuplicateKeyError(yaml.YAMLError):
+    pass
+
+
+class Loader(yaml.SafeLoader):
+    pass
+
+
+def construct_mapping(loader, node, deep=False):
+    # Duplicate keys are checked on the written mapping, before
+    # merge keys flatten: an explicit key overriding a merged key
+    # is valid YAML, a repeated written key is not a pin shape
+    # GitHub and PyYAML read the same way.
+    keys = set()
+    for key_node, _value_node in node.value:
+        if key_node.tag == "tag:yaml.org,2002:merge":
+            continue
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            duplicate = key in keys
+        except TypeError:
+            raise DuplicateKeyError(
+                f"unhashable mapping key: {key!r}"
+            ) from None
+        if duplicate:
+            raise DuplicateKeyError(f"duplicate mapping key: {key!r}")
+        keys.add(key)
+    return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
+
+
+Loader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct_mapping
 )
 
 
-def uses_value(raw):
-    raw = raw.strip()
-    if raw[:1] in ("'", '"'):
-        quote = raw[0]
-        end = raw.find(quote, 1)
-        if end == -1:
-            return raw[1:]
-        return raw[1:end]
-    # An unquoted value ends at a comment.
-    return raw.split(" #", 1)[0].strip()
+class PinError(Exception):
+    pass
+
+
+def collect(node, refs, seen):
+    # Anchored mappings and sequences are shared objects; walking
+    # each once keeps alias reuse from multiplying the walk, and
+    # a self-referential anchor terminates.
+    if isinstance(node, (dict, list)):
+        if id(node) in seen:
+            return
+        seen.add(id(node))
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "uses":
+                if not isinstance(value, str):
+                    raise PinError(
+                        f"uses value is not a string: {value!r}"
+                    )
+                uses = value.strip()
+                pin = PIN.fullmatch(uses)
+                if pin:
+                    ref = pin.group(1)
+                    if SHA.fullmatch(ref):
+                        ref = ref.lower()
+                    refs.add(ref)
+                elif REPO.fullmatch(uses):
+                    raise PinError(
+                        f"dtolnay/rust-toolchain uses value has "
+                        f"no ref: {uses}"
+                    )
+            collect(value, refs, seen)
+    elif isinstance(node, list):
+        for item in node:
+            collect(item, refs, seen)
 
 
 def main(argv):
-    refs = []
+    refs = set()
     for path in argv[1:]:
         try:
             with open(path, encoding="utf-8") as handle:
-                lines = handle.readlines()
+                text = handle.read()
         except (OSError, UnicodeDecodeError) as error:
             print(f"cannot read workflow file {path}: {error}",
                   file=sys.stderr)
             return 2
-        for line in lines:
-            match = USES.match(line)
-            if not match:
-                continue
-            pin = PIN.match(uses_value(match.group(1)))
-            if pin:
-                refs.append(pin.group(1))
-    for ref in sorted(set(refs)):
+        try:
+            documents = list(yaml.load_all(text, Loader=Loader))
+        except yaml.YAMLError as error:
+            print(f"cannot parse workflow file {path}: {error}",
+                  file=sys.stderr)
+            return 2
+        try:
+            for document in documents:
+                collect(document, refs, set())
+        except PinError as error:
+            print(f"{path}: {error}", file=sys.stderr)
+            return 2
+    for ref in sorted(refs):
         print(ref)
     return 0
 
