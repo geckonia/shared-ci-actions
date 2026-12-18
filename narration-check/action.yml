@@ -75,7 +75,8 @@ runs:
         if [ -n "$INPUT_ALLOWLIST_FILE" ]; then
           args+=(--allowlist-file="$INPUT_ALLOWLIST_FILE")
         fi
-        checker="$ACTION_PATH/scripts/check-narration-comments.py"
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\\' '/')
+        checker="$action_path/scripts/check-narration-comments.py"
         if [ "$INPUT_SELF_TEST" = "true" ]; then
           python3 "$checker" --self-test
         fi

@@ -41,8 +41,9 @@ runs:
         fi
         # The crate list is parsed from the Cargo.lock diff, not
         # from `cargo update` human output, whose format is unstable.
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\\' '/')
         git diff "$INPUT_BASE...HEAD" -- Cargo.lock \
-          | awk -f "$ACTION_PATH/lockfile-crates.awk" > "$INPUT_OUTPUT"
+          | awk -f "$action_path/lockfile-crates.awk" > "$INPUT_OUTPUT"
 branding:
   icon: package
   color: orange

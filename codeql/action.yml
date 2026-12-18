@@ -37,7 +37,9 @@ runs:
         INPUT_QUERIES: ${{ inputs.queries }}
         INPUT_UPLOAD: ${{ inputs.upload }}
         ACTION_PATH: ${{ github.action_path }}
-      run: bash "$ACTION_PATH/validate.sh"
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/validate.sh"
     - name: Initialize CodeQL
       uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       with:
