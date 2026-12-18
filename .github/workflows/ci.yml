@@ -37,6 +37,7 @@ jobs:
           bash assets-drift/assets-drift-test.sh
           bash debug-rerun/debug-rerun-test.sh
           bash toolchain-pin/toolchain-pin-test.sh
+          bash post-release-bump/post-release-bump-test.sh
       - name: Fixture repository
         id: fixture
         run: |

@@ -1,0 +1,86 @@
+name: post-release-bump
+description: Open the post-release version bump PR with a PAT so CI runs on it
+inputs:
+  token:
+    description: Fine-grained PAT with contents and pull-requests write. The workflow GITHUB_TOKEN is rejected, since events it creates start no workflows.
+    required: true
+  released:
+    description: Released version, bare X.Y.Z. A pre-release suffix skips the bump.
+    required: true
+  next:
+    description: Next development version. Empty computes the next patch.
+    required: false
+    default: ""
+  bump-command:
+    description: Command that rewrites the version surfaces, run with NEXT and RELEASED in the environment.
+    required: false
+    default: bash scripts/bump-version.sh "$NEXT"
+  manifest:
+    description: Cargo manifest holding the current version.
+    required: false
+    default: Cargo.toml
+  paths:
+    description: Newline-separated pathspecs to stage after the bump command.
+    required: false
+    default: |
+      Cargo.toml
+      Cargo.lock
+      man
+  allowed:
+    description: Newline-separated extended regexes a changed path must match. Empty derives exact paths and directory prefixes from paths.
+    required: false
+    default: ""
+  base:
+    description: Base branch for the bump PR.
+    required: false
+    default: main
+  branch-prefix:
+    description: Bump branch is this prefix plus the next version.
+    required: false
+    default: release/bump-
+  title:
+    description: PR title and commit subject. Empty derives it from the next version.
+    required: false
+    default: ""
+  body:
+    description: PR body. Empty derives it from the released and next versions.
+    required: false
+    default: ""
+  auto-merge:
+    description: Enable rebase auto-merge on the bump PR, true or false.
+    required: false
+    default: "true"
+  working-directory:
+    description: Directory holding the checkout.
+    required: false
+    default: "."
+outputs:
+  next:
+    description: Next development version, empty when the bump is skipped.
+    value: ${{ steps.bump.outputs.next }}
+  bumped:
+    description: true when a bump PR was opened or reused, false when skipped.
+    value: ${{ steps.bump.outputs.bumped }}
+  pr:
+    description: Bump PR number or URL, empty when skipped.
+    value: ${{ steps.bump.outputs.pr }}
+runs:
+  using: composite
+  steps:
+    - id: bump
+      shell: bash
+      env:
+        BUMP_TOKEN: ${{ inputs.token }}
+        RELEASED: ${{ inputs.released }}
+        NEXT_INPUT: ${{ inputs.next }}
+        BUMP_COMMAND: ${{ inputs.bump-command }}
+        MANIFEST: ${{ inputs.manifest }}
+        BUMP_PATHS: ${{ inputs.paths }}
+        BUMP_ALLOWED: ${{ inputs.allowed }}
+        BUMP_BASE: ${{ inputs.base }}
+        BRANCH_PREFIX: ${{ inputs.branch-prefix }}
+        BUMP_TITLE: ${{ inputs.title }}
+        BUMP_BODY: ${{ inputs.body }}
+        AUTO_MERGE: ${{ inputs.auto-merge }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/post-release-bump.sh"
