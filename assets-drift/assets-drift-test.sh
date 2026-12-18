@@ -25,12 +25,23 @@ if [ "$out" = "." ]; then
   out="${STUB_INPLACE_PARENT:-.}"
 fi
 if [ -n "${STUB_SKIP_MAN:-}" ]; then
-  cp -r "$STUB_ASSETS/completions" "$out/"
+  cp -r -- "$STUB_ASSETS/completions" "$out/"
 else
-  cp -r "$STUB_ASSETS/man" "$STUB_ASSETS/completions" "$out/"
+  cp -r -- "$STUB_ASSETS/man" "$STUB_ASSETS/completions" "$out/"
 fi
 if [ -n "${STUB_EXTRA_IGNORED:-}" ]; then
   printf 'extra\n' > "$out/man/extra.1"
+fi
+if [ -n "${STUB_EXTRA_OUTPUT:-}" ]; then
+  mkdir -p "$out/extra-dir"
+  printf 'extra\n' > "$out/extra-dir/page"
+fi
+if [ -n "${STUB_EXTRA_CWD:-}" ]; then
+  mkdir -p extra-dir
+  printf 'extra\n' > extra-dir/page
+fi
+if [ -n "${STUB_WRITE_TRACKED:-}" ]; then
+  printf 'changed\n' > tracked.txt
 fi
 STUB
 chmod +x "$tmp/bin/cargo"
@@ -198,5 +209,78 @@ for spec in \
   fi
   [ ! -s "$CARGO_LOG" ] || fail "cargo called for invalid input: $spec"
 done
+
+# A generated top-level directory outside the asset directories
+# fails in output-dir mode, whether it lands in the output
+# directory or in the working tree.
+repo="$tmp/repo-extra-output"
+make_repo "$repo"
+if (cd "$repo" && STUB_EXTRA_OUTPUT=1 INPUT_GEN_BIN=tool-gen \
+    INPUT_PACKAGE=tool \
+    INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+    bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+  fail "extra generated directory in output accepted"
+fi
+repo="$tmp/repo-extra-cwd"
+make_repo "$repo"
+if (cd "$repo" && STUB_EXTRA_CWD=1 INPUT_GEN_BIN=tool-gen \
+    INPUT_PACKAGE=tool \
+    INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+    bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+  fail "extra generated directory in working tree accepted"
+fi
+
+# The same extra directory fails in in-place mode, and a tracked
+# file outside the asset directories changing fails both modes.
+repo="$tmp/repo-extra-inplace"
+make_repo "$repo"
+if (cd "$repo" && STUB_INPLACE_PARENT=crates/tool STUB_EXTRA_CWD=1 \
+    INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool INPUT_MODE=in-place \
+    INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+    bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+  fail "extra generated directory accepted in in-place mode"
+fi
+repo="$tmp/repo-tracked"
+make_repo "$repo"
+printf 'tracked\n' > "$repo/tracked.txt"
+git -C "$repo" add -A
+git -C "$repo" commit -q -m tracked
+if (cd "$repo" && STUB_WRITE_TRACKED=1 INPUT_GEN_BIN=tool-gen \
+    INPUT_PACKAGE=tool \
+    INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+    bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+  fail "tracked file change outside assets accepted"
+fi
+git -C "$repo" checkout -q -- tracked.txt
+if (cd "$repo" && STUB_INPLACE_PARENT=crates/tool \
+    STUB_WRITE_TRACKED=1 INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+    INPUT_MODE=in-place \
+    INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+    bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+  fail "tracked file change accepted in in-place mode"
+fi
+
+# A supplied output directory holding an entry outside the asset
+# directories fails before any cargo call.
+repo="$tmp/repo-supplied-extra"
+make_repo "$repo"
+mkdir -p "$tmp/supplied-extra/man" "$tmp/supplied-extra/extra-dir"
+: > "$CARGO_LOG"
+if (cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+    INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+    INPUT_OUTPUT_DIR="$tmp/supplied-extra" \
+    bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+  fail "supplied output-dir extra entry accepted"
+fi
+[ ! -s "$CARGO_LOG" ] || fail "cargo called for supplied extra entry"
+
+# A dash-named output directory is a path, not an option.
+repo="$tmp/repo-dash-output"
+make_repo "$repo"
+(cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+  INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+  INPUT_OUTPUT_DIR=-out \
+  bash "$script_dir/assets-drift.sh") \
+  || fail "dash output-dir rejected"
 
 echo "assets-drift tests passed"

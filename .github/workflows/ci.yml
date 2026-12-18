@@ -266,7 +266,7 @@ jobs:
           persist-credentials: false
       - name: Fixture files
         run: |
-          mkdir -p fixture-assets/man fixture-pin/.github/workflows fixture-version
+          mkdir -p fixture-assets/man fixture-pin/.github/workflows fixture-pin-flow/.github/workflows fixture-version
           printf 'page\n' > fixture-assets/man/tool.1
           git -C fixture-assets init -b main -q
           git -C fixture-assets config user.name Test
@@ -274,6 +274,7 @@ jobs:
           git -C fixture-assets add -A
           git -C fixture-assets commit -q -m fixture
           printf '%s\n' '      - uses: dtolnay/rust-toolchain@stable' > fixture-pin/.github/workflows/test.yml
+          printf '%s\n' '      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31' '      - {uses: dtolnay/rust-toolchain@stable}' > fixture-pin-flow/.github/workflows/test.yml
           printf '%s\n' '[package]' 'rust-version = "stable"' > fixture-version/Cargo.toml
       - id: actionlint-glob
         continue-on-error: true
@@ -352,6 +353,18 @@ jobs:
         uses: ./toolchain-pin
         with:
           working-directory: fixture-pin
+      - id: toolchain-pin-flow
+        continue-on-error: true
+        uses: ./toolchain-pin
+        with:
+          working-directory: fixture-pin-flow
+      - id: codeql-whitespace
+        continue-on-error: true
+        uses: ./codeql
+        with:
+          language: c-cpp
+          build-mode: manual
+          build-command: "   "
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
@@ -368,6 +381,8 @@ jobs:
             assets-drift-overlap=${{ steps.assets-drift-overlap.outcome }}
             debug-rerun-repository=${{ steps.debug-rerun-repository.outcome }}
             toolchain-pin-ref=${{ steps.toolchain-pin-ref.outcome }}
+            toolchain-pin-flow=${{ steps.toolchain-pin-flow.outcome }}
+            codeql-whitespace=${{ steps.codeql-whitespace.outcome }}
         run: |
           set -euo pipefail
           for outcome in $OUTCOMES; do

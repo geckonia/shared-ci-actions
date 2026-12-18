@@ -38,8 +38,10 @@ inputs:
     description: >-
       Output directory for output-dir mode. Empty uses a fresh
       directory under the runner temp directory. A supplied
-      directory must not overlap a committed asset directory;
-      its generated subdirectories start empty.
+      directory must not overlap a committed asset directory and
+      must hold no entry outside the asset directory base names;
+      its generated subdirectories start empty. Generated output
+      outside the asset directories fails in both modes.
     required: false
     default: ""
   working-directory:

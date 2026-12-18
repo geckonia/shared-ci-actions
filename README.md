@@ -45,8 +45,10 @@ to exist. Changes are never written back.
 
 Writes the Cargo.lock package changes against a base ref to a file,
 one line per package: `- <name> <old> -> <new>` for a version
-change, `- <name> <new> (new)` for an added package, and
-`- <name> <old> (removed)` for a dropped package. A package
+change, `- <name> <new> (new)` for an added package,
+`- <name> <old> (removed)` for a dropped package, and
+`- <name> <version> (changed)` for a source, checksum, or
+dependencies change at an unchanged version. A package
 removed and another added in the same place reports both lines,
 at equal or different versions. The list is parsed from the
 full-context `git diff <base>...HEAD -- Cargo.lock` by
@@ -179,7 +181,8 @@ with `--locked` and runs the `checks` input subset in a fixed
 order. The tools run by their installed binary path, never as
 `cargo <tool>`: a repository `.cargo/config.toml` alias named
 `audit`, `machete`, `outdated`, or `deny` shadows the external
-subcommand and would replace the check. Repository-specific extra
+subcommand and would replace the check. The `.exe` installed
+name is used on Windows runners only. Repository-specific extra
 checks stay as steps in the calling workflow, after this action.
 `deny-args` names cargo-deny check categories only (`check`, or
 `check` plus any of `advisories`, `bans`, `licenses`, `sources`);
@@ -207,7 +210,8 @@ validated against the modes CodeQL supports: `none` for
 `actions`, `javascript-typescript`, `python`, `ruby`, and `rust`;
 `autobuild` or `manual` for `go` and `swift`; any of the three
 for `c-cpp`, `csharp`, and `java-kotlin`. `build-mode: manual`
-requires `build-command`, which runs between init and analyze.
+requires a non-empty `build-command`, which runs between init
+and analyze; a whitespace-only command fails validation.
 The query suite defaults to `security-and-quality` and replaces
 the config-file queries; prefix `queries` with `+` to add to
 them, or set it empty for the config-file queries or the CodeQL
@@ -226,10 +230,15 @@ do not gate the job.
 ### `dependency-review`
 
 Runs the dependency review action at a pinned version. The
-calling job keeps the pull-request trigger and permissions
-(`contents: read`, plus `pull-requests: write` for the summary
-comment). The license allow list mirrors the consuming
-repository `deny.toml` and stays in the calling workflow, as do
+calling repository must have the dependency graph enabled
+(Settings, Code security; enabling Dependabot alerts enables the
+graph, and a private repository needs GitHub Advanced Security):
+without it the dependency-graph API answers Forbidden and the
+job fails. The calling job keeps the pull-request trigger and
+permissions (`contents: read`, plus `pull-requests: write` for
+the summary comment). The license allow list mirrors the
+consuming repository `deny.toml` and stays in the calling
+workflow, as do
 per-package exemptions for dependencies that are never linked
 into a shipped artifact. `fail-on-severity` and
 `comment-summary-in-pr` default to empty: a wrapper default would
@@ -260,8 +269,13 @@ writes each asset directory under its base name there;
 against `<output>/man` and `<output>/completions`, contents and
 executable bits included, so base names must be unique. A
 supplied `output-dir` must not overlap a committed asset
-directory in either direction, and its generated subdirectories
-start empty, so a stale asset from a previous run masks nothing.
+directory in either direction, its generated subdirectories
+start empty, so a stale asset from a previous run masks nothing,
+and it must hold no entry outside the asset directory base
+names. Generated output outside the asset directories fails in
+both modes: a new top-level directory in the output directory
+or the working tree, or a working-tree change outside the asset
+directories, is output nobody committed or compared.
 In `in-place` mode the asset directories are removed, the
 generator runs with no argument and rewrites them, and a git
 diff or an untracked or ignored file in them fails; removal
@@ -305,10 +319,17 @@ Fails when the `dtolnay/rust-toolchain` pin across the workflow
 files is not one full commit SHA, no longer resolves upstream
 (branch commits are garbage-collected), is dated in the future,
 or is older than `max-age-days` (default 45), naming the current
-branch HEAD to re-pin to. Only `uses:` values count, matched
-case-insensitively as GitHub resolves them; a commented-out pin
-counts for nothing, and an unreadable workflow file fails instead
-of being skipped. `branch` names the tracked branch (`stable`,
+branch HEAD to re-pin to. The workflow files parse as YAML
+(PyYAML, importable by `python3` on the runner), and every
+`uses:` value in the parsed structure counts, in flow-mapping,
+quoted-key, folded-scalar, anchored, and job-level shapes alike,
+matched case-insensitively as GitHub resolves them. A
+commented-out pin or a run-script mention counts for nothing.
+An unreadable or invalid-YAML workflow file, a duplicate mapping
+key, a non-string `uses:` value, a `dtolnay/rust-toolchain`
+value with no ref, and a `files` entry matching no file fail
+instead of being skipped. The default `files` glob,
+`.github/workflows/*.y*ml`, matches both workflow extensions. `branch` names the tracked branch (`stable`,
 `master`, or a tag). A tag pin is immutable and Dependabot tracks
 it, so it takes `max-age-days: "0"`: resolve-only, plus the
 one-SHA check across every workflow file. The calling workflow
@@ -346,7 +367,7 @@ keeps the schedule.
 | `freshness` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `codeql` | `language` | required | CodeQL language to analyze. |
 | `codeql` | `build-mode` | `none` | CodeQL build mode: `none`, `autobuild`, or `manual`, validated against the language. |
-| `codeql` | `build-command` | empty | Build command for `build-mode: manual`, run between init and analyze. Required with `manual`, rejected otherwise. |
+| `codeql` | `build-command` | empty | Build command for `build-mode: manual`, run between init and analyze. Required non-empty with `manual`, rejected otherwise. |
 | `codeql` | `queries` | `security-and-quality` | Query suites, comma-separated. Replaces config-file queries; a leading `+` adds to them. Empty uses the config-file queries or the CodeQL default suite. |
 | `codeql` | `category` | empty | SARIF category. Empty derives `/language:<language>`. |
 | `codeql` | `upload` | `true` | Upload SARIF results to code scanning: `true`, `false`, or `failure-only`. |
@@ -360,7 +381,7 @@ keeps the schedule.
 | `assets-drift` | `features` | `gen` | Cargo features for the generator build. Empty builds without `--features`. |
 | `assets-drift` | `asset-dirs` | `man completions` | Committed asset directories. Base names must be unique. |
 | `assets-drift` | `mode` | `output-dir` | `output-dir` compares against a generated tree; `in-place` regenerates over the committed directories and checks git. Asset directories must be clean in git. |
-| `assets-drift` | `output-dir` | empty | Output directory for `output-dir` mode. Empty uses a fresh runner temp directory. Must not overlap a committed asset directory. |
+| `assets-drift` | `output-dir` | empty | Output directory for `output-dir` mode. Empty uses a fresh runner temp directory. Must not overlap a committed asset directory and must hold no entry outside the asset directory base names. |
 | `assets-drift` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `debug-rerun` | `token` | required | Token with actions write permission. |
 | `debug-rerun` | `repository` | the calling repository | Repository holding the run, as `owner/name`. |
@@ -369,7 +390,7 @@ keeps the schedule.
 | `debug-rerun` | `run-attempt` | the `workflow_run` event attempt | Workflow run attempt. |
 | `debug-rerun` | `workflow-name` | the `workflow_run` event workflow name | Name of the workflow that produced the run. |
 | `debug-rerun` | `self-name` | `debug-rerun` | Calling workflow name, never re-run. |
-| `toolchain-pin` | `files` | `.github/workflows/*.yml .github/workflows/*.yaml` | Workflow files or globs holding the pin, space-separated or one per line. |
+| `toolchain-pin` | `files` | `.github/workflows/*.y*ml` | Workflow files or globs holding the pin, space-separated or one per line. Every entry must match a file. |
 | `toolchain-pin` | `max-age-days` | `45` | Oldest accepted pin age in days. Zero is resolve-only, for a tag pin. |
 | `toolchain-pin` | `branch` | `stable` | Upstream branch the pin tracks, named in the re-pin message. |
 | `toolchain-pin` | `upstream-repository` | `dtolnay/rust-toolchain` | Repository holding the pinned action. |
@@ -385,20 +406,25 @@ cannot request permissions themselves.
 |---|---|
 | `actionlint`, `typos`, `narration-check`, `read-rust-version`, `freshness`, `assets-drift`, `lockfile-crates` | `contents: read` (the checkout) |
 | `codeql` | `security-events: write`, `contents: read`, `actions: read` for a private repository |
-| `dependency-review` | `contents: read`, plus `pull-requests: write` when the summary comment is on |
+| `dependency-review` | `contents: read`, plus `pull-requests: write` when the summary comment is on; the repository dependency graph must be enabled |
 | `debug-rerun` | `actions: write` |
 | `toolchain-pin` | `contents: read` when the token reads a private upstream repository; a public upstream needs no permission |
 
 ## Portability
 
-The scripts run under bash and use Python 3 standard library
-only; `read-rust-version` needs Python 3.11 or newer for
-`tomllib`. No GNU-only grep or date flags and no bash 4
-associative arrays, so the scripts run on macOS runners with
-bash 3.2. The exceptions are stated per action: `actionlint`
-needs a Linux x86_64 runner, and `freshness` and `assets-drift`
-need the caller's Rust toolchain. `codeql` with `language: swift`
-needs a macOS runner, as CodeQL does.
+The scripts run under bash and use the Python 3 standard
+library, with one exception: `toolchain-pin` parses workflow
+YAML with PyYAML, which `python3` on the runner must import, and
+fails when it cannot. `read-rust-version` needs Python 3.11 or
+newer for `tomllib`. No GNU-only grep or date flags and no bash
+4 associative arrays, so the scripts run on macOS runners with
+bash 3.2; a recursive `**` glob in `toolchain-pin` `files` or
+`actionlint` `shellcheck-globs` needs bash 4 globstar and fails
+on bash 3.2 instead of matching a narrower file set. The other
+exceptions are stated per action: `actionlint` needs a Linux
+x86_64 runner, and `freshness` and `assets-drift` need the
+caller's Rust toolchain. `codeql` with `language: swift` needs
+a macOS runner, as CodeQL does.
 
 ## Releases
 

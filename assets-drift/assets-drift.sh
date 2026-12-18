@@ -13,6 +13,11 @@
 # first makes an asset the generator no longer emits surface as a
 # deletion.
 #
+# Generated output outside the asset directories fails in both
+# modes: a new top-level directory, a working-tree change, or an
+# output-directory entry naming no asset directory is output
+# nobody committed or compared.
+#
 # The asset directories must be clean in git in both modes: a
 # dirty committed asset compares against the working tree, not
 # against what is committed, and in-place removal would destroy
@@ -80,7 +85,17 @@ if [ "${#asset_dirs[@]}" -eq 0 ]; then
   echo "asset-dirs input is empty" >&2
   exit 2
 fi
+# The base name by parameter expansion: basename reads a
+# dash-named directory as an option.
+base_name_of() {
+  local path="$1"
+  while [ "$path" != "/" ] && [ "${path%/}" != "$path" ]; do
+    path="${path%/}"
+  done
+  printf '%s\n' "${path##*/}"
+}
 base_names=" "
+base_name_list=()
 for dir in "${asset_dirs[@]}"; do
   case "$dir" in
     /*|.|..|../*|*/..|*/../*)
@@ -92,7 +107,7 @@ for dir in "${asset_dirs[@]}"; do
     echo "asset directory does not exist: $dir" >&2
     exit 2
   fi
-  base_name=$(basename "$dir")
+  base_name=$(base_name_of "$dir")
   case "$base_names" in
     *" $base_name "*)
       echo "asset-dirs entries share a base name: $base_name" >&2
@@ -100,6 +115,7 @@ for dir in "${asset_dirs[@]}"; do
       ;;
   esac
   base_names="$base_names$base_name "
+  base_name_list+=("$base_name")
 done
 
 in_git=0
@@ -119,6 +135,9 @@ if [ "$in_git" -eq 1 ]; then
   fi
 fi
 
+snapshot_state=$(mktemp "${RUNNER_TEMP:-/tmp}/assets-drift-state.XXXXXX")
+trap 'rm -f -- "$snapshot_state"' EXIT
+
 cargo_args=(run --locked)
 if [ -n "$package" ]; then
   cargo_args+=(-p "$package")
@@ -130,6 +149,8 @@ cargo_args+=(--bin "$gen_bin")
 
 if [ "$mode" = "in-place" ]; then
   rm -rf -- "${asset_dirs[@]}"
+  python3 "$script_dir/snapshot-tree.py" before "$snapshot_state" \
+    "" "${asset_dirs[@]}"
   cargo "${cargo_args[@]}"
   git diff --exit-code -- "${asset_dirs[@]}"
   # Ignored files count: a generated file matching a .gitignore
@@ -140,6 +161,8 @@ if [ "$mode" = "in-place" ]; then
     echo "$untracked" >&2
     exit 1
   fi
+  python3 "$script_dir/snapshot-tree.py" after "$snapshot_state" \
+    "" "${asset_dirs[@]}"
   exit 0
 fi
 
@@ -155,17 +178,32 @@ fi
 # an ancestor output directory makes the generator overwrite the
 # committed assets and compare them against themselves.
 python3 "$script_dir/check-output-dir.py" "$output_dir" "${asset_dirs[@]}"
-mkdir -p "$output_dir"
+mkdir -p -- "$output_dir"
 # A supplied output directory can hold a previous run's assets.
 # The generated subdirectories start empty, so an asset the
 # generator stops emitting cannot pass from the stale copy.
 for dir in "${asset_dirs[@]}"; do
-  rm -rf -- "${output_dir:?}/$(basename "$dir")"
+  rm -rf -- "${output_dir:?}/$(base_name_of "$dir")"
 done
+# An entry naming no asset directory is outside the comparison.
+if ! python3 "$script_dir/check-output-entries.py" \
+    "$output_dir" "${base_name_list[@]}"; then
+  exit 2
+fi
+python3 "$script_dir/snapshot-tree.py" before "$snapshot_state" \
+  "$output_dir" "${asset_dirs[@]}"
 cargo "${cargo_args[@]}" -- "$output_dir"
 status=0
+if ! python3 "$script_dir/check-output-entries.py" \
+    "$output_dir" "${base_name_list[@]}"; then
+  status=1
+fi
+if ! python3 "$script_dir/snapshot-tree.py" after "$snapshot_state" \
+    "$output_dir" "${asset_dirs[@]}"; then
+  status=1
+fi
 for dir in "${asset_dirs[@]}"; do
-  generated="$output_dir/$(basename "$dir")"
+  generated="$output_dir/$(base_name_of "$dir")"
   if [ ! -d "$generated" ]; then
     echo "generator did not write asset directory: $generated" >&2
     status=1
