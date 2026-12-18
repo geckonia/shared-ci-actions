@@ -29,6 +29,8 @@ jobs:
       - name: Action script tests
         run: |
           python3 -m unittest discover -s read-rust-version
+          bash actionlint/shellcheck-test.sh
+          bash typos/validate-test.sh
           bash freshness/freshness-test.sh
           bash codeql/validate-test.sh
           bash dependency-review/validate-test.sh
@@ -43,14 +45,20 @@ jobs:
           git -C fixture init -b main -q
           git -C fixture config user.name Test
           git -C fixture config user.email test@example.invalid
-          for pkg in aaa bbb ccc mmm nnn ooo; do printf '%s\n' '[[package]]' "name = \"$pkg\"" 'version = "1.0.0"' ''; done > fixture/Cargo.lock
+          for pkg in aaa bbb ccc ppp mmm nnn sss ooo; do printf '%s\n' '[[package]]' "name = \"$pkg\"" 'version = "1.0.0"' ''; done > fixture/Cargo.lock
           git -C fixture add -A
           git -C fixture commit -q -m base
           echo "base=$(git -C fixture rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           {
-            for pkg in bbb ccc; do printf '%s\n' '[[package]]' "name = \"$pkg\"" 'version = "1.0.0"' ''; done
+            # aaa is removed, ppp is swapped for rrr at the same
+            # version, mmm bumps, sss is swapped for ttt at a
+            # different version, and zzz is added. Adjacent swaps
+            # diff as one block with a changed name line.
+            for pkg in bbb ccc rrr; do printf '%s\n' '[[package]]' "name = \"$pkg\"" 'version = "1.0.0"' ''; done
             printf '%s\n' '[[package]]' 'name = "mmm"' 'version = "2.0.0"' ''
-            for pkg in nnn ooo; do printf '%s\n' '[[package]]' "name = \"$pkg\"" 'version = "1.0.0"' ''; done
+            printf '%s\n' '[[package]]' 'name = "nnn"' 'version = "1.0.0"' ''
+            printf '%s\n' '[[package]]' 'name = "ttt"' 'version = "2.0.0"' ''
+            printf '%s\n' '[[package]]' 'name = "ooo"' 'version = "1.0.0"' ''
             printf '%s\n' '[[package]]' 'name = "zzz"' 'version = "3.0.0"' ''
           } > fixture/Cargo.lock
           git -C fixture add -A
@@ -64,7 +72,7 @@ jobs:
       - name: Fixture crate list
         run: |
           set -euo pipefail
-          printf '%s\n' '- aaa 1.0.0 (removed)' '- mmm 1.0.0 -> 2.0.0' '- zzz 3.0.0 (new)' > expected.txt
+          printf '%s\n' '- aaa 1.0.0 (removed)' '- ppp 1.0.0 (removed)' '- rrr 1.0.0 (new)' '- mmm 1.0.0 -> 2.0.0' '- sss 1.0.0 (removed)' '- ttt 2.0.0 (new)' '- zzz 3.0.0 (new)' > expected.txt
           diff expected.txt fixture/updated.txt
 
   actionlint:
@@ -202,7 +210,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/stub-bin"
           # shellcheck disable=SC2016
-          printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$RUNNER_TEMP/curl.log"' > "$RUNNER_TEMP/stub-bin/curl"
+          printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$RUNNER_TEMP/curl.log"' 'cat > /dev/null' > "$RUNNER_TEMP/stub-bin/curl"
           chmod +x "$RUNNER_TEMP/stub-bin/curl"
           echo "$RUNNER_TEMP/stub-bin" >> "$GITHUB_PATH"
       - name: Eligible run re-runs
@@ -227,6 +235,7 @@ jobs:
         run: |
           test "$(grep -c rerun-failed-jobs "$RUNNER_TEMP/curl.log")" = "1"
           grep -q "runs/42/rerun-failed-jobs" "$RUNNER_TEMP/curl.log"
+          ! grep -q "fixture-token" "$RUNNER_TEMP/curl.log"
 
   toolchain-pin-fixture:
     runs-on: ubuntu-latest
@@ -245,3 +254,128 @@ jobs:
           max-age-days: "0"
           branch: v1
           token: ${{ github.token }}
+
+  # Every step here must fail: a negative fixture that succeeds is
+  # a fail-open check. The final step asserts every outcome.
+  negative-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fixture files
+        run: |
+          mkdir -p fixture-assets/man fixture-pin/.github/workflows fixture-version
+          printf 'page\n' > fixture-assets/man/tool.1
+          git -C fixture-assets init -b main -q
+          git -C fixture-assets config user.name Test
+          git -C fixture-assets config user.email test@example.invalid
+          git -C fixture-assets add -A
+          git -C fixture-assets commit -q -m fixture
+          printf '%s\n' '      - uses: dtolnay/rust-toolchain@stable' > fixture-pin/.github/workflows/test.yml
+          printf '%s\n' '[package]' 'rust-version = "stable"' > fixture-version/Cargo.toml
+      - id: actionlint-glob
+        continue-on-error: true
+        uses: ./actionlint
+        with:
+          shellcheck-globs: "missing/*.sh"
+      - id: typos-isolated
+        continue-on-error: true
+        uses: ./typos
+        with:
+          isolated: "yes"
+      - id: lockfile-base
+        continue-on-error: true
+        uses: ./lockfile-crates
+        with:
+          base: missing-ref
+      - id: read-rust-version-invalid
+        continue-on-error: true
+        uses: ./read-rust-version
+        with:
+          working-directory: fixture-version
+      - id: freshness-check
+        continue-on-error: true
+        uses: ./freshness
+        with:
+          checks: bogus
+      - id: freshness-deny-args
+        continue-on-error: true
+        uses: ./freshness
+        with:
+          checks: deny
+          deny-args: "check --allow unlicensed"
+      - id: codeql-combo
+        continue-on-error: true
+        uses: ./codeql
+        with:
+          language: swift
+          build-mode: none
+      - id: codeql-manual
+        continue-on-error: true
+        uses: ./codeql
+        with:
+          language: c-cpp
+          build-mode: manual
+      - id: dependency-review-severity
+        continue-on-error: true
+        uses: ./dependency-review
+        with:
+          fail-on-severity: severe
+      - id: assets-drift-mode
+        continue-on-error: true
+        uses: ./assets-drift
+        with:
+          gen-bin: tool-gen
+          mode: sideways
+      - id: assets-drift-overlap
+        continue-on-error: true
+        uses: ./assets-drift
+        with:
+          gen-bin: tool-gen
+          asset-dirs: man
+          output-dir: .
+          working-directory: fixture-assets
+      - id: debug-rerun-repository
+        continue-on-error: true
+        uses: ./debug-rerun
+        with:
+          token: fixture-token
+          repository: ../..
+          run-id: "42"
+          conclusion: failure
+          run-attempt: "1"
+          workflow-name: test
+      - id: toolchain-pin-ref
+        continue-on-error: true
+        uses: ./toolchain-pin
+        with:
+          working-directory: fixture-pin
+      - name: Every negative fixture failed
+        env:
+          OUTCOMES: >-
+            actionlint-glob=${{ steps.actionlint-glob.outcome }}
+            typos-isolated=${{ steps.typos-isolated.outcome }}
+            lockfile-base=${{ steps.lockfile-base.outcome }}
+            read-rust-version-invalid=${{ steps.read-rust-version-invalid.outcome }}
+            freshness-check=${{ steps.freshness-check.outcome }}
+            freshness-deny-args=${{ steps.freshness-deny-args.outcome }}
+            codeql-combo=${{ steps.codeql-combo.outcome }}
+            codeql-manual=${{ steps.codeql-manual.outcome }}
+            dependency-review-severity=${{ steps.dependency-review-severity.outcome }}
+            assets-drift-mode=${{ steps.assets-drift-mode.outcome }}
+            assets-drift-overlap=${{ steps.assets-drift-overlap.outcome }}
+            debug-rerun-repository=${{ steps.debug-rerun-repository.outcome }}
+            toolchain-pin-ref=${{ steps.toolchain-pin-ref.outcome }}
+        run: |
+          set -euo pipefail
+          for outcome in $OUTCOMES; do
+            case "$outcome" in
+              *=failure) echo "ok: $outcome" ;;
+              *)
+                echo "negative fixture did not fail: $outcome" >&2
+                exit 1
+                ;;
+            esac
+          done

@@ -13,10 +13,14 @@ status checks keep their names.
 Installs actionlint 1.7.12 by sha256 digest, asserts shellcheck is
 present, runs `actionlint -color`, then shellchecks the scripts the
 `shellcheck-globs` input names (default
-`scripts/*.sh .github/workflows/*.sh`), whole-file. Every glob
-must match at least one file: an emptied directory fails the step
-instead of passing without checking anything. An empty
-`shellcheck-globs` skips the shellcheck step.
+`scripts/*.sh .github/workflows/*.sh`), whole-file. Linux x86_64
+runners only: the pinned tarball is the `linux_amd64` build, and
+another platform fails with that named. Every glob must match at
+least one file: an emptied directory fails the step instead of
+passing without checking anything. Globs are space-separated, or
+one per line to name files with spaces in their names. An empty
+`shellcheck-globs` skips the shellcheck step. Dependabot does not
+track the actionlint pin; it moves by hand with its digest.
 
 ```yaml
       - uses: actions/checkout@<full-commit-sha> # v7.0.1
@@ -29,8 +33,9 @@ instead of passing without checking anything. An empty
 
 Runs crate-ci/typos v1.53.0, pinned by full commit SHA. The
 consuming repository `typos.toml` is auto-discovered; `files`,
-`config`, and `isolated` inputs pass through. Changes are never
-written back.
+`config`, and `isolated` inputs pass through, with `isolated`
+validated as `true` or `false` and a named `config` file required
+to exist. Changes are never written back.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/typos@<full-commit-sha> # v1.0.0
@@ -41,10 +46,14 @@ written back.
 Writes the Cargo.lock package changes against a base ref to a file,
 one line per package: `- <name> <old> -> <new>` for a version
 change, `- <name> <new> (new)` for an added package, and
-`- <name> <old> (removed)` for a dropped package. The list is
-parsed from `git diff <base>...HEAD -- Cargo.lock` by
+`- <name> <old> (removed)` for a dropped package. A package
+removed and another added in the same place reports both lines,
+at equal or different versions. The list is parsed from the
+full-context `git diff <base>...HEAD -- Cargo.lock` by
 `lockfile-crates/lockfile-crates.awk`; the base ref must exist in
-the checkout, so the consuming checkout needs full history.
+the checkout, so the consuming checkout needs full history. No
+Cargo.lock at the base or at `HEAD`, an unresolvable base, and an
+`output` naming the Cargo.lock itself fail the step.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/lockfile-crates@<full-commit-sha> # v1.0.0
@@ -142,7 +151,8 @@ scanned.
 
 Reads `rust-version` from a Cargo manifest (`package.rust-version`
 or `workspace.package.rust-version`, with
-`{ workspace = true }` inheritance resolved), validates the
+`{ workspace = true }` inheritance resolved in the same manifest
+or in the workspace root manifest above it), validates the
 `X.Y[.Z]` shape, writes it to the `value` output, and exports
 `RUSTUP_TOOLCHAIN` for later steps in the job so a
 `rust-toolchain.toml` channel does not shadow the derived version.
@@ -161,18 +171,22 @@ version:
 
 ### `freshness`
 
-Fails on a stale `Cargo.lock`, unused dependencies
-(`cargo machete`), outdated dependencies (`cargo outdated
---exit-code 1`), advisories (`cargo audit`), and cargo-deny
-policy failures. The caller checks out the repository and
-installs the Rust toolchain and cache; the action installs the
-check tools at pinned versions with `--locked` and runs the
-`checks` input subset in a fixed order. Repository-specific extra
+Fails on a stale `Cargo.lock`, unused dependencies, outdated
+dependencies, advisories, and cargo-deny policy failures. The
+caller checks out the repository and installs the Rust toolchain
+and cache; the action installs the check tools at pinned versions
+with `--locked` and runs the `checks` input subset in a fixed
+order. The tools run by their installed binary path, never as
+`cargo <tool>`: a repository `.cargo/config.toml` alias named
+`audit`, `machete`, `outdated`, or `deny` shadows the external
+subcommand and would replace the check. Repository-specific extra
 checks stay as steps in the calling workflow, after this action.
-`deny-args: check advisories` with `checks: deny` is an
-advisories-only run against a freshly fetched advisory database.
-Feature selection stays with the consuming `deny.toml`; no
-`--all-features` is added.
+`deny-args` names cargo-deny check categories only (`check`, or
+`check` plus any of `advisories`, `bans`, `licenses`, `sources`);
+options such as `--allow` are rejected. `deny-args: check
+advisories` with `checks: deny` is an advisories-only run against
+a freshly fetched advisory database. Feature selection stays with
+the consuming `deny.toml`; no `--all-features` is added.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/freshness@<full-commit-sha> # v1.2.0
@@ -183,12 +197,24 @@ Feature selection stays with the consuming `deny.toml`; no
 ### `codeql`
 
 Runs CodeQL `init` and `analyze` for one language at one pinned
-CodeQL action version, so the two steps cannot drift apart. The
-calling job keeps the trigger, permissions
-(`security-events: write`), and language matrix, so check names
-stay the consuming repository's. The query suite defaults to
-`security-and-quality`; empty `queries` uses the CodeQL default
-suite. The SARIF category defaults to `/language:<language>`.
+CodeQL action version, so the two steps cannot drift apart;
+Dependabot groups the init/analyze pair so the pins move
+together. The calling job keeps the trigger, permissions
+(`security-events: write`, `contents: read`, and `actions: read`
+for a private repository), and language matrix, so check names
+stay the consuming repository's. The language/build-mode pair is
+validated against the modes CodeQL supports: `none` for
+`actions`, `javascript-typescript`, `python`, `ruby`, and `rust`;
+`autobuild` or `manual` for `go` and `swift`; any of the three
+for `c-cpp`, `csharp`, and `java-kotlin`. `build-mode: manual`
+requires `build-command`, which runs between init and analyze.
+The query suite defaults to `security-and-quality` and replaces
+the config-file queries; prefix `queries` with `+` to add to
+them, or set it empty for the config-file queries or the CodeQL
+default suite. The SARIF category defaults to
+`/language:<language>`. `upload: failure-only` uploads only when
+the analysis fails; `upload: false` uploads nothing and findings
+do not gate the job.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/codeql@<full-commit-sha> # v1.2.0
@@ -201,15 +227,22 @@ suite. The SARIF category defaults to `/language:<language>`.
 
 Runs the dependency review action at a pinned version. The
 calling job keeps the pull-request trigger and permissions
-(`pull-requests: write` for the summary comment). The license
-allow list mirrors the consuming repository `deny.toml` and stays
-in the calling workflow, as do per-package exemptions for
-dependencies that are never linked into a shipped artifact. The
-defaults fail on `high` severity and comment on failure.
+(`contents: read`, plus `pull-requests: write` for the summary
+comment). The license allow list mirrors the consuming
+repository `deny.toml` and stays in the calling workflow, as do
+per-package exemptions for dependencies that are never linked
+into a shipped artifact. `fail-on-severity` and
+`comment-summary-in-pr` default to empty: a wrapper default would
+shadow the `config-file` values, so empty leaves the config file
+in force, or the upstream defaults (`low` severity, `never`
+comment) when no config file sets them. Set both explicitly, as
+in the example, when no config file carries them.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/dependency-review@<full-commit-sha> # v1.2.0
         with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
           allow-licenses: 'Apache-2.0, MIT'
           allow-dependencies-licenses: 'pkg:githubactions/Swatinem/rust-cache'
 ```
@@ -219,14 +252,19 @@ defaults fail on `high` severity and comment on failure.
 Regenerates checked-in assets with a generator binary and fails
 if the committed assets drifted. The caller checks out the
 repository and installs the Rust toolchain and cache; generator
-tests and lint stay as steps in the calling workflow. In
-`output-dir` mode (the default) the generator takes an output
-directory argument and writes each asset directory under its base
-name there; `asset-dirs: crates/tool/man crates/tool/completions`
-diffs against `<output>/man` and `<output>/completions`, so base
-names must be unique. In `in-place` mode the asset directories
-are removed, the generator runs with no argument and rewrites
-them, and a git diff or untracked file in them fails; removal
+tests and lint stay as steps in the calling workflow. The asset
+directories must be clean in git. In `output-dir` mode (the
+default) the generator takes an output directory argument and
+writes each asset directory under its base name there;
+`asset-dirs: crates/tool/man crates/tool/completions` compares
+against `<output>/man` and `<output>/completions`, contents and
+executable bits included, so base names must be unique. A
+supplied `output-dir` must not overlap a committed asset
+directory in either direction, and its generated subdirectories
+start empty, so a stale asset from a previous run masks nothing.
+In `in-place` mode the asset directories are removed, the
+generator runs with no argument and rewrites them, and a git
+diff or an untracked or ignored file in them fails; removal
 first makes an asset the generator no longer emits surface as a
 deletion. `package` adds `-p <package>` for a workspace member's
 generator.
@@ -265,13 +303,16 @@ re-run could re-publish.
 
 Fails when the `dtolnay/rust-toolchain` pin across the workflow
 files is not one full commit SHA, no longer resolves upstream
-(branch commits are garbage-collected), or is older than
-`max-age-days` (default 45), naming the current branch HEAD to
-re-pin to. `branch` names the tracked branch (`stable`, `master`,
-or a tag). A tag pin is immutable and Dependabot tracks it, so it
-takes `max-age-days: "0"`: resolve-only, plus the one-SHA check
-across every workflow file. The calling workflow keeps the
-schedule.
+(branch commits are garbage-collected), is dated in the future,
+or is older than `max-age-days` (default 45), naming the current
+branch HEAD to re-pin to. Only `uses:` values count, matched
+case-insensitively as GitHub resolves them; a commented-out pin
+counts for nothing, and an unreadable workflow file fails instead
+of being skipped. `branch` names the tracked branch (`stable`,
+`master`, or a tag). A tag pin is immutable and Dependabot tracks
+it, so it takes `max-age-days: "0"`: resolve-only, plus the
+one-SHA check across every workflow file. The calling workflow
+keeps the schedule.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/toolchain-pin@<full-commit-sha> # v1.2.0
@@ -283,11 +324,11 @@ schedule.
 
 | Action | Input | Default | Meaning |
 |---|---|---|---|
-| `actionlint` | `shellcheck-globs` | `scripts/*.sh .github/workflows/*.sh` | Space-separated globs for the shellcheck step. Empty skips it. |
+| `actionlint` | `shellcheck-globs` | `scripts/*.sh .github/workflows/*.sh` | Globs for the shellcheck step, space-separated or one per line. Every glob must match a file. Empty skips it. Linux x86_64 runners only. |
 | `actionlint` | `working-directory` | `.` | Directory holding the checkout to check. |
 | `typos` | `files` | empty | Files or patterns to check. Empty checks the tree. |
 | `typos` | `config` | empty | Custom config file. Empty auto-discovers `typos.toml`. |
-| `typos` | `isolated` | `false` | Ignore implicit configuration files. |
+| `typos` | `isolated` | `false` | Ignore implicit configuration files: `true` or `false`. |
 | `lockfile-crates` | `base` | required | Base ref for the Cargo.lock diff. |
 | `lockfile-crates` | `output` | `updated-crates.txt` | Path the crate list is written to. |
 | `lockfile-crates` | `working-directory` | `.` | Directory holding the git checkout to diff. |
@@ -301,15 +342,16 @@ schedule.
 | `read-rust-version` | `working-directory` | `.` | Directory holding the manifest. |
 | `read-rust-version` | `export-rustup-toolchain` | `true` | Export `RUSTUP_TOOLCHAIN` for later steps in the job. |
 | `freshness` | `checks` | `lockfile,machete,outdated,audit,deny` | Checks to run. Unknown, empty, or repeated checks fail. |
-| `freshness` | `deny-args` | `check` | Arguments after `cargo deny` for the deny check. |
+| `freshness` | `deny-args` | `check` | cargo-deny check categories: `check` plus any of `advisories`, `bans`, `licenses`, `sources`. Options are rejected. |
 | `freshness` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `codeql` | `language` | required | CodeQL language to analyze. |
-| `codeql` | `build-mode` | `none` | CodeQL build mode: `none`, `autobuild`, or `manual`. |
-| `codeql` | `queries` | `security-and-quality` | Query suite. Empty uses the CodeQL default suite. |
+| `codeql` | `build-mode` | `none` | CodeQL build mode: `none`, `autobuild`, or `manual`, validated against the language. |
+| `codeql` | `build-command` | empty | Build command for `build-mode: manual`, run between init and analyze. Required with `manual`, rejected otherwise. |
+| `codeql` | `queries` | `security-and-quality` | Query suites, comma-separated. Replaces config-file queries; a leading `+` adds to them. Empty uses the config-file queries or the CodeQL default suite. |
 | `codeql` | `category` | empty | SARIF category. Empty derives `/language:<language>`. |
-| `codeql` | `upload` | `true` | Upload SARIF results to code scanning. |
-| `dependency-review` | `fail-on-severity` | `high` | Lowest advisory severity that fails. |
-| `dependency-review` | `comment-summary-in-pr` | `on-failure` | Summary comment mode: `always`, `never`, or `on-failure`. |
+| `codeql` | `upload` | `true` | Upload SARIF results to code scanning: `true`, `false`, or `failure-only`. |
+| `dependency-review` | `fail-on-severity` | empty | Lowest advisory severity that fails. Empty uses the config-file value or the upstream default (`low`). |
+| `dependency-review` | `comment-summary-in-pr` | empty | Summary comment mode: `always`, `never`, or `on-failure`. Empty uses the config-file value or the upstream default (`never`). |
 | `dependency-review` | `allow-licenses` | empty | SPDX license allow list mirroring the consuming `deny.toml`. |
 | `dependency-review` | `allow-dependencies-licenses` | empty | Package URLs exempt from the license check. |
 | `dependency-review` | `config-file` | empty | Dependency review config file in the consuming repository. |
@@ -317,8 +359,8 @@ schedule.
 | `assets-drift` | `package` | empty | Cargo package holding the generator binary. |
 | `assets-drift` | `features` | `gen` | Cargo features for the generator build. Empty builds without `--features`. |
 | `assets-drift` | `asset-dirs` | `man completions` | Committed asset directories. Base names must be unique. |
-| `assets-drift` | `mode` | `output-dir` | `output-dir` diffs against a generated tree; `in-place` regenerates over the committed directories and checks git. |
-| `assets-drift` | `output-dir` | empty | Output directory for `output-dir` mode. Empty uses a fresh runner temp directory. |
+| `assets-drift` | `mode` | `output-dir` | `output-dir` compares against a generated tree; `in-place` regenerates over the committed directories and checks git. Asset directories must be clean in git. |
+| `assets-drift` | `output-dir` | empty | Output directory for `output-dir` mode. Empty uses a fresh runner temp directory. Must not overlap a committed asset directory. |
 | `assets-drift` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `debug-rerun` | `token` | required | Token with actions write permission. |
 | `debug-rerun` | `repository` | the calling repository | Repository holding the run, as `owner/name`. |
@@ -327,12 +369,36 @@ schedule.
 | `debug-rerun` | `run-attempt` | the `workflow_run` event attempt | Workflow run attempt. |
 | `debug-rerun` | `workflow-name` | the `workflow_run` event workflow name | Name of the workflow that produced the run. |
 | `debug-rerun` | `self-name` | `debug-rerun` | Calling workflow name, never re-run. |
-| `toolchain-pin` | `files` | `.github/workflows/*.yml .github/workflows/*.yaml` | Workflow files or globs holding the pin. |
+| `toolchain-pin` | `files` | `.github/workflows/*.yml .github/workflows/*.yaml` | Workflow files or globs holding the pin, space-separated or one per line. |
 | `toolchain-pin` | `max-age-days` | `45` | Oldest accepted pin age in days. Zero is resolve-only, for a tag pin. |
 | `toolchain-pin` | `branch` | `stable` | Upstream branch the pin tracks, named in the re-pin message. |
 | `toolchain-pin` | `upstream-repository` | `dtolnay/rust-toolchain` | Repository holding the pinned action. |
 | `toolchain-pin` | `token` | empty | Token for the GitHub API lookup. |
 | `toolchain-pin` | `working-directory` | `.` | Directory holding the workflow files. |
+
+## Permissions
+
+The calling job grants what the action needs; composite actions
+cannot request permissions themselves.
+
+| Action | Permissions |
+|---|---|
+| `actionlint`, `typos`, `narration-check`, `read-rust-version`, `freshness`, `assets-drift`, `lockfile-crates` | `contents: read` (the checkout) |
+| `codeql` | `security-events: write`, `contents: read`, `actions: read` for a private repository |
+| `dependency-review` | `contents: read`, plus `pull-requests: write` when the summary comment is on |
+| `debug-rerun` | `actions: write` |
+| `toolchain-pin` | `contents: read` when the token reads a private upstream repository; a public upstream needs no permission |
+
+## Portability
+
+The scripts run under bash and use Python 3 standard library
+only; `read-rust-version` needs Python 3.11 or newer for
+`tomllib`. No GNU-only grep or date flags and no bash 4
+associative arrays, so the scripts run on macOS runners with
+bash 3.2. The exceptions are stated per action: `actionlint`
+needs a Linux x86_64 runner, and `freshness` and `assets-drift`
+need the caller's Rust toolchain. `codeql` with `language: swift`
+needs a macOS runner, as CodeQL does.
 
 ## Releases
 

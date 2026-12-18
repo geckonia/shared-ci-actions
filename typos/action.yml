@@ -14,12 +14,21 @@ inputs:
     required: false
     default: ""
   isolated:
-    description: Ignore implicit configuration files.
+    description: "Ignore implicit configuration files: true or false."
     required: false
     default: "false"
 runs:
   using: composite
   steps:
+    - name: Validate typos inputs
+      shell: bash
+      env:
+        INPUT_ISOLATED: ${{ inputs.isolated }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/validate.sh"
     # Config auto-discovered from the consuming repository typos.toml
     # unless the config input names a file.
     - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
