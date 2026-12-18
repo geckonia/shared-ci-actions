@@ -62,17 +62,24 @@ shared repository has no Cargo project for them to check.
   `freshness` check, `deny-args` outside the cargo-deny check
   categories, an invalid `codeql` language, build mode, upload
   value, or language/build-mode pair, `manual` without a
-  `build-command` or a `build-command` outside `manual`, an
+  non-empty `build-command` or a `build-command` outside
+  `manual`, an
   invalid `dependency-review` severity, comment mode, license
   entry, or package URL, a missing `dependency-review` config
   file, an invalid `typos` `isolated` value or missing config
   file, an invalid `assets-drift` generator, package, feature,
   mode, or asset directory, dirty asset directories, an
-  `output-dir` overlapping a committed asset directory, a
+  `output-dir` overlapping a committed asset directory or
+  holding an entry outside the asset directory base names,
+  generated output outside the asset directories, a
   malformed `debug-rerun` repository, run id, attempt, or
-  conclusion, and a `toolchain-pin` file list naming no file, an
-  unreadable workflow file, a non-SHA pin, more than one pin, or
-  a future-dated pin exit non-zero. Empty `dependency-review`
+  conclusion, and a `toolchain-pin` file list naming no file, a
+  `files` entry matching no file, an unreadable or invalid-YAML
+  workflow file, a duplicate mapping key, a non-string `uses:`
+  value, a ref-less dtolnay uses value, a non-SHA pin, more than
+  one pin, or a future-dated pin exit non-zero. `toolchain-pin`
+  parses workflow YAML with PyYAML and exits non-zero when
+  `python3` cannot import it. Empty `dependency-review`
   severity and comment inputs are valid: they leave the config
   file, or the upstream default, in force. A guarded
   `debug-rerun` run (other conclusion, later attempt, itself) is
