@@ -13,9 +13,10 @@ status checks keep their names.
 Installs actionlint 1.7.12 by sha256 digest, asserts shellcheck is
 present, runs `actionlint -color`, then shellchecks the scripts the
 `shellcheck-globs` input names (default
-`scripts/*.sh .github/workflows/*.sh`). A glob with no match
-contributes no file; no matched file at all fails the step. An
-empty `shellcheck-globs` skips the shellcheck step.
+`scripts/*.sh .github/workflows/*.sh`), whole-file. Every glob
+must match at least one file: an emptied directory fails the step
+instead of passing without checking anything. An empty
+`shellcheck-globs` skips the shellcheck step.
 
 ```yaml
       - uses: actions/checkout@<full-commit-sha> # v7.0.1
@@ -137,6 +138,147 @@ scanned by its own comment syntax when it has one; a name with no
 known comment syntax, such as `.narration-allowlist`, is not
 scanned.
 
+### `read-rust-version`
+
+Reads `rust-version` from a Cargo manifest (`package.rust-version`
+or `workspace.package.rust-version`, with
+`{ workspace = true }` inheritance resolved), validates the
+`X.Y[.Z]` shape, writes it to the `value` output, and exports
+`RUSTUP_TOOLCHAIN` for later steps in the job so a
+`rust-toolchain.toml` channel does not shadow the derived version.
+Package and workspace versions that differ fail the step: one
+version is the source of truth. Assert the installed toolchain
+matches in the calling job when the job exists to test that
+version:
+
+```yaml
+      - uses: geckonia/shared-ci-actions/read-rust-version@<full-commit-sha> # v1.2.0
+        id: toolchain
+      - uses: dtolnay/rust-toolchain@<full-commit-sha> # v1
+        with:
+          toolchain: ${{ steps.toolchain.outputs.value }}
+```
+
+### `freshness`
+
+Fails on a stale `Cargo.lock`, unused dependencies
+(`cargo machete`), outdated dependencies (`cargo outdated
+--exit-code 1`), advisories (`cargo audit`), and cargo-deny
+policy failures. The caller checks out the repository and
+installs the Rust toolchain and cache; the action installs the
+check tools at pinned versions with `--locked` and runs the
+`checks` input subset in a fixed order. Repository-specific extra
+checks stay as steps in the calling workflow, after this action.
+`deny-args: check advisories` with `checks: deny` is an
+advisories-only run against a freshly fetched advisory database.
+Feature selection stays with the consuming `deny.toml`; no
+`--all-features` is added.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/freshness@<full-commit-sha> # v1.2.0
+        with:
+          checks: lockfile,audit,deny
+```
+
+### `codeql`
+
+Runs CodeQL `init` and `analyze` for one language at one pinned
+CodeQL action version, so the two steps cannot drift apart. The
+calling job keeps the trigger, permissions
+(`security-events: write`), and language matrix, so check names
+stay the consuming repository's. The query suite defaults to
+`security-and-quality`; empty `queries` uses the CodeQL default
+suite. The SARIF category defaults to `/language:<language>`.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/codeql@<full-commit-sha> # v1.2.0
+        with:
+          language: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+```
+
+### `dependency-review`
+
+Runs the dependency review action at a pinned version. The
+calling job keeps the pull-request trigger and permissions
+(`pull-requests: write` for the summary comment). The license
+allow list mirrors the consuming repository `deny.toml` and stays
+in the calling workflow, as do per-package exemptions for
+dependencies that are never linked into a shipped artifact. The
+defaults fail on `high` severity and comment on failure.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/dependency-review@<full-commit-sha> # v1.2.0
+        with:
+          allow-licenses: 'Apache-2.0, MIT'
+          allow-dependencies-licenses: 'pkg:githubactions/Swatinem/rust-cache'
+```
+
+### `assets-drift`
+
+Regenerates checked-in assets with a generator binary and fails
+if the committed assets drifted. The caller checks out the
+repository and installs the Rust toolchain and cache; generator
+tests and lint stay as steps in the calling workflow. In
+`output-dir` mode (the default) the generator takes an output
+directory argument and writes each asset directory under its base
+name there; `asset-dirs: crates/tool/man crates/tool/completions`
+diffs against `<output>/man` and `<output>/completions`, so base
+names must be unique. In `in-place` mode the asset directories
+are removed, the generator runs with no argument and rewrites
+them, and a git diff or untracked file in them fails; removal
+first makes an asset the generator no longer emits surface as a
+deletion. `package` adds `-p <package>` for a workspace member's
+generator.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/assets-drift@<full-commit-sha> # v1.2.0
+        with:
+          gen-bin: tool-gen
+```
+
+### `debug-rerun`
+
+Re-runs the failed jobs of a workflow run once, with debug
+logging enabled for the re-run attempt. The calling workflow
+keeps the `workflow_run` trigger (which only fires from the
+default branch), the watched-workflow list, and
+`actions: write` permission. Guards run in the action as well as
+in the calling job condition: only `failure` and `timed_out`
+conclusions, only attempt 1, and never the debug-rerun workflow
+itself. A guarded run is a no-op success. Release workflows stay
+off the watched list in the calling workflow: a failed release
+re-run could re-publish.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/debug-rerun@<full-commit-sha> # v1.2.0
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          conclusion: ${{ github.event.workflow_run.conclusion }}
+          run-attempt: ${{ github.event.workflow_run.run_attempt }}
+          workflow-name: ${{ github.event.workflow_run.name }}
+```
+
+### `toolchain-pin`
+
+Fails when the `dtolnay/rust-toolchain` pin across the workflow
+files is not one full commit SHA, no longer resolves upstream
+(branch commits are garbage-collected), or is older than
+`max-age-days` (default 45), naming the current branch HEAD to
+re-pin to. `branch` names the tracked branch (`stable`, `master`,
+or a tag). A tag pin is immutable and Dependabot tracks it, so it
+takes `max-age-days: "0"`: resolve-only, plus the one-SHA check
+across every workflow file. The calling workflow keeps the
+schedule.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/toolchain-pin@<full-commit-sha> # v1.2.0
+        with:
+          token: ${{ github.token }}
+```
+
 ## Inputs
 
 | Action | Input | Default | Meaning |
@@ -155,6 +297,42 @@ scanned.
 | `narration-check` | `allowlist-file` | empty | Repo-relative file listing exact paths to skip, one per line. Empty skips no path by allowlist. |
 | `narration-check` | `working-directory` | `.` | Directory holding the git checkout to scan. |
 | `narration-check` | `self-test` | `true` | Run the checker sample self-test before scanning. |
+| `read-rust-version` | `manifest` | `Cargo.toml` | Cargo manifest holding `rust-version`. |
+| `read-rust-version` | `working-directory` | `.` | Directory holding the manifest. |
+| `read-rust-version` | `export-rustup-toolchain` | `true` | Export `RUSTUP_TOOLCHAIN` for later steps in the job. |
+| `freshness` | `checks` | `lockfile,machete,outdated,audit,deny` | Checks to run. Unknown, empty, or repeated checks fail. |
+| `freshness` | `deny-args` | `check` | Arguments after `cargo deny` for the deny check. |
+| `freshness` | `working-directory` | `.` | Directory holding the Cargo project. |
+| `codeql` | `language` | required | CodeQL language to analyze. |
+| `codeql` | `build-mode` | `none` | CodeQL build mode: `none`, `autobuild`, or `manual`. |
+| `codeql` | `queries` | `security-and-quality` | Query suite. Empty uses the CodeQL default suite. |
+| `codeql` | `category` | empty | SARIF category. Empty derives `/language:<language>`. |
+| `codeql` | `upload` | `true` | Upload SARIF results to code scanning. |
+| `dependency-review` | `fail-on-severity` | `high` | Lowest advisory severity that fails. |
+| `dependency-review` | `comment-summary-in-pr` | `on-failure` | Summary comment mode: `always`, `never`, or `on-failure`. |
+| `dependency-review` | `allow-licenses` | empty | SPDX license allow list mirroring the consuming `deny.toml`. |
+| `dependency-review` | `allow-dependencies-licenses` | empty | Package URLs exempt from the license check. |
+| `dependency-review` | `config-file` | empty | Dependency review config file in the consuming repository. |
+| `assets-drift` | `gen-bin` | required | Generator binary name. |
+| `assets-drift` | `package` | empty | Cargo package holding the generator binary. |
+| `assets-drift` | `features` | `gen` | Cargo features for the generator build. Empty builds without `--features`. |
+| `assets-drift` | `asset-dirs` | `man completions` | Committed asset directories. Base names must be unique. |
+| `assets-drift` | `mode` | `output-dir` | `output-dir` diffs against a generated tree; `in-place` regenerates over the committed directories and checks git. |
+| `assets-drift` | `output-dir` | empty | Output directory for `output-dir` mode. Empty uses a fresh runner temp directory. |
+| `assets-drift` | `working-directory` | `.` | Directory holding the Cargo project. |
+| `debug-rerun` | `token` | required | Token with actions write permission. |
+| `debug-rerun` | `repository` | the calling repository | Repository holding the run, as `owner/name`. |
+| `debug-rerun` | `run-id` | the `workflow_run` event run id | Workflow run id. |
+| `debug-rerun` | `conclusion` | the `workflow_run` event conclusion | Workflow run conclusion. |
+| `debug-rerun` | `run-attempt` | the `workflow_run` event attempt | Workflow run attempt. |
+| `debug-rerun` | `workflow-name` | the `workflow_run` event workflow name | Name of the workflow that produced the run. |
+| `debug-rerun` | `self-name` | `debug-rerun` | Calling workflow name, never re-run. |
+| `toolchain-pin` | `files` | `.github/workflows/*.yml .github/workflows/*.yaml` | Workflow files or globs holding the pin. |
+| `toolchain-pin` | `max-age-days` | `45` | Oldest accepted pin age in days. Zero is resolve-only, for a tag pin. |
+| `toolchain-pin` | `branch` | `stable` | Upstream branch the pin tracks, named in the re-pin message. |
+| `toolchain-pin` | `upstream-repository` | `dtolnay/rust-toolchain` | Repository holding the pinned action. |
+| `toolchain-pin` | `token` | empty | Token for the GitHub API lookup. |
+| `toolchain-pin` | `working-directory` | `.` | Directory holding the workflow files. |
 
 ## Releases
 

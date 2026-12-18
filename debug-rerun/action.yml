@@ -1,0 +1,52 @@
+---
+name: debug-rerun
+description: >-
+  Re-run the failed jobs of a workflow run once, with debug logging
+  enabled for the re-run attempt.
+author: Tomáš Chvátal
+inputs:
+  token:
+    description: Token with actions write permission on the repository.
+    required: true
+  repository:
+    description: Repository holding the run, as owner/name.
+    required: false
+    default: ${{ github.repository }}
+  run-id:
+    description: Workflow run id from the workflow_run event.
+    required: false
+    default: ${{ github.event.workflow_run.id }}
+  conclusion:
+    description: Workflow run conclusion from the workflow_run event.
+    required: false
+    default: ${{ github.event.workflow_run.conclusion }}
+  run-attempt:
+    description: Workflow run attempt from the workflow_run event.
+    required: false
+    default: ${{ github.event.workflow_run.run_attempt }}
+  workflow-name:
+    description: Name of the workflow that produced the run.
+    required: false
+    default: ${{ github.event.workflow_run.name }}
+  self-name:
+    description: Name of the calling debug-rerun workflow, never re-run.
+    required: false
+    default: debug-rerun
+runs:
+  using: composite
+  steps:
+    - name: Re-run failed jobs with debug logging
+      shell: bash
+      env:
+        INPUT_TOKEN: ${{ inputs.token }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_RUN_ID: ${{ inputs.run-id }}
+        INPUT_CONCLUSION: ${{ inputs.conclusion }}
+        INPUT_RUN_ATTEMPT: ${{ inputs.run-attempt }}
+        INPUT_WORKFLOW_NAME: ${{ inputs.workflow-name }}
+        INPUT_SELF_NAME: ${{ inputs.self-name }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/debug-rerun.sh"
+branding:
+  icon: rotate-ccw
+  color: orange

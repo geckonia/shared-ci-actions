@@ -26,6 +26,15 @@ jobs:
         run: |
           python3 -m unittest discover -s narration-check/tests
           python3 narration-check/scripts/check-narration-comments.py --self-test
+      - name: Action script tests
+        run: |
+          python3 -m unittest discover -s read-rust-version
+          bash freshness/freshness-test.sh
+          bash codeql/validate-test.sh
+          bash dependency-review/validate-test.sh
+          bash assets-drift/assets-drift-test.sh
+          bash debug-rerun/debug-rerun-test.sh
+          bash toolchain-pin/toolchain-pin-test.sh
       - name: Fixture repository
         id: fixture
         run: |
@@ -67,7 +76,7 @@ jobs:
           persist-credentials: false
       - uses: ./actionlint
         with:
-          shellcheck-globs: "lockfile-crates/*.sh"
+          shellcheck-globs: "*/*.sh"
 
   typos:
     runs-on: ubuntu-latest
@@ -130,3 +139,109 @@ jobs:
           base: ${{ steps.fixture.outputs.base }}
           paths: fixtures
           allowlist-file: .narration-allowlist
+
+  read-rust-version-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fixture manifest
+        run: |
+          mkdir -p fixture
+          printf '%s\n' '[workspace.package]' 'rust-version = "1.99.1"' > fixture/Cargo.toml
+      - id: toolchain
+        uses: ./read-rust-version
+        with:
+          working-directory: fixture
+      - name: Fixture version
+        env:
+          VALUE: ${{ steps.toolchain.outputs.value }}
+        run: |
+          test "$VALUE" = "1.99.1"
+          test "$RUSTUP_TOOLCHAIN" = "1.99.1"
+
+  codeql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./codeql
+        with:
+          language: actions
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./dependency-review
+        with:
+          allow-licenses: '0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, ISC, MIT, Unicode-3.0, Unlicense, Zlib'
+
+  debug-rerun-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stub curl
+        run: |
+          mkdir -p "$RUNNER_TEMP/stub-bin"
+          # shellcheck disable=SC2016
+          printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$RUNNER_TEMP/curl.log"' > "$RUNNER_TEMP/stub-bin/curl"
+          chmod +x "$RUNNER_TEMP/stub-bin/curl"
+          echo "$RUNNER_TEMP/stub-bin" >> "$GITHUB_PATH"
+      - name: Eligible run re-runs
+        uses: ./debug-rerun
+        with:
+          token: fixture-token
+          repository: owner/repo
+          run-id: "42"
+          conclusion: failure
+          run-attempt: "1"
+          workflow-name: test
+      - name: Guarded run is a no-op
+        uses: ./debug-rerun
+        with:
+          token: fixture-token
+          repository: owner/repo
+          run-id: "43"
+          conclusion: success
+          run-attempt: "1"
+          workflow-name: test
+      - name: One re-run request posted
+        run: |
+          test "$(grep -c rerun-failed-jobs "$RUNNER_TEMP/curl.log")" = "1"
+          grep -q "runs/42/rerun-failed-jobs" "$RUNNER_TEMP/curl.log"
+
+  toolchain-pin-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fixture workflow
+        run: |
+          mkdir -p fixture/.github/workflows
+          printf '%s\n' '      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1' > fixture/.github/workflows/test.yml
+      - uses: ./toolchain-pin
+        with:
+          working-directory: fixture
+          max-age-days: "0"
+          branch: v1
+          token: ${{ github.token }}

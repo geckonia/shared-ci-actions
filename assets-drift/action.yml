@@ -1,0 +1,63 @@
+---
+name: assets-drift
+description: >-
+  Regenerate checked-in assets with a generator binary and fail if
+  the committed assets drifted.
+author: Tomáš Chvátal
+inputs:
+  gen-bin:
+    description: Generator binary name, run with cargo run --locked.
+    required: true
+  package:
+    description: Cargo package holding the generator binary. Empty runs without -p.
+    required: false
+    default: ""
+  features:
+    description: Cargo features for the generator build, space or comma separated. Empty builds without --features.
+    required: false
+    default: gen
+  asset-dirs:
+    description: >-
+      Space or newline separated committed asset directories. In
+      output-dir mode the generator writes each directory under its
+      base name inside the output directory, so base names must be
+      unique.
+    required: false
+    default: "man completions"
+  mode:
+    description: >-
+      output-dir passes an output directory argument to the
+      generator and diffs each asset directory against it.
+      in-place removes the asset directories, runs the generator
+      with no argument, and fails on a git diff or untracked files
+      in them.
+    required: false
+    default: output-dir
+  output-dir:
+    description: >-
+      Output directory for output-dir mode. Empty uses a fresh
+      directory under the runner temp directory.
+    required: false
+    default: ""
+  working-directory:
+    description: Directory holding the Cargo project.
+    required: false
+    default: .
+runs:
+  using: composite
+  steps:
+    - name: Regenerate assets and fail on drift
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_GEN_BIN: ${{ inputs.gen-bin }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_FEATURES: ${{ inputs.features }}
+        INPUT_ASSET_DIRS: ${{ inputs.asset-dirs }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_OUTPUT_DIR: ${{ inputs.output-dir }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/assets-drift.sh"
+branding:
+  icon: file-text
+  color: yellow

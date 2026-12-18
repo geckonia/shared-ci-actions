@@ -1,0 +1,53 @@
+---
+name: dependency-review
+description: >-
+  Fail a pull request that adds a vulnerable or disallowed-license
+  dependency.
+author: Tomáš Chvátal
+inputs:
+  fail-on-severity:
+    description: "Lowest advisory severity that fails: low, moderate, high, or critical."
+    required: false
+    default: high
+  comment-summary-in-pr:
+    description: "Post the review summary as a pull request comment: always, never, or on-failure."
+    required: false
+    default: on-failure
+  allow-licenses:
+    description: >-
+      Comma-separated SPDX license allow list, mirroring the
+      consuming repository deny.toml. Empty allows every license.
+    required: false
+    default: ""
+  allow-dependencies-licenses:
+    description: >-
+      Comma-separated package URLs exempt from the license check,
+      for dependencies that are never linked into a shipped
+      artifact.
+    required: false
+    default: ""
+  config-file:
+    description: Dependency review config file in the consuming repository.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Validate dependency-review inputs
+      shell: bash
+      env:
+        INPUT_FAIL_ON_SEVERITY: ${{ inputs.fail-on-severity }}
+        INPUT_COMMENT_SUMMARY_IN_PR: ${{ inputs.comment-summary-in-pr }}
+        INPUT_CONFIG_FILE: ${{ inputs.config-file }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/validate.sh"
+    - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+      with:
+        fail-on-severity: ${{ inputs.fail-on-severity }}
+        comment-summary-in-pr: ${{ inputs.comment-summary-in-pr }}
+        allow-licenses: ${{ inputs.allow-licenses }}
+        allow-dependencies-licenses: ${{ inputs.allow-dependencies-licenses }}
+        config-file: ${{ inputs.config-file }}
+branding:
+  icon: git-pull-request
+  color: purple

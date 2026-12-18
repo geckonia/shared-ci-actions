@@ -29,3 +29,38 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directory: "/read-rust-version"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directory: "/freshness"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directory: "/codeql"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directory: "/dependency-review"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directory: "/assets-drift"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directory: "/debug-rerun"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directory: "/toolchain-pin"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100

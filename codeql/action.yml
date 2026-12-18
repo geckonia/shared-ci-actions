@@ -1,0 +1,54 @@
+---
+name: codeql
+description: Run CodeQL init and analyze for one language.
+author: Tomáš Chvátal
+inputs:
+  language:
+    description: CodeQL language to analyze, for example rust or actions.
+    required: true
+  build-mode:
+    description: "CodeQL build mode: none, autobuild, or manual."
+    required: false
+    default: none
+  queries:
+    description: >-
+      Query suite passed to CodeQL init. Empty uses the CodeQL
+      default suite.
+    required: false
+    default: security-and-quality
+  category:
+    description: >-
+      SARIF category for the analysis. Empty derives
+      /language:<language>.
+    required: false
+    default: ""
+  upload:
+    description: Upload the SARIF results to code scanning.
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Validate CodeQL inputs
+      shell: bash
+      env:
+        INPUT_LANGUAGE: ${{ inputs.language }}
+        INPUT_BUILD_MODE: ${{ inputs.build-mode }}
+        INPUT_QUERIES: ${{ inputs.queries }}
+        INPUT_UPLOAD: ${{ inputs.upload }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/validate.sh"
+    - name: Initialize CodeQL
+      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      with:
+        languages: ${{ inputs.language }}
+        build-mode: ${{ inputs.build-mode }}
+        queries: ${{ inputs.queries }}
+    - name: Perform CodeQL Analysis
+      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+      with:
+        category: ${{ inputs.category || format('/language:{0}', inputs.language) }}
+        upload: ${{ inputs.upload }}
+branding:
+  icon: shield
+  color: blue
