@@ -34,6 +34,24 @@ valid high "" "" "" "pkg:cargo/serde@1.0.0, pkg:npm/express"
 valid high "" "" "" "pkg:cargo/foo@1.0?arch=x&os=y"
 valid high "" "" "" "pkg:cargo/foo@1.0?arch=x&os=y#sub/path"
 invalid high "" "" "" "pkg:cargo/foo@1.0?arch=x;os=y"
+# A colon in a package URL version or qualifier value is valid,
+# as are LicenseRef and DocumentRef license entries.
+valid high "" "" "" "pkg:docker/myimage@sha256:0123456789abcdef"
+valid high "" "" "" \
+  "pkg:cargo/foo@1.0?repository_url=https://example.invalid/foo"
+valid high "" "" "DocumentRef-x:LicenseRef-y"
+valid high "" "" "LicenseRef-foo, MIT+"
+valid high "" "" "(MIT OR Apache-2.0) AND BSD-3-Clause"
+# An unbalanced or operator-trailing license expression, a
+# lowercase operator, and a malformed package URL fail.
+invalid high "" "" "(MIT"
+invalid high "" "" "MIT AND"
+invalid high "" "" "MIT and Apache-2.0"
+invalid high "" "" "MIT Apache-2.0"
+invalid high "" "" "MIT WITH"
+invalid high "" "" "" "pkg:cargo/foo@"
+invalid high "" "" "" "pkg:serde"
+invalid high "" "" "" "pkg:cargo//foo"
 invalid severe on-failure ""
 invalid high sometimes ""
 invalid high on-failure "$tmp/missing.yml"

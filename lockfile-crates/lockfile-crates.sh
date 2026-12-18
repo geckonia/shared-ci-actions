@@ -45,9 +45,13 @@ if [ ! -d "$output_parent" ]; then
   exit 2
 fi
 # Writing the crate list over the lockfile destroys the input the
-# list describes.
-output_abs=$(cd "$output_parent" && pwd)/${output##*/}
-if [ "$output_abs" = "$PWD/Cargo.lock" ]; then
+# list describes. The parent resolves physically: a symlinked
+# parent directory naming the working directory is the lockfile
+# under another spelling, and the logical pwd does not see it.
+output_abs=$(cd "$output_parent" && pwd -P)/${output##*/}
+if [ "$output_abs" = "$(pwd -P)/Cargo.lock" ] \
+    || { [ -e "$output" ] && [ -e Cargo.lock ] \
+      && [ "$output" -ef Cargo.lock ]; }; then
   echo "output input names the Cargo.lock itself: $output" >&2
   exit 2
 fi

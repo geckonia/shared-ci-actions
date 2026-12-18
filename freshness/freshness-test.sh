@@ -145,4 +145,37 @@ grep -qx 'cargo-audit.exe audit' "$CARGO_LOG" \
   || fail "Windows .exe tool not run: $(cat "$CARGO_LOG")"
 rm "$tmp/bin/uname" "$tmp/cargo-home/bin/cargo-audit.exe"
 
+# check all is a deny category standing alone.
+: > "$CARGO_LOG"
+INPUT_CHECKS="deny" INPUT_DENY_ARGS="check all" \
+  bash "$script_dir/freshness.sh" > /dev/null \
+  || fail "deny-args check all rejected"
+grep -qx 'cargo-deny check all' "$CARGO_LOG" \
+  || fail "deny check all not run: $(cat "$CARGO_LOG")"
+
+# A Windows CARGO_HOME with backslash separators and a drive
+# root is absolute: the tool path names the installed .exe under
+# it, in either separator spelling. The fixture directory is
+# named for the drive so the converted path resolves here.
+cat > "$tmp/bin/uname" <<'STUB'
+#!/usr/bin/env bash
+printf 'MINGW64_NT-10.0\n'
+STUB
+chmod +x "$tmp/bin/uname"
+mkdir -p "$tmp/C:/cargo-home/bin"
+cat > "$tmp/C:/cargo-home/bin/cargo-audit.exe" <<'STUB'
+#!/usr/bin/env bash
+printf 'windows cargo-audit.exe %s\n' "$*" >> "$CARGO_LOG"
+STUB
+chmod +x "$tmp/C:/cargo-home/bin/cargo-audit.exe"
+for cargo_home in 'C:\cargo-home' 'C:/cargo-home'; do
+  : > "$CARGO_LOG"
+  (cd "$tmp" && CARGO_HOME="$cargo_home" INPUT_CHECKS="audit" \
+    bash "$script_dir/freshness.sh" > /dev/null) \
+    || fail "Windows CARGO_HOME rejected: $cargo_home"
+  grep -qx 'windows cargo-audit.exe audit' "$CARGO_LOG" \
+    || fail "Windows CARGO_HOME tool not run: $cargo_home"
+done
+rm "$tmp/bin/uname"
+
 echo "freshness tests passed"

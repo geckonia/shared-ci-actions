@@ -18,8 +18,9 @@ inputs:
   build-command:
     description: >-
       Build command for build-mode manual, run between CodeQL init
-      and analyze. Required with manual; rejected with any other
-      build mode.
+      and analyze. Required with manual, and a comment-only or
+      no-op-only command fails; rejected with any other build
+      mode.
     required: false
     default: ""
   queries:
