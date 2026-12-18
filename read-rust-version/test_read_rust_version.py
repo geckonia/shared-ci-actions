@@ -148,7 +148,7 @@ class ReadRustVersionTest(unittest.TestCase):
             "[package]\nrust-version = { workspace = true }\n",
             manifest_rel="crates/tool/Cargo.toml",
             extra_files={
-                "Cargo.toml": "[workspace]\n"
+                "Cargo.toml": '[workspace]\nmembers = ["crates/tool"]\n'
                 '[workspace.package]\nrust-version = "1.90.0"\n'
             },
         )
@@ -159,9 +159,122 @@ class ReadRustVersionTest(unittest.TestCase):
         result, _, _ = self.run_script(
             "[package]\nrust-version = { workspace = true }\n",
             manifest_rel="crates/tool/Cargo.toml",
-            extra_files={"Cargo.toml": "[workspace]\n"},
+            extra_files={
+                "Cargo.toml": '[workspace]\nmembers = ["crates/tool"]\n'
+            },
         )
         self.assertEqual(result.returncode, 2)
+
+    def test_inheritance_explicit_workspace_root_wins(self):
+        result, _, _ = self.run_script(
+            "[package]\n"
+            'workspace = "../root"\n'
+            "rust-version = { workspace = true }\n",
+            manifest_rel="member/Cargo.toml",
+            extra_files={
+                "Cargo.toml": '[workspace]\nmembers = ["member"]\n'
+                '[workspace.package]\nrust-version = "1.85"\n',
+                "root/Cargo.toml": '[workspace]\n'
+                'members = ["../member"]\n'
+                '[workspace.package]\nrust-version = "1.70"\n',
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "1.70")
+
+    def test_inheritance_unrelated_ancestor_fails(self):
+        for root in (
+            '[workspace]\nmembers = ["other"]\n'
+            '[workspace.package]\nrust-version = "1.70"\n',
+            "[workspace]\n"
+            '[workspace.package]\nrust-version = "1.70"\n',
+        ):
+            result, _, _ = self.run_script(
+                "[package]\nrust-version = { workspace = true }\n",
+                manifest_rel="sub/Cargo.toml",
+                extra_files={"Cargo.toml": root},
+            )
+            self.assertEqual(result.returncode, 2, root)
+
+    def test_inheritance_glob_member_and_exclude(self):
+        result, _, _ = self.run_script(
+            "[package]\nrust-version = { workspace = true }\n",
+            manifest_rel="crates/tool/Cargo.toml",
+            extra_files={
+                "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n'
+                '[workspace.package]\nrust-version = "1.90.0"\n'
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "1.90.0")
+        result, _, _ = self.run_script(
+            "[package]\nrust-version = { workspace = true }\n",
+            manifest_rel="crates/tool/Cargo.toml",
+            extra_files={
+                "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n'
+                'exclude = ["crates/tool"]\n'
+                '[workspace.package]\nrust-version = "1.90.0"\n'
+            },
+        )
+        self.assertEqual(result.returncode, 2)
+
+    def test_inheritance_excluded_member_searches_above(self):
+        result, _, _ = self.run_script(
+            "[package]\nrust-version = { workspace = true }\n",
+            manifest_rel="mid/sub/Cargo.toml",
+            extra_files={
+                "Cargo.toml": '[workspace]\nmembers = ["mid/sub"]\n'
+                '[workspace.package]\nrust-version = "1.85"\n',
+                "mid/Cargo.toml": "[workspace]\nmembers = []\n"
+                'exclude = ["sub"]\n'
+                '[workspace.package]\nrust-version = "1.70"\n',
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "1.85")
+
+    def test_inheritance_path_dependency_member(self):
+        result, _, _ = self.run_script(
+            "[package]\nrust-version = { workspace = true }\n",
+            manifest_rel="sub/Cargo.toml",
+            extra_files={
+                "Cargo.toml": '[package]\nname = "root"\n'
+                "[workspace]\n"
+                '[workspace.package]\nrust-version = "1.70"\n'
+                "[dependencies]\n"
+                'sub = { path = "sub" }\n'
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "1.70")
+
+    def test_inheritance_own_workspace_stops_search(self):
+        result, _, _ = self.run_script(
+            "[package]\nrust-version = { workspace = true }\n"
+            "[workspace]\n",
+            manifest_rel="sub/Cargo.toml",
+            extra_files={
+                "Cargo.toml": '[workspace]\nmembers = ["sub"]\n'
+                '[workspace.package]\nrust-version = "1.70"\n'
+            },
+        )
+        self.assertEqual(result.returncode, 2)
+
+    def test_package_workspace_invalid_shapes_fail(self):
+        for text in (
+            "[package]\nworkspace = 1\n"
+            "rust-version = { workspace = true }\n",
+            '[package]\nworkspace = ""\n'
+            "rust-version = { workspace = true }\n",
+            '[package]\nworkspace = "../root"\n'
+            "rust-version = { workspace = true }\n"
+            "[workspace]\n"
+            '[workspace.package]\nrust-version = "1.85"\n',
+            '[package]\nworkspace = "../missing"\n'
+            "rust-version = { workspace = true }\n",
+        ):
+            result, _, _ = self.run_script(text)
+            self.assertEqual(result.returncode, 2, text)
 
     def test_inheritance_extra_key_fails(self):
         result, _, _ = self.run_script(
