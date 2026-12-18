@@ -153,8 +153,10 @@ scanned.
 
 Reads `rust-version` from a Cargo manifest (`package.rust-version`
 or `workspace.package.rust-version`, with
-`{ workspace = true }` inheritance resolved in the same manifest
-or in the workspace root manifest above it), validates the
+`{ workspace = true }` inheritance resolved by Cargo workspace
+discovery: the same manifest holding a `[workspace]` table, the
+`package.workspace` root, or an ancestor workspace root listing
+the package as a member), validates the
 `X.Y[.Z]` shape, writes it to the `value` output, and exports
 `RUSTUP_TOOLCHAIN` for later steps in the job so a
 `rust-toolchain.toml` channel does not shadow the derived version.
@@ -185,7 +187,8 @@ subcommand and would replace the check. The `.exe` installed
 name is used on Windows runners only. Repository-specific extra
 checks stay as steps in the calling workflow, after this action.
 `deny-args` names cargo-deny check categories only (`check`, or
-`check` plus any of `advisories`, `bans`, `licenses`, `sources`);
+`check` plus any of `advisories`, `bans`, `licenses`, `sources`,
+or `check all` standing alone);
 options such as `--allow` are rejected. `deny-args: check
 advisories` with `checks: deny` is an advisories-only run against
 a freshly fetched advisory database. Feature selection stays with
@@ -211,7 +214,8 @@ validated against the modes CodeQL supports: `none` for
 `autobuild` or `manual` for `go` and `swift`; any of the three
 for `c-cpp`, `csharp`, and `java-kotlin`. `build-mode: manual`
 requires a non-empty `build-command`, which runs between init
-and analyze; a whitespace-only command fails validation.
+and analyze; a whitespace-only, comment-only, or no-op-only
+command (`:`, `true`, and their combinations) fails validation.
 The query suite defaults to `security-and-quality` and replaces
 the config-file queries; prefix `queries` with `+` to add to
 them, or set it empty for the config-file queries or the CodeQL
@@ -273,9 +277,12 @@ directory in either direction, its generated subdirectories
 start empty, so a stale asset from a previous run masks nothing,
 and it must hold no entry outside the asset directory base
 names. Generated output outside the asset directories fails in
-both modes: a new top-level directory in the output directory
-or the working tree, or a working-tree change outside the asset
-directories, is output nobody committed or compared.
+both modes: a new entry in the output directory, or a created,
+changed, or deleted tracked, untracked, or ignored file in the
+working tree outside the asset directories, is output nobody
+committed or compared. No component of an asset directory is a
+symlink, and a spelling with dot or empty components (`./man`,
+`man/`) names the same directory as the plain spelling.
 In `in-place` mode the asset directories are removed, the
 generator runs with no argument and rewrites them, and a git
 diff or an untracked or ignored file in them fails; removal
@@ -320,13 +327,15 @@ files is not one full commit SHA, no longer resolves upstream
 (branch commits are garbage-collected), is dated in the future,
 or is older than `max-age-days` (default 45), naming the current
 branch HEAD to re-pin to. The workflow files parse as YAML
-(PyYAML, importable by `python3` on the runner), and every
-`uses:` value in the parsed structure counts, in flow-mapping,
-quoted-key, folded-scalar, anchored, and job-level shapes alike,
-matched case-insensitively as GitHub resolves them. A
-commented-out pin or a run-script mention counts for nothing.
-An unreadable or invalid-YAML workflow file, a duplicate mapping
-key, a non-string `uses:` value, a `dtolnay/rust-toolchain`
+(PyYAML, importable by `python3` on the runner), and the `uses:`
+value of every job and step counts, in flow-mapping, quoted-key,
+folded-scalar, anchored, and job-level shapes alike, matched
+case-insensitively as GitHub resolves them. A `uses:` key in
+`env:` or `with:` is an input value, not an action reference,
+and a commented-out pin or a run-script mention counts for
+nothing. An unreadable or invalid-YAML workflow file, a
+duplicate mapping key, a non-string job or step `uses:` value, a
+`dtolnay/rust-toolchain`
 value with no ref, and a `files` entry matching no file fail
 instead of being skipped. The default `files` glob,
 `.github/workflows/*.y*ml`, matches both workflow extensions. `branch` names the tracked branch (`stable`,
@@ -363,7 +372,7 @@ keeps the schedule.
 | `read-rust-version` | `working-directory` | `.` | Directory holding the manifest. |
 | `read-rust-version` | `export-rustup-toolchain` | `true` | Export `RUSTUP_TOOLCHAIN` for later steps in the job. |
 | `freshness` | `checks` | `lockfile,machete,outdated,audit,deny` | Checks to run. Unknown, empty, or repeated checks fail. |
-| `freshness` | `deny-args` | `check` | cargo-deny check categories: `check` plus any of `advisories`, `bans`, `licenses`, `sources`. Options are rejected. |
+| `freshness` | `deny-args` | `check` | cargo-deny check categories: `check` plus any of `advisories`, `bans`, `licenses`, `sources`, or `check all` alone. Options are rejected. |
 | `freshness` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `codeql` | `language` | required | CodeQL language to analyze. |
 | `codeql` | `build-mode` | `none` | CodeQL build mode: `none`, `autobuild`, or `manual`, validated against the language. |
@@ -418,9 +427,9 @@ YAML with PyYAML, which `python3` on the runner must import, and
 fails when it cannot. `read-rust-version` needs Python 3.11 or
 newer for `tomllib`. No GNU-only grep or date flags and no bash
 4 associative arrays, so the scripts run on macOS runners with
-bash 3.2; a recursive `**` glob in `toolchain-pin` `files` or
-`actionlint` `shellcheck-globs` needs bash 4 globstar and fails
-on bash 3.2 instead of matching a narrower file set. The other
+bash 3.2; a recursive `**` component glob in `toolchain-pin`
+`files` or `actionlint` `shellcheck-globs` needs bash 4 globstar
+and fails on bash 3.2 instead of matching a narrower file set. The other
 exceptions are stated per action: `actionlint` needs a Linux
 x86_64 runner, and `freshness` and `assets-drift` need the
 caller's Rust toolchain. `codeql` with `language: swift` needs
