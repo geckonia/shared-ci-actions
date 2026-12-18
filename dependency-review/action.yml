@@ -6,17 +6,25 @@ description: >-
 author: Tomáš Chvátal
 inputs:
   fail-on-severity:
-    description: "Lowest advisory severity that fails: low, moderate, high, or critical."
+    description: >-
+      Lowest advisory severity that fails: low, moderate, high, or
+      critical. Empty uses the config-file value, or the upstream
+      default (low) when no config file sets one. A wrapper
+      default here would shadow the config file.
     required: false
-    default: high
+    default: ""
   comment-summary-in-pr:
-    description: "Post the review summary as a pull request comment: always, never, or on-failure."
+    description: >-
+      Post the review summary as a pull request comment: always,
+      never, or on-failure. Empty uses the config-file value, or
+      the upstream default (never).
     required: false
-    default: on-failure
+    default: ""
   allow-licenses:
     description: >-
       Comma-separated SPDX license allow list, mirroring the
-      consuming repository deny.toml. Empty allows every license.
+      consuming repository deny.toml. Empty allows every license
+      unless the config file restricts them.
     required: false
     default: ""
   allow-dependencies-licenses:
@@ -39,6 +47,8 @@ runs:
         INPUT_FAIL_ON_SEVERITY: ${{ inputs.fail-on-severity }}
         INPUT_COMMENT_SUMMARY_IN_PR: ${{ inputs.comment-summary-in-pr }}
         INPUT_CONFIG_FILE: ${{ inputs.config-file }}
+        INPUT_ALLOW_LICENSES: ${{ inputs.allow-licenses }}
+        INPUT_ALLOW_DEPENDENCIES_LICENSES: ${{ inputs.allow-dependencies-licenses }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')

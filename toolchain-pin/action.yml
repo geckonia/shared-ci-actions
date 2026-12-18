@@ -7,9 +7,10 @@ author: Tomáš Chvátal
 inputs:
   files:
     description: >-
-      Space or newline separated workflow files or globs holding
-      the dtolnay/rust-toolchain pin. Every file must exist, every
-      pin must be a full commit SHA, and all pins must be one SHA.
+      Workflow files or globs holding the dtolnay/rust-toolchain
+      pin, space-separated or one per line. Every file must exist
+      and be readable, every pin must be a full commit SHA, and
+      all pins must be one SHA.
     required: false
     default: ".github/workflows/*.yml .github/workflows/*.yaml"
   max-age-days:
