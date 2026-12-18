@@ -62,30 +62,31 @@ shared repository has no Cargo project for them to check.
   `freshness` check, `deny-args` outside the cargo-deny check
   categories, an invalid `codeql` language, build mode, upload
   value, or language/build-mode pair, `manual` without a
-  non-empty `build-command` or a `build-command` outside
-  `manual`, an
-  invalid `dependency-review` severity, comment mode, license
-  entry, or package URL, a missing `dependency-review` config
-  file, an invalid `typos` `isolated` value or missing config
-  file, an invalid `assets-drift` generator, package, feature,
-  mode, or asset directory, dirty asset directories, an
+  `build-command` that builds or a `build-command` outside
+  `manual`, an invalid `dependency-review` severity, comment
+  mode, license expression, or package URL, a missing
+  `dependency-review` config file, an invalid `typos` `isolated`
+  value or missing config file, an invalid `assets-drift` generator, package, feature,
+  mode, or asset directory, a symlinked or overlapping asset
+  directory, dirty asset directories, an
   `output-dir` overlapping a committed asset directory or
   holding an entry outside the asset directory base names,
   generated output outside the asset directories, a
   malformed `debug-rerun` repository, run id, attempt, or
   conclusion, and a `toolchain-pin` file list naming no file, a
   `files` entry matching no file, an unreadable or invalid-YAML
-  workflow file, a duplicate mapping key, a non-string `uses:`
-  value, a ref-less dtolnay uses value, a non-SHA pin, more than
-  one pin, or a future-dated pin exit non-zero. `toolchain-pin`
-  parses workflow YAML with PyYAML and exits non-zero when
+  workflow file, a duplicate mapping key, a non-string job or
+  step `uses:` value, a ref-less dtolnay uses value, a non-SHA
+  pin, more than one pin, or a future-dated pin exit non-zero.
+  `toolchain-pin` parses workflow YAML with PyYAML and exits non-zero when
   `python3` cannot import it. Empty `dependency-review`
   severity and comment inputs are valid: they leave the config
   file, or the upstream default, in force. A guarded
   `debug-rerun` run (other conclusion, later attempt, itself) is
   a no-op success. `read-rust-version` exits 2 on a missing
-  manifest, a missing, empty, or malformed version, and package
-  and workspace versions that differ.
+  manifest, a missing, empty, or malformed version, package
+  and workspace versions that differ, and inheritance naming a
+  workspace the package is not a member of.
   For `narration-check`, an unresolvable base, a missing allowlist
   file, an invalid path or allowlist entry, a `paths` entry
   matching no file, and an absolute or `..` allowlist-file path
