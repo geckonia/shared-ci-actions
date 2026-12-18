@@ -24,3 +24,8 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directory: "/narration-check"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100

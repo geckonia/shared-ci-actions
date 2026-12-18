@@ -1,0 +1,98 @@
+---
+name: narration-check
+description: Flag storytelling comments in a diff, a tree, or both.
+author: Tomáš Chvátal
+inputs:
+  base:
+    description: >-
+      Diff base ref. Empty uses the pull request base SHA, then the
+      push before SHA, then origin/main in the checkout.
+    required: false
+    default: ""
+  scan:
+    description: "Scan mode: diff, all, or both."
+    required: false
+    default: both
+  paths:
+    description: >-
+      Newline-separated repo-relative paths, directories, or globs
+      in scope. Empty scans every path. An entry matching no file
+      exits 2.
+    required: false
+    default: ""
+  allowlist-file:
+    description: >-
+      Repo-relative file listing exact paths to skip, one per line.
+      Empty skips no path by allowlist.
+    required: false
+    default: ""
+  working-directory:
+    description: Directory holding the git checkout to scan.
+    required: false
+    default: .
+  self-test:
+    description: Run the checker sample self-test before scanning.
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Narration comments
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_SCAN: ${{ inputs.scan }}
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_ALLOWLIST_FILE: ${{ inputs.allowlist-file }}
+        INPUT_SELF_TEST: ${{ inputs.self-test }}
+        EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        case "$INPUT_SCAN" in
+          diff|all|both) ;;
+          *)
+            echo "invalid scan input: $INPUT_SCAN (want diff, all, or both)" >&2
+            exit 2
+            ;;
+        esac
+        case "$INPUT_SELF_TEST" in
+          true|false) ;;
+          *)
+            echo "invalid self-test input: $INPUT_SELF_TEST (want true or false)" >&2
+            exit 2
+            ;;
+        esac
+        args=()
+        while IFS= read -r entry; do
+          entry="${entry#"${entry%%[![:space:]]*}"}"
+          entry="${entry%"${entry##*[![:space:]]}"}"
+          if [ -n "$entry" ]; then
+            args+=(--path="$entry")
+          fi
+        done <<< "$INPUT_PATHS"
+        if [ -n "$INPUT_ALLOWLIST_FILE" ]; then
+          args+=(--allowlist-file="$INPUT_ALLOWLIST_FILE")
+        fi
+        checker="$ACTION_PATH/scripts/check-narration-comments.py"
+        if [ "$INPUT_SELF_TEST" = "true" ]; then
+          python3 "$checker" --self-test
+        fi
+        if [ "$INPUT_SCAN" = "all" ] || [ "$INPUT_SCAN" = "both" ]; then
+          python3 "$checker" --all ${args[@]+"${args[@]}"}
+        fi
+        if [ "$INPUT_SCAN" = "diff" ] || [ "$INPUT_SCAN" = "both" ]; then
+          base="$INPUT_BASE"
+          if [ -z "$base" ]; then
+            base="$EVENT_BASE_SHA"
+          fi
+          if [ -n "$base" ]; then
+            python3 "$checker" --base="$base" ${args[@]+"${args[@]}"}
+          else
+            python3 "$checker" ${args[@]+"${args[@]}"}
+          fi
+        fi
+branding:
+  icon: message-square
+  color: purple
