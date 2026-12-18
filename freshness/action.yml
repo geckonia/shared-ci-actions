@@ -1,0 +1,40 @@
+---
+name: freshness
+description: >-
+  Fail on a stale Cargo.lock, unused, outdated, or vulnerable
+  dependencies, and on cargo-deny policy failures.
+author: Tomáš Chvátal
+inputs:
+  checks:
+    description: >-
+      Comma, space, or newline separated checks to run, from:
+      lockfile, machete, outdated, audit, deny. An unknown, empty,
+      or repeated check fails the step. Checks run in the listed
+      order regardless of input order.
+    required: false
+    default: lockfile,machete,outdated,audit,deny
+  deny-args:
+    description: >-
+      Arguments after cargo deny for the deny check, for example
+      "check advisories" for an advisories-only run. Feature
+      selection stays with deny.toml; no --all-features is added.
+    required: false
+    default: check
+  working-directory:
+    description: Directory holding the Cargo project.
+    required: false
+    default: .
+runs:
+  using: composite
+  steps:
+    - name: Freshness checks
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_CHECKS: ${{ inputs.checks }}
+        INPUT_DENY_ARGS: ${{ inputs.deny-args }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/freshness.sh"
+branding:
+  icon: refresh-cw
+  color: green

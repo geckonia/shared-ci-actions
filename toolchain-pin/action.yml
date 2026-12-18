@@ -1,0 +1,55 @@
+---
+name: toolchain-pin
+description: >-
+  Fail when the dtolnay/rust-toolchain SHA pin is not one live,
+  fresh commit across the workflow files.
+author: Tomáš Chvátal
+inputs:
+  files:
+    description: >-
+      Space or newline separated workflow files or globs holding
+      the dtolnay/rust-toolchain pin. Every file must exist, every
+      pin must be a full commit SHA, and all pins must be one SHA.
+    required: false
+    default: ".github/workflows/*.yml .github/workflows/*.yaml"
+  max-age-days:
+    description: >-
+      Fail when the pinned commit is older than this many days, so
+      a branch pin is re-pinned before upstream garbage-collects
+      it. Zero checks only that the pin resolves, for a tag pin
+      Dependabot tracks.
+    required: false
+    default: "45"
+  branch:
+    description: Upstream branch the pin tracks, named in the re-pin message.
+    required: false
+    default: stable
+  upstream-repository:
+    description: Repository holding the pinned action, as owner/name.
+    required: false
+    default: dtolnay/rust-toolchain
+  token:
+    description: Token for the GitHub API lookup. Empty calls the API unauthenticated.
+    required: false
+    default: ""
+  working-directory:
+    description: Directory holding the workflow files.
+    required: false
+    default: .
+runs:
+  using: composite
+  steps:
+    - name: Check the dtolnay pin is live and fresh
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_FILES: ${{ inputs.files }}
+        INPUT_MAX_AGE_DAYS: ${{ inputs.max-age-days }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_UPSTREAM_REPOSITORY: ${{ inputs.upstream-repository }}
+        INPUT_TOKEN: ${{ inputs.token }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/toolchain-pin.sh"
+branding:
+  icon: anchor
+  color: red

@@ -1,0 +1,39 @@
+---
+name: read-rust-version
+description: >-
+  Read rust-version from a Cargo manifest, validate its shape, and
+  export it as RUSTUP_TOOLCHAIN.
+author: Tomáš Chvátal
+inputs:
+  manifest:
+    description: Cargo manifest holding rust-version.
+    required: false
+    default: Cargo.toml
+  working-directory:
+    description: Directory holding the manifest.
+    required: false
+    default: .
+  export-rustup-toolchain:
+    description: >-
+      Export RUSTUP_TOOLCHAIN for later steps in the job, so a
+      rust-toolchain.toml channel does not shadow the derived version.
+    required: false
+    default: "true"
+outputs:
+  value:
+    description: The rust-version from the manifest.
+    value: ${{ steps.read.outputs.value }}
+runs:
+  using: composite
+  steps:
+    - id: read
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_MANIFEST: ${{ inputs.manifest }}
+        INPUT_EXPORT_RUSTUP_TOOLCHAIN: ${{ inputs.export-rustup-toolchain }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: python3 "$ACTION_PATH/read-rust-version.py"
+branding:
+  icon: settings
+  color: orange

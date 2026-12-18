@@ -1,8 +1,14 @@
 # AGENTS.md
 
 Composite GitHub Actions shared by the Geckonia repositories:
-`actionlint/`, `typos/`, `lockfile-crates/`, and
-`narration-check/`. Each sub-action is
+`actionlint/`, `typos/`, `lockfile-crates/`, `narration-check/`,
+`read-rust-version/`, `freshness/`, `codeql/`,
+`dependency-review/`, `assets-drift/`, `debug-rerun/`, and
+`toolchain-pin/`. Every action is a composite action: the calling
+repository keeps its workflow triggers, job names, permissions,
+matrix, and concurrency, so required status checks keep their
+names and a `workflow_run` or schedule trigger stays where GitHub
+requires it, on the default branch of the consuming repository. Each sub-action is
 pinned by consuming repositories at a full commit SHA with the
 release version in a comment. Inputs reach the shell through the
 environment, never through shell interpolation.
@@ -13,16 +19,27 @@ Run before pushing:
 
 ```sh
 bash lockfile-crates/lockfile-crates-test.sh
+bash freshness/freshness-test.sh
+bash codeql/validate-test.sh
+bash dependency-review/validate-test.sh
+bash assets-drift/assets-drift-test.sh
+bash debug-rerun/debug-rerun-test.sh
+bash toolchain-pin/toolchain-pin-test.sh
 python3 -m unittest discover -s narration-check/tests
+python3 -m unittest discover -s read-rust-version
 python3 narration-check/scripts/check-narration-comments.py --self-test
 python3 narration-check/scripts/check-narration-comments.py --all
-shellcheck lockfile-crates/*.sh
+shellcheck */*.sh
 actionlint -color
 typos
 ```
 
-CI runs the same checks plus a fixture run of the
-`lockfile-crates` action and the local `narration-check` action.
+CI runs the same checks plus fixture runs of the local
+`lockfile-crates`, `narration-check`, `read-rust-version`,
+`codeql`, `dependency-review`, `debug-rerun`, and
+`toolchain-pin` actions. The `freshness` and `assets-drift`
+scripts run against stub `cargo` binaries in their tests: the
+shared repository has no Cargo project for them to check.
 
 ## Rules
 
@@ -34,7 +51,19 @@ CI runs the same checks plus a fixture run of the
   a comment. The actionlint binary is pinned by version and sha256
   digest. Dependabot proposes updates.
 - Fail closed: an empty `lockfile-crates` `base` or `output` input
-  and a `shellcheck-globs` value matching no file exit non-zero.
+  and a `shellcheck-globs` entry matching no file exit non-zero.
+  An unknown, empty, or repeated `freshness` check, an invalid
+  `codeql` language, build mode, or upload value, an invalid
+  `dependency-review` severity or comment mode, a missing
+  `dependency-review` config file, an invalid `assets-drift`
+  generator, package, feature, mode, or asset directory, a
+  malformed `debug-rerun` repository, run id, attempt, or
+  conclusion, and a `toolchain-pin` file list naming no file, a
+  non-SHA pin, or more than one pin exit non-zero. A guarded
+  `debug-rerun` run (other conclusion, later attempt, itself) is
+  a no-op success. `read-rust-version` exits 2 on a missing
+  manifest, a missing or malformed version, and package and
+  workspace versions that differ.
   For `narration-check`, an unresolvable base, a missing allowlist
   file, an invalid path or allowlist entry, a `paths` entry
   matching no file, and an absolute or `..` allowlist-file path
