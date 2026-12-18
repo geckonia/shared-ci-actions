@@ -1,0 +1,26 @@
+version: 2
+updates:
+  # GitHub Actions used by the workflows and the composite actions.
+  # Each update is its own pull request; grouping hides an update
+  # inside a group. One entry per directory holding an action.yml
+  # or workflow, so every pin is tracked.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directory: "/actionlint"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directory: "/typos"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directory: "/lockfile-crates"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100

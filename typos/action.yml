@@ -1,0 +1,33 @@
+---
+name: typos
+description: Run the typos spellchecker over the checkout.
+author: Tomáš Chvátal
+inputs:
+  files:
+    description: Files or patterns to check. Empty checks the tree.
+    required: false
+    default: ""
+  config:
+    description: >-
+      Custom config file. Empty auto-discovers the consuming
+      repository config (typos.toml).
+    required: false
+    default: ""
+  isolated:
+    description: Ignore implicit configuration files.
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    # Config auto-discovered from the consuming repository typos.toml
+    # unless the config input names a file.
+    - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+      with:
+        files: ${{ inputs.files }}
+        config: ${{ inputs.config }}
+        isolated: ${{ inputs.isolated }}
+        write_changes: "false"
+branding:
+  icon: type
+  color: blue

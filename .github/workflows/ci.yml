@@ -1,0 +1,80 @@
+---
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lockfile crate-list parser tests
+        run: bash lockfile-crates/lockfile-crates-test.sh
+      - name: Fixture repository
+        id: fixture
+        run: |
+          set -euo pipefail
+          mkdir -p fixture
+          git -C fixture init -b main -q
+          git -C fixture config user.name Test
+          git -C fixture config user.email test@example.invalid
+          printf '%s\n' '[[package]]' 'name = "foo"' 'version = "1.0.0"' '' '[[package]]' 'name = "bar"' 'version = "2.0.0"' > fixture/Cargo.lock
+          git -C fixture add -A
+          git -C fixture commit -q -m base
+          echo "base=$(git -C fixture rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          printf '%s\n' '[[package]]' 'name = "foo"' 'version = "1.1.0"' '' '[[package]]' 'name = "baz"' 'version = "3.0.0"' > fixture/Cargo.lock
+          git -C fixture add -A
+          git -C fixture commit -q -m fixture
+      - name: lockfile-crates action on the fixture
+        uses: ./lockfile-crates
+        with:
+          base: ${{ steps.fixture.outputs.base }}
+          output: updated.txt
+          working-directory: fixture
+      - name: Fixture crate list
+        run: |
+          set -euo pipefail
+          printf '%s\n' '- foo 1.0.0 -> 1.1.0' '- bar 2.0.0 (removed)' '- baz 3.0.0 (new)' > expected.txt
+          diff expected.txt fixture/updated.txt
+
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./actionlint
+        with:
+          shellcheck-globs: "lockfile-crates/*.sh"
+
+  typos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./typos
+
+  narration-comments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: geckonia/narration-check-action@387ece2f9d7350853886f4648496182912bd582a # v1.0.0

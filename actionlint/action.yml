@@ -1,0 +1,66 @@
+---
+name: actionlint
+description: Run actionlint and shellcheck over workflow and script files.
+author: Tomáš Chvátal
+inputs:
+  shellcheck-globs:
+    description: >-
+      Space-separated shell globs naming the scripts shellcheck
+      checks. A glob with no match contributes no file; no matched
+      file at all fails the step. Empty skips the shellcheck step.
+    required: false
+    default: "scripts/*.sh .github/workflows/*.sh"
+  working-directory:
+    description: Directory holding the checkout to check.
+    required: false
+    default: .
+runs:
+  using: composite
+  steps:
+    - name: Install actionlint
+      shell: bash
+      env:
+        # The tarball is fetched by sha256 digest because upstream
+        # ships no action; this binds the binary, which a pinned
+        # download script would not.
+        ACTIONLINT_VERSION: 1.7.12
+        ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 # linux_amd64
+      run: |
+        set -euo pipefail
+        curl -sSfL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o /tmp/actionlint.tar.gz
+        echo "${ACTIONLINT_SHA256}  /tmp/actionlint.tar.gz" | sha256sum -c -
+        tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+        /tmp/actionlint -version
+    - name: Assert shellcheck present
+      # actionlint drops a rule whose external tool is missing and
+      # still exits 0.
+      shell: bash
+      run: shellcheck --version
+    - name: actionlint
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: /tmp/actionlint -color
+    - name: shellcheck scripts
+      if: inputs.shellcheck-globs != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_SHELLCHECK_GLOBS: ${{ inputs.shellcheck-globs }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob globstar
+        files=()
+        for pattern in $INPUT_SHELLCHECK_GLOBS; do
+          # The unquoted expansion is the glob itself.
+          # shellcheck disable=SC2206
+          matches=($pattern)
+          files+=(${matches[@]+"${matches[@]}"})
+        done
+        if [ "${#files[@]}" -eq 0 ]; then
+          echo "shellcheck-globs matched no file: $INPUT_SHELLCHECK_GLOBS" >&2
+          exit 1
+        fi
+        shellcheck "${files[@]}"
+branding:
+  icon: check-circle
+  color: green

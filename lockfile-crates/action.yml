@@ -1,0 +1,48 @@
+---
+name: lockfile-crates
+description: >-
+  List Cargo.lock package changes against a base ref, one line per
+  changed, added, or removed package.
+author: Tomáš Chvátal
+inputs:
+  base:
+    description: >-
+      Base ref for the Cargo.lock diff, as in
+      `git diff <base>...HEAD -- Cargo.lock`. The ref must exist in
+      the checkout; a full-history checkout provides it.
+    required: true
+  output:
+    description: Path the crate list is written to.
+    required: false
+    default: updated-crates.txt
+  working-directory:
+    description: Directory holding the git checkout to diff.
+    required: false
+    default: .
+runs:
+  using: composite
+  steps:
+    - name: List updated crates
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if [ -z "$INPUT_BASE" ]; then
+          echo "base input is empty" >&2
+          exit 2
+        fi
+        if [ -z "$INPUT_OUTPUT" ]; then
+          echo "output input is empty" >&2
+          exit 2
+        fi
+        # The crate list is parsed from the Cargo.lock diff, not
+        # from `cargo update` human output, whose format is unstable.
+        git diff "$INPUT_BASE...HEAD" -- Cargo.lock \
+          | awk -f "$ACTION_PATH/lockfile-crates.awk" > "$INPUT_OUTPUT"
+branding:
+  icon: package
+  color: orange
