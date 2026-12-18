@@ -30,20 +30,8 @@ runs:
         INPUT_OUTPUT: ${{ inputs.output }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
-        set -euo pipefail
-        if [ -z "$INPUT_BASE" ]; then
-          echo "base input is empty" >&2
-          exit 2
-        fi
-        if [ -z "$INPUT_OUTPUT" ]; then
-          echo "output input is empty" >&2
-          exit 2
-        fi
-        # The crate list is parsed from the Cargo.lock diff, not
-        # from `cargo update` human output, whose format is unstable.
-        action_path=$(printf '%s' "$ACTION_PATH" | tr '\\' '/')
-        git diff "$INPUT_BASE...HEAD" -- Cargo.lock \
-          | awk -f "$action_path/lockfile-crates.awk" > "$INPUT_OUTPUT"
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/lockfile-crates.sh"
 branding:
   icon: package
   color: orange

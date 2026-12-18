@@ -1,14 +1,18 @@
 ---
 name: actionlint
-description: Run actionlint and shellcheck over workflow and script files.
+description: >-
+  Run actionlint and shellcheck over workflow and script files.
+  Linux x86_64 runners only: the pinned actionlint tarball is the
+  linux_amd64 build.
 author: Tomáš Chvátal
 inputs:
   shellcheck-globs:
     description: >-
-      Space-separated shell globs naming the scripts shellcheck
-      checks, whole-file. Every glob must match at least one file:
-      an emptied directory fails the step instead of passing
-      without checking anything. Empty skips the shellcheck step.
+      Shell globs naming the scripts shellcheck checks, whole-file,
+      space-separated or one glob per line. Every glob must match
+      at least one file: an emptied directory fails the step
+      instead of passing without checking anything. Empty skips
+      the shellcheck step.
     required: false
     default: "scripts/*.sh .github/workflows/*.sh"
   working-directory:
@@ -23,11 +27,16 @@ runs:
       env:
         # The tarball is fetched by sha256 digest because upstream
         # ships no action; this binds the binary, which a pinned
-        # download script would not.
+        # download script would not. Dependabot does not track
+        # this pin; it moves by hand with the digest.
         ACTIONLINT_VERSION: 1.7.12
         ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 # linux_amd64
       run: |
         set -euo pipefail
+        if [ "$(uname -s)" != "Linux" ] || [ "$(uname -m)" != "x86_64" ]; then
+          echo "actionlint action needs a Linux x86_64 runner (got $(uname -s) $(uname -m))" >&2
+          exit 2
+        fi
         cd "${RUNNER_TEMP:-/tmp}"
         curl -fsSL --retry 3 -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
         echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c -
@@ -48,21 +57,10 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         INPUT_SHELLCHECK_GLOBS: ${{ inputs.shellcheck-globs }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
-        set -euo pipefail
-        shopt -s nullglob globstar
-        files=()
-        for pattern in $INPUT_SHELLCHECK_GLOBS; do
-          # The unquoted expansion is the glob itself.
-          # shellcheck disable=SC2206
-          matches=($pattern)
-          if [ "${#matches[@]}" -eq 0 ]; then
-            echo "shellcheck-globs entry matched no file: $pattern" >&2
-            exit 1
-          fi
-          files+=("${matches[@]}")
-        done
-        shellcheck "${files[@]}"
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/shellcheck.sh"
 branding:
   icon: check-circle
   color: green

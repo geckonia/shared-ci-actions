@@ -1,30 +1,50 @@
 # Crate list for the lockfile-refresh PR body, parsed from the
 # `git diff` of Cargo.lock against the default branch — not from
 # `cargo update` human output, whose format is unstable.
-# Invoked by lockfile-crates/action.yml in this repository;
-# tested by the co-located lockfile-crates-test.sh.
+# Invoked by lockfile-crates.sh in this repository; tested by the
+# co-located lockfile-crates-test.sh.
 #
-# Each `[[package]]` block contributes one line:
+# Each `[[package]]` block contributes:
 #   - <name> <old> -> <new>   (version changed)
 #   - <name> <new> (new)      (package added)
 #   - <name> <old> (removed)  (package dropped)
 # A block with no version change contributes nothing.
+#
+# Old and new name/version are tracked separately. When a package
+# is removed and another added in the same place, git diffs the two
+# blocks as one block with a changed name line (and a changed
+# version line when the versions differ); separate tracking reports
+# the removal and the addition instead of a version bump of the new
+# name, and reports the swap when the versions are equal.
 function flush() {
-  if (name != "") {
-    if (new != "" && old != "") printf "- %s %s -> %s\n", name, old, new;
-    else if (new != "") printf "- %s %s (new)\n", name, new;
-    else if (old != "") printf "- %s %s (removed)\n", name, old;
+  if (old_name != "" && new_name != "" && old_name != new_name) {
+    if (old_ver != "") printf "- %s %s (removed)\n", old_name, old_ver;
+    if (new_ver != "") printf "- %s %s (new)\n", new_name, new_ver;
+  } else {
+    name = (new_name != "" ? new_name : old_name);
+    if (name != "") {
+      if (old_ver != "" && new_ver != "" && old_ver != new_ver)
+        printf "- %s %s -> %s\n", name, old_ver, new_ver;
+      else if (old_ver == "" && new_ver != "")
+        printf "- %s %s (new)\n", name, new_ver;
+      else if (new_ver == "" && old_ver != "")
+        printf "- %s %s (removed)\n", name, old_ver;
+    }
   }
-  # Always clear, even when name is empty: a top-level `version = N`
-  # change (the lockfile format version, outside any [[package]]
-  # block) sets old/new with no name, and the next flush must not
-  # carry them into the next package as a bogus line.
-  name=""; old=""; new="";
+  old_name = ""; new_name = ""; old_ver = ""; new_ver = "";
 }
-/^[ +-]\[\[package\]\]/ { flush(); next }
-/^\+name = / { name=$0; sub(/^\+name = "/, "", name); sub(/"$/, "", name); next }
-/^ name = / { name=$0; sub(/^ name = "/, "", name); sub(/"$/, "", name); next }
-/^-name = / { name=$0; sub(/^-name = "/, "", name); sub(/"$/, "", name); next }
-/^-version = / { old=$0; sub(/^-version = "/, "", old); sub(/"$/, "", old); next }
-/^\+version = / { new=$0; sub(/^\+version = "/, "", new); sub(/"$/, "", new); next }
+function value(line) {
+  sub(/^[^"]*"/, "", line);
+  sub(/"$/, "", line);
+  return line;
+}
+/^diff / { flush(); next }
+/^@@/ { flush(); next }
+/^[ +-]\[.*\]$/ { flush(); next }
+/^-name = "/ { old_name = value($0); next }
+/^\+name = "/ { new_name = value($0); next }
+/^ name = "/ { old_name = value($0); new_name = old_name; next }
+/^-version = "/ { old_ver = value($0); next }
+/^\+version = "/ { new_ver = value($0); next }
+/^ version = "/ { old_ver = value($0); new_ver = old_ver; next }
 END { flush() }

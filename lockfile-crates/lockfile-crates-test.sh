@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AWK_FILE="${SCRIPT_DIR}/lockfile-crates.awk"
+SCRIPT_FILE="${SCRIPT_DIR}/lockfile-crates.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
 
@@ -170,6 +171,148 @@ diff --git a/Cargo.lock b/Cargo.lock
 +checksum = "bbb"
 EOF
 check "checksum-only change" "${TMP}/checksum.diff" ""
+
+# A package removed and another added in the same place diffs as
+# one block with a changed name line. Equal versions: the swap
+# reports the removal and the addition.
+cat > "${TMP}/swap-same.diff" <<'EOF'
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3,12 +3,12 @@ name = "aaa"
+ version = "1.0.0"
+ 
+ [[package]]
+-name = "ppp"
++name = "rrr"
+ version = "1.0.0"
+ 
+ [[package]]
+ name = "zzz"
+ version = "1.0.0"
+EOF
+check "adjacent swap, equal versions" "${TMP}/swap-same.diff" "- ppp 1.0.0 (removed)
+- rrr 1.0.0 (new)"
+
+# The same swap with different versions reports the removal and
+# the addition, not a version bump of the new name.
+cat > "${TMP}/swap-diff.diff" <<'EOF'
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3,12 +3,12 @@ name = "aaa"
+ version = "1.0.0"
+ 
+ [[package]]
+-name = "sss"
+-version = "1.0.0"
++name = "ttt"
++version = "2.0.0"
+ 
+ [[package]]
+ name = "zzz"
+ version = "1.0.0"
+EOF
+check "adjacent swap, different versions" "${TMP}/swap-diff.diff" "- sss 1.0.0 (removed)
+- ttt 2.0.0 (new)"
+
+# Script-level checks against real repositories.
+make_lock_repo() {
+  local repo="$1"
+  mkdir -p "$repo"
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.name Test
+  git -C "$repo" config user.email test@example.invalid
+}
+
+script_fail() {
+  echo "FAIL: $1" >&2
+  failures=1
+}
+
+# Adjacent swaps through the script and a real git diff.
+repo="${TMP}/repo-swap"
+make_lock_repo "$repo"
+printf '%s\n' '[[package]]' 'name = "aaa"' 'version = "1.0.0"' '' \
+  '[[package]]' 'name = "ppp"' 'version = "1.0.0"' '' \
+  '[[package]]' 'name = "sss"' 'version = "1.0.0"' '' \
+  '[[package]]' 'name = "zzz"' 'version = "1.0.0"' > "$repo/Cargo.lock"
+git -C "$repo" add -A
+git -C "$repo" commit -q -m base
+base=$(git -C "$repo" rev-parse HEAD)
+printf '%s\n' '[[package]]' 'name = "aaa"' 'version = "1.0.0"' '' \
+  '[[package]]' 'name = "rrr"' 'version = "1.0.0"' '' \
+  '[[package]]' 'name = "ttt"' 'version = "2.0.0"' '' \
+  '[[package]]' 'name = "zzz"' 'version = "1.0.0"' > "$repo/Cargo.lock"
+git -C "$repo" commit -q -am swap
+# A color-always git config decorates no diff the script parses.
+git -C "$repo" config color.ui always
+git -C "$repo" config color.diff always
+if (cd "$repo" && INPUT_BASE="$base" INPUT_OUTPUT=updated.txt \
+    bash "$SCRIPT_FILE"); then
+  printf '%s\n' '- ppp 1.0.0 (removed)' '- rrr 1.0.0 (new)' \
+    '- sss 1.0.0 (removed)' '- ttt 2.0.0 (new)' > "${TMP}/expected.out"
+  diff "${TMP}/expected.out" "$repo/updated.txt" > /dev/null \
+    || script_fail "script swap output: $(cat "$repo/updated.txt")"
+else
+  script_fail "script swap run failed"
+fi
+
+# A base naming an option, a base resolving to nothing, and an
+# output naming the lockfile all fail.
+for spec in "INPUT_BASE=--output=/tmp/x" "INPUT_BASE=missing-ref" \
+    "INPUT_BASE=$base INPUT_OUTPUT=Cargo.lock" "INPUT_BASE=" \
+    "INPUT_BASE=$base INPUT_OUTPUT="; do
+  # The unquoted expansion splits the NAME=value list for env.
+  # shellcheck disable=SC2086
+  if (cd "$repo" && env $spec bash "$SCRIPT_FILE") > /dev/null 2>&1; then
+    script_fail "script accepted: $spec"
+  fi
+done
+
+# No Cargo.lock at the base or HEAD fails instead of writing an
+# empty list.
+repo="${TMP}/repo-nolock"
+make_lock_repo "$repo"
+printf 'x\n' > "$repo/README.md"
+git -C "$repo" add -A
+git -C "$repo" commit -q -m base
+base=$(git -C "$repo" rev-parse HEAD)
+printf 'y\n' > "$repo/README.md"
+git -C "$repo" commit -q -am change
+if (cd "$repo" && INPUT_BASE="$base" INPUT_OUTPUT=updated.txt \
+    bash "$SCRIPT_FILE") > /dev/null 2>&1; then
+  script_fail "missing Cargo.lock accepted"
+fi
+
+# A lockfile added after the base lists every package as new; a
+# lockfile deleted after the base lists every package as removed.
+repo="${TMP}/repo-added"
+make_lock_repo "$repo"
+printf 'x\n' > "$repo/README.md"
+git -C "$repo" add -A
+git -C "$repo" commit -q -m base
+base=$(git -C "$repo" rev-parse HEAD)
+printf '%s\n' '[[package]]' 'name = "aaa"' 'version = "1.0.0"' \
+  > "$repo/Cargo.lock"
+git -C "$repo" add -A
+git -C "$repo" commit -q -m lock
+if (cd "$repo" && INPUT_BASE="$base" INPUT_OUTPUT=updated.txt \
+    bash "$SCRIPT_FILE"); then
+  grep -qx -- '- aaa 1.0.0 (new)' "$repo/updated.txt" \
+    || script_fail "added lockfile output: $(cat "$repo/updated.txt")"
+else
+  script_fail "added lockfile run failed"
+fi
+git -C "$repo" rm -q Cargo.lock
+git -C "$repo" commit -q -m unlock
+if (cd "$repo" && INPUT_BASE=HEAD~1 INPUT_OUTPUT=updated.txt \
+    bash "$SCRIPT_FILE"); then
+  grep -qx -- '- aaa 1.0.0 (removed)' "$repo/updated.txt" \
+    || script_fail "deleted lockfile output: $(cat "$repo/updated.txt")"
+else
+  script_fail "deleted lockfile run failed"
+fi
 
 if [ "${failures}" -ne 0 ]; then
   echo "lockfile-crates tests failed" >&2
