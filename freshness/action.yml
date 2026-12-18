@@ -15,9 +15,11 @@ inputs:
     default: lockfile,machete,outdated,audit,deny
   deny-args:
     description: >-
-      Arguments after cargo deny for the deny check, for example
-      "check advisories" for an advisories-only run. Feature
-      selection stays with deny.toml; no --all-features is added.
+      cargo-deny check categories for the deny check: "check", or
+      "check" plus any of advisories, bans, licenses, sources, for
+      example "check advisories" for an advisories-only run. Options
+      are not accepted. Feature selection stays with deny.toml; no
+      --all-features is added.
     required: false
     default: check
   working-directory:

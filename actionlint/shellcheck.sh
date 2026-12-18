@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Shellcheck the scripts the shellcheck-globs input names,
+# whole-file. Every glob must match at least one file: an emptied
+# directory fails instead of passing without checking anything.
+#
+# The input is space-separated, or one glob per line when it
+# contains a newline; the line form names files with spaces in
+# their names. Patterns are split before any glob expansion: with
+# nullglob set, a non-matching glob in an unquoted expansion is
+# deleted before the must-match check can see it.
+set -euo pipefail
+
+input="${INPUT_SHELLCHECK_GLOBS:-}"
+if [ -z "$input" ]; then
+  echo "shellcheck-globs input is empty" >&2
+  exit 2
+fi
+if ! command -v shellcheck > /dev/null 2>&1; then
+  echo "shellcheck is not installed" >&2
+  exit 2
+fi
+
+patterns=()
+case "$input" in
+  *$'\n'*)
+    while IFS= read -r line; do
+      line="${line%$'\r'}"
+      # Trim surrounding blanks; a file name with leading or
+      # trailing blanks is not expressible.
+      line="${line#"${line%%[![:space:]]*}"}"
+      line="${line%"${line##*[![:space:]]}"}"
+      if [ -n "$line" ]; then
+        patterns+=("$line")
+      fi
+    done <<< "$input"
+    ;;
+  *)
+    read -r -a patterns <<< "$input"
+    ;;
+esac
+if [ "${#patterns[@]}" -eq 0 ]; then
+  echo "shellcheck-globs input names no glob" >&2
+  exit 2
+fi
+
+shopt -s nullglob globstar
+files=()
+for pattern in "${patterns[@]}"; do
+  # The unquoted expansion is the glob itself. IFS is newline-only
+  # for the expansion so a pattern naming a file with spaces in
+  # its name is not word-split into two patterns.
+  saved_ifs=$IFS
+  IFS=$'\n'
+  # shellcheck disable=SC2206
+  matches=($pattern)
+  IFS=$saved_ifs
+  if [ "${#matches[@]}" -eq 0 ]; then
+    echo "shellcheck-globs entry matched no file: $pattern" >&2
+    exit 1
+  fi
+  files+=("${matches[@]}")
+done
+shellcheck "${files[@]}"
