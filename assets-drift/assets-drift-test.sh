@@ -43,6 +43,9 @@ fi
 if [ -n "${STUB_WRITE_TRACKED:-}" ]; then
   printf 'changed\n' > tracked.txt
 fi
+if [ -n "${STUB_EVAL:-}" ]; then
+  eval "$STUB_EVAL"
+fi
 STUB
 chmod +x "$tmp/bin/cargo"
 export PATH="$tmp/bin:$PATH"
@@ -282,5 +285,139 @@ make_repo "$repo"
   INPUT_OUTPUT_DIR=-out \
   bash "$script_dir/assets-drift.sh") \
   || fail "dash output-dir rejected"
+
+# A working-tree change outside the asset directories fails in
+# both modes, in existing directories and for untracked and
+# ignored files alike: creating, modifying, and deleting one is
+# generated output nobody committed or compared. The fixture
+# holds a pre-existing untracked directory and ignored file; an
+# unchanged run over them passes.
+outside_repo() {
+  local repo="$1"
+  make_repo "$repo"
+  mkdir -p "$repo/src" "$repo/scratch"
+  printf '*.gen\n' > "$repo/.gitignore"
+  printf 'keep\n' > "$repo/src/keep.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m src
+  printf 'old\n' > "$repo/scratch/old.txt"
+  printf 'old\n' > "$repo/src/old.gen"
+}
+outside_case() {
+  local name="$1" mode="$2" stub_eval="$3"
+  repo="$tmp/repo-outside-$name"
+  outside_repo "$repo"
+  if [ "$mode" = "in-place" ]; then
+    if (cd "$repo" && STUB_INPLACE_PARENT=crates/tool \
+        STUB_EVAL="$stub_eval" INPUT_GEN_BIN=tool-gen \
+        INPUT_PACKAGE=tool INPUT_MODE=in-place \
+        INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+        bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+      fail "outside change accepted in in-place mode: $name"
+    fi
+  else
+    if (cd "$repo" && STUB_EVAL="$stub_eval" INPUT_GEN_BIN=tool-gen \
+        INPUT_PACKAGE=tool \
+        INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+        bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+      fail "outside change accepted in output-dir mode: $name"
+    fi
+  fi
+}
+repo="$tmp/repo-outside-clean"
+outside_repo "$repo"
+(cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+  INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+  bash "$script_dir/assets-drift.sh") \
+  || fail "pre-existing untracked and ignored files rejected"
+outside_case ignored-create output-dir \
+  "printf 'evil\n' > src/evil.gen"
+outside_case ignored-create-inplace in-place \
+  "printf 'evil\n' > src/evil.gen"
+outside_case untracked-add output-dir \
+  "printf 'evil\n' > scratch/evil.txt"
+outside_case untracked-modify in-place \
+  "printf 'changed\n' > scratch/old.txt"
+outside_case untracked-delete output-dir \
+  "rm scratch/old.txt"
+outside_case ignored-modify in-place \
+  "printf 'changed\n' > src/old.gen"
+outside_case ignored-delete output-dir \
+  "rm src/old.gen"
+outside_case asset-modify output-dir \
+  "printf 'changed\n' > crates/tool/man/tool.1"
+
+# Dot and empty components in an asset directory spelling name
+# the same directory in both modes.
+for spelling in "./man ./completions" "man/ completions/" \
+    "man/. completions/."; do
+  repo="$tmp/repo-spelling"
+  rm -rf "$repo"
+  mkdir -p "$repo/man" "$repo/completions"
+  printf 'page\n' > "$repo/man/tool.1"
+  printf 'complete\n' > "$repo/completions/tool.bash"
+  git -C "$repo" init -q -b main
+  git -C "$repo" config user.name Test
+  git -C "$repo" config user.email test@example.invalid
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m base
+  (cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_MODE=in-place \
+    INPUT_ASSET_DIRS="$spelling" \
+    bash "$script_dir/assets-drift.sh") \
+    || fail "in-place asset spelling rejected: $spelling"
+  (cd "$repo" && INPUT_GEN_BIN=tool-gen \
+    INPUT_ASSET_DIRS="$spelling" \
+    bash "$script_dir/assets-drift.sh") \
+    || fail "output-dir asset spelling rejected: $spelling"
+done
+
+# A symlinked asset directory fails before any cargo call, with
+# or without a trailing slash, and the link target survives. A
+# symlink component above the asset directory fails the same way.
+for spelling in manlink manlink/ linkdir/man; do
+  repo="$tmp/repo-symlink-asset"
+  rm -rf "$repo" "$tmp/victim"
+  make_repo "$repo"
+  mkdir -p "$tmp/victim"
+  printf 'keep\n' > "$tmp/victim/keep.txt"
+  ln -s "$tmp/victim" "$repo/manlink"
+  ln -s crates/tool "$repo/linkdir"
+  : > "$CARGO_LOG"
+  if (cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+      INPUT_MODE=in-place \
+      INPUT_ASSET_DIRS="$spelling crates/tool/completions" \
+      bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+    fail "symlinked asset directory accepted: $spelling"
+  fi
+  [ ! -s "$CARGO_LOG" ] || fail "cargo called for symlink: $spelling"
+  grep -qx keep "$tmp/victim/keep.txt" \
+    || fail "symlink target destroyed: $spelling"
+done
+
+# Overlapping asset directories and spellings naming the working
+# directory itself fail before any cargo call.
+repo="$tmp/repo-overlap-assets"
+make_repo "$repo"
+for dirs in "crates/tool crates/tool/man" "." "./" "crates/.." \
+    "target/man"; do
+  : > "$CARGO_LOG"
+  if (cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+      INPUT_ASSET_DIRS="$dirs" \
+      bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+    fail "overlapping asset-dirs accepted: $dirs"
+  fi
+  [ ! -s "$CARGO_LOG" ] || fail "cargo called for asset-dirs: $dirs"
+done
+
+# A generated asset directory that is a symlink to the committed
+# assets compares against itself and fails.
+repo="$tmp/repo-generated-symlink"
+make_repo "$repo"
+if (cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+    STUB_EVAL='rm -rf "$out/man"; ln -s "$PWD/crates/tool/man" "$out/man"' \
+    INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+    bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+  fail "generated symlink asset directory accepted"
+fi
 
 echo "assets-drift tests passed"

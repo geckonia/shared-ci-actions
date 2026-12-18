@@ -21,8 +21,12 @@
 # The asset directories must be clean in git in both modes: a
 # dirty committed asset compares against the working tree, not
 # against what is committed, and in-place removal would destroy
-# the uncommitted edit. `cargo run` is a built-in command, so a
-# repository cargo alias cannot shadow it.
+# the uncommitted edit. An asset directory spelled with dot or
+# empty components names the same directory as the plain spelling
+# and normalizes to it. No component of an asset directory is a
+# symlink: removal and comparison through a link act on the link
+# target, outside the committed assets. `cargo run` is a built-in
+# command, so a repository cargo alias cannot shadow it.
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -96,18 +100,91 @@ base_name_of() {
 }
 base_names=" "
 base_name_list=()
+normalized_dirs=()
 for dir in "${asset_dirs[@]}"; do
   case "$dir" in
-    /*|.|..|../*|*/..|*/../*)
+    /*|..|../*|*/..|*/../*)
       echo "invalid asset-dirs entry: $dir (want a relative path inside the checkout)" >&2
       exit 2
       ;;
   esac
-  if [ ! -d "$dir" ]; then
+  # Dot and empty components name the same directory: ./man, man/,
+  # and man/. are man. The plain spelling is what removal, the
+  # git checks, and the snapshot all use.
+  normalized=""
+  rest="$dir"
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      */*)
+        component="${rest%%/*}"
+        rest="${rest#*/}"
+        ;;
+      *)
+        component="$rest"
+        rest=""
+        ;;
+    esac
+    case "$component" in
+      ""|.) ;;
+      ..)
+        echo "invalid asset-dirs entry: $dir (want a relative path inside the checkout)" >&2
+        exit 2
+        ;;
+      *)
+        if [ -n "$normalized" ]; then
+          normalized="$normalized/$component"
+        else
+          normalized="$component"
+        fi
+        ;;
+    esac
+  done
+  if [ -z "$normalized" ] || [ "$normalized" = "target" ] \
+      || [ "${normalized#target/}" != "$normalized" ]; then
+    echo "invalid asset-dirs entry: $dir (want a relative path inside the checkout, outside target/)" >&2
+    exit 2
+  fi
+  # A symlink component, the directory itself included, with or
+  # without a trailing slash in the input spelling: the dirty
+  # check sees through the link and removal deletes the target
+  # contents.
+  prefix=""
+  rest="$normalized"
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      */*)
+        component="${rest%%/*}"
+        rest="${rest#*/}"
+        ;;
+      *)
+        component="$rest"
+        rest=""
+        ;;
+    esac
+    if [ -n "$prefix" ]; then
+      prefix="$prefix/$component"
+    else
+      prefix="$component"
+    fi
+    if [ -L "$prefix" ]; then
+      echo "asset directory is a symlink or sits under one: $dir" >&2
+      exit 2
+    fi
+  done
+  if [ ! -d "$normalized" ]; then
     echo "asset directory does not exist: $dir" >&2
     exit 2
   fi
-  base_name=$(base_name_of "$dir")
+  for other in ${normalized_dirs[@]+"${normalized_dirs[@]}"}; do
+    if [ "$other" = "$normalized" ] \
+        || [ "${normalized#"$other"/}" != "$normalized" ] \
+        || [ "${other#"$normalized"/}" != "$other" ]; then
+      echo "asset-dirs entries overlap: $other and $normalized" >&2
+      exit 2
+    fi
+  done
+  normalized_dirs+=("$normalized")
+  base_name=$(base_name_of "$normalized")
   case "$base_names" in
     *" $base_name "*)
       echo "asset-dirs entries share a base name: $base_name" >&2
@@ -117,6 +194,7 @@ for dir in "${asset_dirs[@]}"; do
   base_names="$base_names$base_name "
   base_name_list+=("$base_name")
 done
+asset_dirs=("${normalized_dirs[@]}")
 
 in_git=0
 if git rev-parse --git-dir > /dev/null 2>&1; then
@@ -204,6 +282,11 @@ if ! python3 "$script_dir/snapshot-tree.py" after "$snapshot_state" \
 fi
 for dir in "${asset_dirs[@]}"; do
   generated="$output_dir/$(base_name_of "$dir")"
+  if [ -L "$generated" ]; then
+    echo "generator wrote a symlink as asset directory: $generated" >&2
+    status=1
+    continue
+  fi
   if [ ! -d "$generated" ]; then
     echo "generator did not write asset directory: $generated" >&2
     status=1

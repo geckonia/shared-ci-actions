@@ -21,7 +21,7 @@ inputs:
       Space or newline separated committed asset directories. In
       output-dir mode the generator writes each directory under its
       base name inside the output directory, so base names must be
-      unique.
+      unique. No component of an asset directory is a symlink.
     required: false
     default: "man completions"
   mode:
