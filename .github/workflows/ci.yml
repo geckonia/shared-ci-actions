@@ -34,11 +34,16 @@ jobs:
           git -C fixture init -b main -q
           git -C fixture config user.name Test
           git -C fixture config user.email test@example.invalid
-          printf '%s\n' '[[package]]' 'name = "foo"' 'version = "1.0.0"' '' '[[package]]' 'name = "bar"' 'version = "2.0.0"' > fixture/Cargo.lock
+          for pkg in aaa bbb ccc mmm nnn ooo; do printf '%s\n' '[[package]]' "name = \"$pkg\"" 'version = "1.0.0"' ''; done > fixture/Cargo.lock
           git -C fixture add -A
           git -C fixture commit -q -m base
           echo "base=$(git -C fixture rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          printf '%s\n' '[[package]]' 'name = "foo"' 'version = "1.1.0"' '' '[[package]]' 'name = "baz"' 'version = "3.0.0"' > fixture/Cargo.lock
+          {
+            for pkg in bbb ccc; do printf '%s\n' '[[package]]' "name = \"$pkg\"" 'version = "1.0.0"' ''; done
+            printf '%s\n' '[[package]]' 'name = "mmm"' 'version = "2.0.0"' ''
+            for pkg in nnn ooo; do printf '%s\n' '[[package]]' "name = \"$pkg\"" 'version = "1.0.0"' ''; done
+            printf '%s\n' '[[package]]' 'name = "zzz"' 'version = "3.0.0"' ''
+          } > fixture/Cargo.lock
           git -C fixture add -A
           git -C fixture commit -q -m fixture
       - name: lockfile-crates action on the fixture
@@ -50,7 +55,7 @@ jobs:
       - name: Fixture crate list
         run: |
           set -euo pipefail
-          printf '%s\n' '- foo 1.0.0 -> 1.1.0' '- bar 2.0.0 (removed)' '- baz 3.0.0 (new)' > expected.txt
+          printf '%s\n' '- aaa 1.0.0 (removed)' '- mmm 1.0.0 -> 2.0.0' '- zzz 3.0.0 (new)' > expected.txt
           diff expected.txt fixture/updated.txt
 
   actionlint:
