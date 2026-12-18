@@ -3,8 +3,13 @@
 
 The value comes from package.rust-version or
 workspace.package.rust-version. A package value of
-{ workspace = true } resolves to the workspace value, in the same
-manifest or in the workspace root manifest above it. Both values
+{ workspace = true } resolves to the workspace value, following
+Cargo workspace discovery: the same manifest when it holds a
+[workspace] table, the package.workspace root when the package
+names one, or an ancestor workspace root that lists the package
+as a member, by members entry or by path dependency. An ancestor
+workspace that does not list the package is not its workspace,
+and an excluded package keeps searching above it. Both values
 present in one manifest and different is an error: one version is
 the source of truth. The shape is validated because the manifest
 is pull-request-controlled and later steps use the value as a
@@ -12,6 +17,8 @@ toolchain name and write it to the step output and environment
 files, where a newline in the value would inject extra entries.
 """
 
+import fnmatch
+import glob
 import os
 import re
 import sys
@@ -87,22 +94,214 @@ def workspace_version(data, path):
     )
 
 
-def inherited_version(manifest):
-    """Resolve { workspace = true } from the workspace root above."""
-    directory = Path(manifest).resolve().parent.parent
+def string_list(workspace, key, path):
+    value = workspace.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(
+        isinstance(entry, str) for entry in value
+    ):
+        raise ManifestError(
+            f"invalid workspace.{key} in {path}: {value!r}"
+        )
+    return value
+
+
+def normalize_pattern(pattern):
+    pattern = pattern.replace(os.sep, "/").rstrip("/")
+    while pattern.startswith("./"):
+        pattern = pattern[2:]
+    return pattern
+
+
+def pattern_matches(pattern, relative):
+    """Match a members or exclude glob against a relative path.
+
+    A * component matches within one path component, as in Cargo
+    members globs; ** matches across components.
+    """
+    pattern_parts = normalize_pattern(pattern).split("/")
+    relative_parts = relative.split("/")
+
+    def match(pattern_index, relative_index):
+        if pattern_index == len(pattern_parts):
+            return relative_index == len(relative_parts)
+        part = pattern_parts[pattern_index]
+        if part == "**":
+            return any(
+                match(pattern_index + 1, skip)
+                for skip in range(relative_index, len(relative_parts) + 1)
+            )
+        if relative_index == len(relative_parts):
+            return False
+        return fnmatch.fnmatchcase(
+            relative_parts[relative_index], part
+        ) and match(pattern_index + 1, relative_index + 1)
+
+    return match(0, 0)
+
+
+def dependency_tables(data):
+    for key in ("dependencies", "dev-dependencies", "build-dependencies"):
+        value = data.get(key)
+        if isinstance(value, dict):
+            yield value
+    target = data.get("target")
+    if isinstance(target, dict):
+        for table_value in target.values():
+            if isinstance(table_value, dict):
+                for key in (
+                    "dependencies",
+                    "dev-dependencies",
+                    "build-dependencies",
+                ):
+                    value = table_value.get(key)
+                    if isinstance(value, dict):
+                        yield value
+
+
+def path_dependency_dirs(directory, data, root_dir, root_data):
+    workspace = root_data.get("workspace")
+    workspace_deps = (
+        workspace.get("dependencies")
+        if isinstance(workspace, dict)
+        else None
+    )
+    for dependencies in dependency_tables(data):
+        for name, value in dependencies.items():
+            if not isinstance(value, dict):
+                continue
+            base = directory
+            if value.get("workspace") is True and isinstance(
+                workspace_deps, dict
+            ):
+                value = workspace_deps.get(name)
+                if not isinstance(value, dict):
+                    continue
+                # A workspace dependency path is root-relative.
+                base = root_dir
+            path = value.get("path")
+            if isinstance(path, str) and path:
+                yield (base / path).resolve()
+
+
+def path_dependency_member(root_dir, root_data, members, member_dir):
+    """A path dependency of a workspace member is a member."""
+    queue = []
+    if "package" in root_data:
+        queue.append((root_dir, root_data))
+    for pattern in members:
+        for match in glob.glob(str(root_dir / pattern)):
+            candidate = Path(match)
+            if candidate.is_dir():
+                queue.append((candidate.resolve(), None))
+    visited = set()
+    while queue:
+        directory, data = queue.pop()
+        if directory in visited:
+            continue
+        visited.add(directory)
+        if data is None:
+            manifest = directory / "Cargo.toml"
+            if not manifest.is_file():
+                continue
+            try:
+                data = load_manifest(manifest)
+            except ManifestError:
+                continue
+        for dependency_dir in path_dependency_dirs(
+            directory, data, root_dir, root_data
+        ):
+            if dependency_dir == member_dir:
+                return True
+            if dependency_dir not in visited:
+                queue.append((dependency_dir, None))
+    return False
+
+
+def member_status(root_dir, root_data, member_dir):
+    """member, excluded, or unrelated, as Cargo discovery reads it."""
+    root_manifest = root_dir / "Cargo.toml"
+    workspace = table(root_data, "workspace", root_manifest)
+    members = string_list(workspace, "members", root_manifest)
+    exclude = string_list(workspace, "exclude", root_manifest)
+    relative = os.path.relpath(member_dir, root_dir).replace(os.sep, "/")
+    if relative == ".":
+        return "member"
+    # An explicit members entry wins over exclude; exclude wins
+    # over a glob members entry and over path-dependency
+    # membership, and an excluded package keeps searching above.
+    for pattern in members:
+        if not any(char in pattern for char in "*?[") and (
+            normalize_pattern(pattern) == relative
+        ):
+            return "member"
+    excluded = any(
+        pattern_matches(pattern, relative) for pattern in exclude
+    )
+    if excluded:
+        return "excluded"
+    if any(pattern_matches(pattern, relative) for pattern in members):
+        return "member"
+    if path_dependency_member(root_dir, root_data, members, member_dir):
+        return "member"
+    return "unrelated"
+
+
+def root_version(root_dir, root_data):
+    candidate = root_dir / "Cargo.toml"
+    version = workspace_version(root_data, candidate)
+    if version is None:
+        raise ManifestError(
+            "package rust-version inherits from the workspace, "
+            f"but {candidate} defines no "
+            "workspace.package.rust-version"
+        )
+    return version
+
+
+def inherited_version(manifest, data, package_table):
+    """Resolve { workspace = true } by Cargo workspace discovery."""
+    member_dir = Path(manifest).resolve().parent
+    explicit = package_table.get("workspace")
+    if explicit is not None:
+        root_dir = (member_dir / explicit).resolve()
+        candidate = root_dir / "Cargo.toml"
+        if not candidate.is_file():
+            raise ManifestError(
+                "package rust-version inherits from the workspace, "
+                f"but package.workspace names no manifest: {candidate}"
+            )
+        root_data = load_manifest(candidate)
+        if "workspace" not in root_data:
+            raise ManifestError(
+                "package rust-version inherits from the workspace, "
+                f"but {candidate} holds no [workspace] table"
+            )
+        if member_status(root_dir, root_data, member_dir) != "member":
+            raise ManifestError(
+                "package rust-version inherits from the workspace, "
+                f"but {manifest} is not a member of the workspace "
+                f"at {candidate}"
+            )
+        return root_version(root_dir, root_data)
+    if "workspace" in data:
+        return root_version(member_dir, data)
+    directory = member_dir.parent
     while True:
         candidate = directory / "Cargo.toml"
         if candidate.is_file():
-            data = load_manifest(candidate)
-            if "workspace" in data:
-                version = workspace_version(data, candidate)
-                if version is None:
+            root_data = load_manifest(candidate)
+            if "workspace" in root_data:
+                status = member_status(directory, root_data, member_dir)
+                if status == "member":
+                    return root_version(directory, root_data)
+                if status == "unrelated":
                     raise ManifestError(
                         "package rust-version inherits from the "
-                        f"workspace, but {candidate} defines no "
-                        "workspace.package.rust-version"
+                        f"workspace, but {manifest} is not a member "
+                        f"of the workspace at {candidate}"
                     )
-                return version
         if directory.parent == directory:
             raise ManifestError(
                 "package rust-version inherits from the workspace, "
@@ -116,13 +315,22 @@ def read_version(manifest):
     package_table = table(data, "package", manifest)
     package = package_table.get("rust-version")
     workspace = workspace_version(data, manifest)
+    explicit = package_table.get("workspace")
+    if explicit is not None and (
+        not isinstance(explicit, str) or explicit == ""
+    ):
+        raise ManifestError(
+            f"invalid package.workspace in {manifest}: {explicit!r}"
+        )
+    if explicit is not None and "workspace" in data:
+        raise ManifestError(
+            f"both package.workspace and [workspace] in {manifest}"
+        )
     if isinstance(package, dict):
         # The value is the boolean true; 1 and 1.0 compare equal
         # to True in Python and are not the Cargo shape.
         if set(package) == {"workspace"} and package["workspace"] is True:
-            if workspace is not None:
-                return workspace
-            return inherited_version(manifest)
+            return inherited_version(manifest, data, package_table)
         raise ManifestError(
             f"invalid rust-version in {manifest}: {package!r}"
         )
