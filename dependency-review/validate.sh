@@ -61,7 +61,7 @@ if [ -n "$allow_dependencies" ]; then
   for entry in "${dependency_entries[@]}"; do
     entry="${entry#"${entry%%[![:space:]]*}"}"
     entry="${entry%"${entry##*[![:space:]]}"}"
-    purl_re='^pkg:[A-Za-z0-9][A-Za-z0-9_./@%+?=#-]*$'
+    purl_re='^pkg:[A-Za-z0-9][A-Za-z0-9_./@%+?=#&~-]*$'
     if ! [[ "$entry" =~ $purl_re ]]; then
       echo "invalid allow-dependencies-licenses entry: $entry (want a package URL)" >&2
       exit 2

@@ -117,7 +117,9 @@ def read_version(manifest):
     package = package_table.get("rust-version")
     workspace = workspace_version(data, manifest)
     if isinstance(package, dict):
-        if package == {"workspace": True}:
+        # The value is the boolean true; 1 and 1.0 compare equal
+        # to True in Python and are not the Cargo shape.
+        if set(package) == {"workspace"} and package["workspace"] is True:
             if workspace is not None:
                 return workspace
             return inherited_version(manifest)

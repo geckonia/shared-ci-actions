@@ -2,7 +2,8 @@
 name: dependency-review
 description: >-
   Fail a pull request that adds a vulnerable or disallowed-license
-  dependency.
+  dependency. The calling repository dependency graph must be
+  enabled.
 author: Tomáš Chvátal
 inputs:
   fail-on-severity:

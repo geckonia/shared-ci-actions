@@ -49,7 +49,10 @@ case " $supported " in
     exit 2
     ;;
 esac
-if [ "$build_mode" = "manual" ] && [ -z "$build_command" ]; then
+# A whitespace-only command builds nothing between init and
+# analyze, the same as no command.
+build_command_trimmed=$(printf '%s' "$build_command" | tr -d ' \t\r\n\v\f')
+if [ "$build_mode" = "manual" ] && [ -z "$build_command_trimmed" ]; then
   echo "build-mode manual needs a build-command input: the build runs between CodeQL init and analyze" >&2
   exit 2
 fi

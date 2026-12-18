@@ -44,6 +44,10 @@ invalid actions manual "" true "make"
 # outside manual mode.
 invalid c-cpp manual "" true
 invalid c-cpp manual "" true ""
+invalid c-cpp manual "" true "   "
+invalid c-cpp manual "" true " 	 "
+invalid c-cpp autobuild "" true "   "
+valid c-cpp manual "" true " make -j4 "
 invalid c-cpp autobuild "" true "make"
 invalid c-cpp none "" true "make"
 # Malformed queries and category.

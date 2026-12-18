@@ -27,14 +27,26 @@ if [ -d "$output" ]; then
   echo "output input names a directory: $output" >&2
   exit 2
 fi
-output_parent=$(dirname "$output")
+# The parent and base name by parameter expansion: dirname and
+# basename read a dash-named output as an option.
+case "$output" in
+  */*)
+    output_parent="${output%/*}"
+    if [ -z "$output_parent" ]; then
+      output_parent="/"
+    fi
+    ;;
+  *)
+    output_parent="."
+    ;;
+esac
 if [ ! -d "$output_parent" ]; then
   echo "output directory does not exist: $output_parent" >&2
   exit 2
 fi
 # Writing the crate list over the lockfile destroys the input the
 # list describes.
-output_abs=$(cd "$output_parent" && pwd)/$(basename "$output")
+output_abs=$(cd "$output_parent" && pwd)/${output##*/}
 if [ "$output_abs" = "$PWD/Cargo.lock" ]; then
   echo "output input names the Cargo.lock itself: $output" >&2
   exit 2
@@ -70,5 +82,5 @@ git -c color.ui=never -c color.diff=never diff \
   --diff-algorithm=myers -U1000000 \
   --end-of-options "$base_commit...HEAD" -- ":(top)$lock_path" \
   | awk -f "$script_dir/lockfile-crates.awk" > "$tmp_output"
-mv "$tmp_output" "$output"
+mv -- "$tmp_output" "$output"
 trap - EXIT
