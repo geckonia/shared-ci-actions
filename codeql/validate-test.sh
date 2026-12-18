@@ -110,6 +110,77 @@ done
 valid c-cpp manual "" true "bash <<EOF
 make
 EOF"
+
+# Arithmetic conditions and headers evaluate like other
+# conditions: a print-only body under one builds nothing, and a
+# body a known condition cannot reach is not a build.
+# shellcheck disable=SC2016
+for command in \
+  "for ((i=0;i<3;i++)); do echo \$i; done" \
+  "while ((x<3)); do echo; ((x++)); done" \
+  "until ((x>3)); do echo; break; done" \
+  "if ((1)); then echo; fi" \
+  "if ((0)); then make; fi" \
+  "if ((2)); then echo; else make; fi" \
+  "if ((0)); then echo; elif ((1)); then echo; else make; fi" \
+  "while ((0)); do make; done" \
+  "until ((1)); do make; done" \
+  "for ((i=0;i<0;i++)); do make; done" \
+  "((0)) && make" "((1)) || make" "! ((1)) && make" \
+  "x=0; if ((x)); then make; fi" \
+  "x=1; if ((x)); then echo; else make; fi" \
+  "case x in x) ((1));; esac" \
+  "time -p ((1)); echo" \
+  "[[ 1 == 2 ]] && make" "[[ 1 == 1 ]] || make" \
+  "[ 1 = 2 ] && make" "test 1 = 2 && make" \
+  "let x=0 && make" "let x=1 || make"; do
+  invalid c-cpp manual "" true "$command"
+done
+# A command name spelled through a substitution, a parameter
+# default, or a variable assigned in the command resolves to
+# the command it names.
+# shellcheck disable=SC2016
+for command in \
+  '$(echo true)' '$(printf true)' '`echo true`' \
+  '${x:-true}' "x=true; \$x" "x=echo; \$x hi" \
+  'echo\ hi' "'echo hi'" '"$(echo true)"' \
+  '$(echo -n true)' "$(printf '%s' true)" \
+  '$(echo t)rue' 't$(echo rue)' '${x:-t}rue' \
+  "x=t; \${x}rue" "x=true; \"\$x\"" "x=; \${x:-true}" \
+  "unset x; \${x:-true}" "export x=true; \$x" \
+  "declare x=true; \$x" "x=\$(echo true); \$x" \
+  "y=true; x=\$y; \$x" "for x in true; do \$x; done" \
+  "for x in echo; do \$x hi; done" '$(echo echo hi)' \
+  "x=env; \$x true" "x=bash; \$x -c true" \
+  "env \$(echo true)" "eval \${x:-true}" \
+  "bash -c \${x:-true}" "x=true; eval \"\$x\"" \
+  "read x <<< true; \$x" "printf -v x true; \$x" \
+  "set -- true; \$1" "{true,make}" "''" \
+  "x=; \"\$x\"" '$(true)' '$(echo /bin/true)' \
+  "mapfile -t a <<< true; \${a[0]}" \
+  "while read -r x; do \$x; done <<< true" \
+  "for ((i=0;i<3;i++)); do x=true; done; \$x" \
+  '$(case a in a) echo true;; *) echo make;; esac)' \
+  "a=(echo hi); \"\${a[@]}\""; do
+  invalid c-cpp manual "" true "$command"
+done
+
+# The same shapes with a real build, or a name that cannot
+# resolve inside the command, still pass.
+# shellcheck disable=SC2016
+for command in \
+  "for ((i=0;i<3;i++)); do make; done" \
+  "while ((x<3)); do make; ((x++)); done" \
+  "until ((x>3)); do make; break; done" \
+  "if ((1)); then make; fi" \
+  "if ((0)); then echo; else make; fi" \
+  "x=make; \$x" '$(echo make)' '${x:-make}' \
+  "x=echo; \$x hi; make" "for x in make; do \$x; done" \
+  '$BUILD_CMD' "x=\$BUILD_CMD; \$x" \
+  "if [[ -n \$DEBUG ]]; then make; fi" \
+  "case \$OS in Linux) make;; *) true;; esac"; do
+  valid c-cpp manual "" true "$command"
+done
 invalid c-cpp autobuild "" true "make"
 invalid c-cpp none "" true "make"
 # Malformed queries and category.
