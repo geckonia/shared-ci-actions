@@ -43,6 +43,9 @@ jobs:
           bash rust-deny/rust-deny-test.sh
           bash sign-artifacts/sign-artifacts-test.sh
           bash crates-publish/crates-publish-test.sh
+          bash release-publish/release-publish-test.sh
+          bash release-checksums/release-checksums-test.sh
+          bash release-package/release-package-test.sh
           bash pat-check/pat-check-test.sh
           bash check-version/check-version-test.sh
           bash pin-bump/pin-bump-test.sh
@@ -50,6 +53,9 @@ jobs:
           bash cache-prune/cache-prune-test.sh
           bash mutants/mutants-test.sh
           bash dependabot-automerge/dependabot-automerge-test.sh
+          test "$(grep -c 'actions/attest-build-provenance@' release-publish/action.yml)" = "1"
+          test "$(grep -c 'actions/attest-build-provenance@' attest-provenance/action.yml)" = "1"
+          test "$(grep -ho 'actions/attest-build-provenance@[^ ]*' release-publish/action.yml attest-provenance/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
           bash attest-provenance/attest-provenance-test.sh
       - name: Fixture repository
         id: fixture
@@ -428,3 +434,35 @@ jobs:
                 ;;
             esac
           done
+
+  macos-tests:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Release action tests on bash 3.2
+        run: |
+          # bash resolves to 3.2 and python3 to a tomllib
+          # interpreter, whatever the runner PATH order is.
+          mkdir -p "$RUNNER_TEMP/bash32"
+          ln -sf /bin/bash "$RUNNER_TEMP/bash32/bash"
+          for candidate in /opt/homebrew/bin/python3 /usr/local/bin/python3 python3; do
+            if "$candidate" -c 'import tomllib' 2>/dev/null; then
+              ln -sf "$(command -v "$candidate")" "$RUNNER_TEMP/bash32/python3"
+              break
+            fi
+          done
+          export PATH="$RUNNER_TEMP/bash32:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+          command -v gpg > /dev/null || brew install gnupg
+          python3 -c 'import tomllib'
+          case "$(bash -c 'echo "$BASH_VERSION"')" in
+            3.2.*) ;;
+            *) echo "bash is not 3.2: $(bash -c 'echo "$BASH_VERSION"')" >&2; exit 1 ;;
+          esac
+          /bin/bash sign-artifacts/sign-artifacts-test.sh
+          /bin/bash release-publish/release-publish-test.sh
+          /bin/bash release-checksums/release-checksums-test.sh
+          /bin/bash release-package/release-package-test.sh
+          /bin/bash check-version/check-version-test.sh

@@ -1,0 +1,68 @@
+---
+name: release-package
+description: Build one release leg and package its binaries and files into a checksummed tarball
+author: Tomáš Chvátal
+inputs:
+  name:
+    description: Release name, the tarball prefix.
+    required: true
+  version:
+    description: Release version, bare.
+    required: true
+  version-prefix:
+    description: Prefix before the version in the tarball name, for example v. Empty names the tarball name-version-target.
+    required: false
+    default: ""
+  target:
+    description: Target triple for this leg. Empty builds for the host.
+    required: false
+    default: ""
+  binaries:
+    description: Newline-separated binary names copied from the release binary directory. The Windows .exe suffix is added per target.
+    required: true
+  files:
+    description: Newline-separated files or directories copied into the tarball, paths preserved. Hidden components and empty files or directories fail.
+    required: false
+    default: |
+      LICENSE
+      README.md
+  build-command:
+    description: Build command run before packaging with TARGET and VERSION in the environment. Empty skips the build.
+    required: false
+    default: ""
+  binary-dir:
+    description: Directory holding the built binaries. Empty derives target/<target>/release, or target/release without a target.
+    required: false
+    default: ""
+  layout:
+    description: Tarball layout, flat (files at the root) or nested (under a name-version-target directory).
+    required: false
+    default: flat
+  working-directory:
+    description: Directory holding the checkout.
+    required: false
+    default: "."
+outputs:
+  asset:
+    description: Tarball file name, with its .sha256 beside it.
+    value: ${{ steps.package.outputs.asset }}
+runs:
+  using: composite
+  steps:
+    - id: package
+      shell: bash
+      env:
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_VERSION_PREFIX: ${{ inputs.version-prefix }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_BINARIES: ${{ inputs.binaries }}
+        INPUT_FILES: ${{ inputs.files }}
+        INPUT_BUILD_COMMAND: ${{ inputs.build-command }}
+        INPUT_BINARY_DIR: ${{ inputs.binary-dir }}
+        INPUT_LAYOUT: ${{ inputs.layout }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/release-package.sh"
+branding:
+  icon: package
+  color: green

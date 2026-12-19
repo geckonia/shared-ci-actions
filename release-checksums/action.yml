@@ -1,0 +1,38 @@
+---
+name: release-checksums
+description: Write and verify combined SHA256SUMS for the release assets, failing on an incomplete set
+author: Tomáš Chvátal
+inputs:
+  directory:
+    description: Directory holding the downloaded release assets.
+    required: false
+    default: dist
+  asset-glob:
+    description: Glob naming the primary assets inside directory.
+    required: false
+    default: "*.tar.gz"
+  expected-count:
+    description: Exact asset count, primary plus extra. Required.
+    required: true
+  extra-assets:
+    description: Newline-separated extra asset names or globs in directory to checksum, for generated names such as deb and rpm packages.
+    required: false
+    default: ""
+  working-directory:
+    description: Directory holding the checkout.
+    required: false
+    default: "."
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        INPUT_DIRECTORY: ${{ inputs.directory }}
+        INPUT_ASSET_GLOB: ${{ inputs.asset-glob }}
+        INPUT_EXPECTED_COUNT: ${{ inputs.expected-count }}
+        INPUT_EXTRA_ASSETS: ${{ inputs.extra-assets }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/release-checksums.sh"
+branding:
+  icon: hash
+  color: green
