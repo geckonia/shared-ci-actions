@@ -102,9 +102,10 @@ diff "$tmp/expected" "$tmp/cargo.log" || fail "nextest argv"
 
 # --timings lands in cargo position, before the -- separator.
 : >"$tmp/cargo.log"
-TIMINGS=true run clippy,test >/dev/null 2>&1 || fail "timings run"
+TIMINGS=true run clippy,check,test >/dev/null 2>&1 || fail "timings run"
 printf '%s\n' \
-  "clippy --workspace --all-targets --locked --timings -- -D warnings" \
+  "clippy --workspace --all-targets --locked -- -D warnings" \
+  "check --workspace --all-targets --locked --timings" \
   "test --workspace --all-targets --locked --timings" >"$tmp/expected"
 diff "$tmp/expected" "$tmp/cargo.log" || fail "timings argv"
 echo "rust-checks nextest/timings tests passed"
