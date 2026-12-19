@@ -1,0 +1,57 @@
+---
+name: paths-filter
+description: >-
+  Classify the diff against a base ref as docs-only or code,
+  so heavy jobs skip documentation-only changes behind an
+  always-run gate job. Live and end-to-end jobs stay
+  unconditional and do not consume this output.
+author: Tomáš Chvátal
+inputs:
+  base:
+    description: >-
+      Diff base ref. Empty uses the pull request base SHA,
+      then the push before SHA, then origin/main in the
+      checkout. An all-zero base classifies as code.
+    required: false
+    default: ""
+  ignore-patterns:
+    description: >-
+      Newline-separated glob patterns naming documentation
+      paths. Empty uses the default documentation set:
+      Markdown and reStructuredText files, docs/, license and
+      notice files, and GitHub issue and pull request
+      templates. Workflow files are code.
+    required: false
+    default: ""
+  working-directory:
+    description: Directory holding the git checkout to diff.
+    required: false
+    default: .
+outputs:
+  docs-only:
+    description: "true when every changed file is documentation."
+    value: ${{ steps.filter.outputs.docs-only }}
+  code:
+    description: "true when a changed file is not documentation."
+    value: ${{ steps.filter.outputs.code }}
+  changed-count:
+    description: Number of changed files in the diff.
+    value: ${{ steps.filter.outputs.changed-count }}
+runs:
+  using: composite
+  steps:
+    - name: Classify diff
+      id: filter
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_IGNORE_PATTERNS: ${{ inputs.ignore-patterns }}
+        EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
+        python3 "$action_path/paths-filter.py"
+branding:
+  icon: filter
+  color: blue
