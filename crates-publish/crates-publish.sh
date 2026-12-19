@@ -6,21 +6,40 @@
 set -euo pipefail
 fail() { echo "::error::$*" >&2; exit 1; }
 [ -n "${CARGO_REGISTRY_TOKEN:-}" ] || fail "token is empty"
-[[ ${VERSION:-} =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] \
+[[ ${VERSION:-} =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$ ]] \
   || fail "version '${VERSION:-}' is not a bare X.Y.Z"
 [ -n "${CRATES:-}" ] || fail "crates is empty"
 api=${CRATES_PUBLISH_API:-https://crates.io/api/v1}
 retry_sleep=${CRATES_PUBLISH_RETRY_SLEEP:-10}
+resp_file=$(mktemp)
+trap 'rm -f "$resp_file"' EXIT
 cd "${WORKING_DIRECTORY:-.}"
+# The version input must match every named crate's manifest
+# version: the registry check and the publish must name the
+# same version.
+manifest_versions=$(cargo metadata --no-deps --format-version 1 | python3 -c '
+import json, sys
+for pkg in json.load(sys.stdin)["packages"]:
+    print(pkg["name"], pkg["version"])
+') || fail "cannot read crate versions from cargo metadata"
+seen=" "
 while IFS= read -r crate; do
   crate=${crate#"${crate%%[![:space:]]*}"}; crate=${crate%"${crate##*[![:space:]]}"}
   [ -n "$crate" ] || continue
-  case "$crate" in *[!A-Za-z0-9_-]*) fail "crate name '$crate' is invalid" ;; esac
+  [[ $crate =~ ^[A-Za-z][A-Za-z0-9_-]{0,63}$ ]] || fail "crate name '$crate' is invalid"
+  case "$seen" in *" $crate "*) fail "crate '$crate' is repeated" ;; esac
+  seen="$seen$crate "
+  manifest_version=$(printf '%s\n' "$manifest_versions" | awk -v c="$crate" '$1 == c { print $2 }')
+  [ -n "$manifest_version" ] || fail "crate '$crate' is not a workspace package"
+  [ "$manifest_version" = "$VERSION" ] \
+    || fail "crate '$crate' manifest version $manifest_version is not version $VERSION"
   status=""
   for attempt in 1 2 3; do
     # Existence check against the public API: no credential is
     # sent, the token stays scoped to cargo publish itself.
-    status=$(curl -s -o /dev/null -w '%{http_code}' \
+    status=$(curl -s --connect-timeout 10 --max-time 30 \
+      -A "geckonia-shared-ci-actions (crates-publish)" \
+      -o "$resp_file" -w '%{http_code}' \
       "$api/crates/$crate/$VERSION") || status=000
     case "$status" in 200|404) break ;; esac
     if [ "$attempt" -lt 3 ]; then
@@ -29,12 +48,19 @@ while IFS= read -r crate; do
     fi
   done
   case "$status" in
-    200) echo "$crate $VERSION already on crates.io, skipping" ;;
+    200)
+      if [ "$(jq -r '.version.yanked // false' "$resp_file" 2>/dev/null)" = "true" ]; then
+        fail "$crate $VERSION is yanked on crates.io; dependents cannot resolve it"
+      fi
+      echo "$crate $VERSION already on crates.io, skipping" ;;
     404)
       echo "publishing $crate $VERSION"
-      # Arguments split on whitespace by design: flags, not paths.
+      # Arguments split on whitespace by design: flags, not
+      # paths. Globbing is off so a flag value cannot expand.
+      set -f
       # shellcheck disable=SC2086
-      cargo publish -p "$crate" ${PUBLISH_ARGS:---locked} ;;
+      cargo publish -p "$crate" ${PUBLISH_ARGS---locked}
+      set +f ;;
     *) fail "crates.io lookup for $crate $VERSION returned HTTP $status after 3 attempts; refusing to publish on unknown state" ;;
   esac
 done <<<"$CRATES"

@@ -412,7 +412,6 @@ reuses the pushed branch and open PR.
             ^packaging/obs/_service$
 ```
 
-
 ### `lockfile-refresh`
 
 Refreshes `Cargo.lock` with `cargo update` and opens or updates
@@ -445,7 +444,6 @@ the PAT), the full-history checkout of the default branch with
         with:
           token: ${{ secrets.LOCKFILE_REFRESH_PAT }}
 ```
-
 
 ### `rust-checks`
 
@@ -524,6 +522,59 @@ existence check sends no credential.
           token: ${{ steps.auth.outputs.token }}
 ```
 
+
+### `pat-check`
+
+Verifies a fine-grained PAT authenticates, carries push
+permission, and carries pull-requests write, without creating
+anything: the write scope is probed with a head that cannot be a
+branch, so validation can never pass and no PR is created.
+`lockfile-refresh` and `pin-bump` run it before mutating; the
+token-gate workflows that guard a secret-bearing workflow file
+use it directly.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/pat-check@<full-commit-sha> # v1.4.0
+        with:
+          token: ${{ secrets.LOCKFILE_REFRESH_PAT }}
+```
+
+### `check-version`
+
+Derives the release version from the input or the tag ref and
+asserts the Cargo manifest carries it, parsing with `tomllib`
+the way cargo reads it. `inherit-members` names member
+manifests that must inherit the workspace version; a literal
+version beside the workspace one fails instead of diverging.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/check-version@<full-commit-sha> # v1.4.0
+        id: version
+```
+
+### `pin-bump`
+
+Bumps a pinned upstream tag: finds the latest matching tag of
+the upstream repository, resolves its commit (peeling annotated
+tags), and when it differs from the pin the consuming
+repository `current-command` prints, runs `update-command` with
+`LATEST`, `CURRENT`, `SHA` and `UPSTREAM` set, stages only
+`paths`, and opens or updates the bump PR with the PAT. The
+calling workflow keeps the schedule, concurrency,
+`contents: read`, and the checkout.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/pin-bump@<full-commit-sha> # v1.4.0
+        with:
+          token: ${{ secrets.SKILL_TAG_BUMP_PAT }}
+          token-name: SKILL_TAG_BUMP_PAT
+          upstream: openSUSE/openSUSE-packaging-skill
+          current-command: grep -oP '^ARG PACKAGING_SKILL_TAG=\K.*' Dockerfile
+          update-command: sed -i "s/$CURRENT/$LATEST/g; s/$OLD_SHA/$SHA/g" Dockerfile
+          paths: Dockerfile
+          branch: skill-tag-bump
+```
+
 ## Inputs
 
 | Action | Input | Default | Meaning |
@@ -599,7 +650,7 @@ existence check sends no credential.
 | `lockfile-refresh` | `auto-merge` | `false` | Enable rebase auto-merge on the refresh PR: `true` or `false`. |
 | `lockfile-refresh` | `working-directory` | `.` | Directory holding the checkout. |
 | `rust-checks` | `checks` | `fmt,clippy,test` | Checks to run, fixed order. Unknown, empty, or repeated checks fail. |
-| `rust-checks` | `fmt-args` / `clippy-args` / `check-args` / `doc-args` / `test-args` / `doctest-args` / `bench-args` | workspace defaults | Per-check cargo arguments carrying repository scope and features. |
+| `rust-checks` | `fmt-args` / `clippy-args` / `check-args` / `doc-args` / `test-args` / `doctest-args` / `bench-args` |  family, see action.yml | Per-check cargo arguments carrying repository scope and features. |
 | `rust-checks` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `sign-artifacts` | `private-key` / `fingerprint` | required | Signing subkey and its pinned fingerprint. Primary secret material fails. |
 | `sign-artifacts` | `passphrase` | empty | Subkey passphrase. |
@@ -611,6 +662,12 @@ existence check sends no credential.
 | `crates-publish` | `crates` / `version` / `token` | required | Crates in dependency order, bare version, crates.io token. |
 | `crates-publish` | `publish-args` | `--locked` | Extra cargo publish arguments. |
 | `crates-publish` | `working-directory` | `.` | Directory holding the Cargo project. |
+| `pat-check` | `token` | required | Fine-grained PAT to verify. |
+| `pat-check` | `token-name` / `repository` / `base` | secret name / calling repo / default branch | Error naming and probe targets. |
+| `check-version` | `version` | empty | Version to check. Empty derives it from the tag ref. |
+| `check-version` | `manifest` / `inherit-members` / `working-directory` | `Cargo.toml` / empty / `.` | Manifest, inheriting members, checkout. |
+| `pin-bump` | `token` / `upstream` / `current-command` / `update-command` / `paths` | required | PAT, upstream repo, pin read/rewrite commands, allowed paths. |
+| `pin-bump` | `token-name` / `tag-pattern` / `branch` / `base` / `title` / `body` / `auto-merge` / `working-directory` | defaults in action.yml | Naming, tag shape, branch and PR shape. |
 
 ## Permissions
 
@@ -627,6 +684,8 @@ cannot request permissions themselves.
 | `lockfile-refresh` | `contents: read`; writes use the PAT input |
 | `rust-checks`, `sign-artifacts`, `crates-publish` | `contents: read` (the checkout) |
 | `attest-provenance` | `id-token: write`, `attestations: write` |
+| `pat-check`, `check-version` | `contents: read` |
+| `pin-bump` | `contents: read`; writes use the PAT input |
 | `toolchain-pin` | `contents: read` when the token reads a private upstream repository; a public upstream needs no permission |
 
 ## Portability

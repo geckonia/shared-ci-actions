@@ -16,11 +16,6 @@ if [ -z "$input" ]; then
   echo "shellcheck-globs input is empty" >&2
   exit 2
 fi
-if ! command -v shellcheck > /dev/null 2>&1; then
-  echo "shellcheck is not installed" >&2
-  exit 2
-fi
-
 patterns=()
 case "$input" in
   *$'\n'*)
@@ -78,5 +73,9 @@ done
 if [ "${#files[@]}" -eq 0 ]; then
   echo "no shell scripts matched; shellcheck is a no-op"
   exit 0
+fi
+if ! command -v shellcheck > /dev/null 2>&1; then
+  echo "shellcheck is not installed" >&2
+  exit 2
 fi
 shellcheck -- "${files[@]}"

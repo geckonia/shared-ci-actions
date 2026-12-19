@@ -56,7 +56,7 @@ run() {
   (cd "$tmp/repo" && PATH="$tmp/bin:$PATH" GH_LOG="$tmp/gh.log" CURL_LOG="$tmp/curl.log" \
     GITHUB_OUTPUT="$tmp/out" GITHUB_REPOSITORY=owner/repo \
     REFRESH_TOKEN="${TOKEN-github_pat_test}" TOKEN_NAME=BUMP_PAT \
-    BASE_INPUT='' DEFAULT_BRANCH=main BRANCH=lockfile-refresh \
+    BASE_INPUT="${BASE_INPUT-}" DEFAULT_BRANCH=main BRANCH="${BRANCH-lockfile-refresh}" \
     TITLE='chore(deps): refresh Cargo.lock' AUTO_MERGE="${AUTO_MERGE-false}" \
     WORKING_DIRECTORY=. LOCKFILE_REFRESH_RETRY_SLEEP=0 \
     bash "$here/lockfile-refresh.sh")
@@ -102,5 +102,26 @@ FAKE_PR=9 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "reuse path"; }
 grep -q 'pr edit 9' "$tmp/gh.log" || fail "existing PR body not refreshed"
 grep -q 'pr create' "$tmp/gh.log" && fail "created duplicate PR" || true
 grep -q '^pr=9$' "$tmp/out" || fail "reuse pr output"
+
+grep -q 'github_pat' "$tmp/curl.log" && fail "token in curl argv" || true
+
+setup; BRANCH=main run >"$tmp/log" 2>&1 && fail "branch==base accepted"
+grep -q 'push straight to the base' "$tmp/log" || fail "branch==base message"
+grep -q '1.0.0' <<<"$(git -C "$tmp/remote.git" show main:Cargo.lock)" || fail "main was pushed to"
+setup; BASE_INPUT='main","head":"evil' run >"$tmp/log" 2>&1 && fail "injected base accepted"
+
+# A stale local refresh branch must not hide a maintainer commit
+# on the remote branch from the reuse guard.
+setup
+git -C "$tmp/repo" checkout -qb lockfile-refresh
+printf '[[package]]\nname = "aaa"\nversion = "1.5.0"\n' >"$tmp/repo/Cargo.lock"
+git -C "$tmp/repo" add Cargo.lock; git -C "$tmp/repo" commit -qm old
+git -C "$tmp/repo" push -q origin lockfile-refresh
+echo x >"$tmp/repo/other.txt"; git -C "$tmp/repo" add other.txt
+git -C "$tmp/repo" commit -qm other; git -C "$tmp/repo" push -q origin lockfile-refresh
+git -C "$tmp/repo" reset -q --hard HEAD~1
+git -C "$tmp/repo" checkout -q main
+run >"$tmp/log" 2>&1 && fail "stale local branch hid maintainer commit"
+grep -q 'non-lockfile changes' "$tmp/log" || fail "stale-local refusal message"
 
 echo "lockfile-refresh tests passed"

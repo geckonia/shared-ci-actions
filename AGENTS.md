@@ -5,7 +5,8 @@ Composite GitHub Actions shared by the Geckonia repositories:
 `read-rust-version/`, `freshness/`, `codeql/`,
 `dependency-review/`, `assets-drift/`, `debug-rerun/`, `toolchain-pin/`, and
 `post-release-bump/`, `lockfile-refresh/`, `rust-checks/`,
-`sign-artifacts/`, `attest-provenance/`, and `crates-publish/`. Every action is a composite action: the calling
+`sign-artifacts/`, `attest-provenance/`, `crates-publish/`,
+`pat-check/`, `check-version/`, and `pin-bump/`. Every action is a composite action: the calling
 repository keeps its workflow triggers, job names, permissions,
 matrix, and concurrency, so required status checks keep their
 names and a `workflow_run` or schedule trigger stays where GitHub
@@ -33,6 +34,9 @@ bash lockfile-refresh/lockfile-refresh-test.sh
 bash rust-checks/rust-checks-test.sh
 bash sign-artifacts/sign-artifacts-test.sh
 bash crates-publish/crates-publish-test.sh
+bash pat-check/pat-check-test.sh
+bash check-version/check-version-test.sh
+bash pin-bump/pin-bump-test.sh
 python3 -m unittest discover -s narration-check/tests
 python3 -m unittest discover -s read-rust-version
 python3 narration-check/scripts/check-narration-comments.py --self-test
@@ -95,7 +99,7 @@ shared repository has no Cargo project for them to check.
   push or pull-requests write, a dirty checkout, a reused branch
   carrying non-lockfile changes, and a refresh changing files
   besides `Cargo.lock` exit non-zero; an already-fresh lockfile
-  is a no-op success that deletes the reused branch.   An unknown, empty, or repeated `rust-checks` check, a
+  is a no-op success that deletes the reused branch. An unknown, empty, or repeated `rust-checks` check, a
   `sign-artifacts` glob matching no file, a fingerprint that is
   not a usable signing subkey, primary secret material in the
   import, and a `crates-publish` unknown registry state exit
