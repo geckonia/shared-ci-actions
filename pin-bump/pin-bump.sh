@@ -78,11 +78,15 @@ case "$latest_bare" in
     # numerically and sort before alphanumeric ones.
     suffix_newest=$(python3 - "${current_bare#*-}" "${latest_bare#*-}" <<'PYEOF'
 import sys
+import re
+def natural(p):
+    return [(0, int(x), "") if x.isascii() and x.isdigit() else (1, 0, x)
+            for x in re.split(r"(\d+)", p) if x]
 def key(s):
-    return [(0, int(p), "") if p.isdigit() else (1, 0, p)
-            for p in s.split(".")]
+    return [(0, int(p), []) if p.isascii() and p.isdigit()
+            else (1, 0, natural(p)) for p in s.split(".")]
 a, b = sys.argv[1], sys.argv[2]
-print(a if key(a) > key(b) else b)
+print(a if key(a) >= key(b) else b)
 PYEOF
 )
     if [ "$newest" != "${latest_bare%%-*}" ] \
