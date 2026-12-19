@@ -8,8 +8,8 @@ Composite GitHub Actions shared by the Geckonia repositories:
 `sign-artifacts/`, `attest-provenance/`, `crates-publish/`, `release-package/`,
 `release-checksums/`, `release-publish/`,
 `pat-check/`, `check-version/`, `pin-bump/`,
-`toolchain-drift/`, `cache-prune/`, `mutants/`, and
-`dependabot-automerge/`. Every action is a composite action: the calling
+`toolchain-drift/`, `cache-prune/`, `mutants/`,
+`setup-rust/`, and `dependabot-automerge/`. Every action is a composite action: the calling
 repository keeps its workflow triggers, job names, permissions,
 matrix, and concurrency, so required status checks keep their
 names and a `workflow_run` or schedule trigger stays where GitHub
@@ -35,6 +35,8 @@ bash toolchain-pin/toolchain-pin-test.sh
 bash post-release-bump/post-release-bump-test.sh
 bash lockfile-refresh/lockfile-refresh-test.sh
 bash rust-checks/rust-checks-test.sh
+bash setup-rust/setup-rust-test.sh
+bash setup-rust/pin-guard.sh
 bash rust-deny/rust-deny-test.sh
 bash sign-artifacts/sign-artifacts-test.sh
 bash crates-publish/crates-publish-test.sh
@@ -59,10 +61,13 @@ typos
 ```
 
 CI runs the same checks, the attest-build-provenance
-pin-pair guard, the release suites on macOS bash 3.2, plus
+pin-pair guard, the setup-rust pin guard (one value per
+repeated toolchain, cache, installer, and prebuilt-tool pin),
+the release suites on macOS bash 3.2, plus
 fixture runs of the local
 `lockfile-crates`, `narration-check`, `read-rust-version`,
-`codeql`, `dependency-review`, `debug-rerun`, and
+`codeql`, `dependency-review`, `debug-rerun`, `setup-rust`,
+`rust-checks`, `freshness`, and
 `toolchain-pin` actions, and a `negative-fixtures` job whose
 steps must all fail. The `freshness` and `assets-drift`
 scripts run against stub `cargo` binaries in their tests: the
@@ -73,6 +78,11 @@ shared repository has no Cargo project for them to check.
 - Comments state current fact or why, short. No storytelling
   comments: process history and pending-state phrasing belong in the pull request body. The
   narration check scans this tree, including workflow and test comments.
+- A composite action reads sibling files through
+  `github.action_path`/.. (the runner downloads the whole
+  repository at the pinned SHA) and fails closed when a sibling
+  is missing. A sibling action is never a `uses:` step: a
+  relative `uses:` resolves against the consuming checkout.
 - Workflow and action pins are full commit SHAs with the version in
   a comment. The actionlint binary is pinned by version and sha256 digest and moves by hand;
   Dependabot proposes the other updates, grouping the codeql init/analyze pair and the

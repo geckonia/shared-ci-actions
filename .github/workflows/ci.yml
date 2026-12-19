@@ -40,6 +40,8 @@ jobs:
           bash post-release-bump/post-release-bump-test.sh
           bash lockfile-refresh/lockfile-refresh-test.sh
           bash rust-checks/rust-checks-test.sh
+          bash setup-rust/setup-rust-test.sh
+          bash setup-rust/pin-guard.sh
           bash rust-deny/rust-deny-test.sh
           bash sign-artifacts/sign-artifacts-test.sh
           bash crates-publish/crates-publish-test.sh
@@ -402,6 +404,21 @@ jobs:
         uses: ./rust-checks
         with:
           cache: "yes"
+      - id: setup-rust-linker
+        continue-on-error: true
+        uses: ./setup-rust
+        with:
+          linker: gold
+      - id: setup-rust-cache
+        continue-on-error: true
+        uses: ./setup-rust
+        with:
+          cache: "yes"
+      - id: rust-checks-runner
+        continue-on-error: true
+        uses: ./rust-checks
+        with:
+          test-runner: bogus
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
@@ -423,6 +440,9 @@ jobs:
             rust-deny-manifest=${{ steps.rust-deny-manifest.outcome }}
             rust-checks-toolchain=${{ steps.rust-checks-toolchain.outcome }}
             rust-checks-cache=${{ steps.rust-checks-cache.outcome }}
+            setup-rust-linker=${{ steps.setup-rust-linker.outcome }}
+            setup-rust-cache=${{ steps.setup-rust-cache.outcome }}
+            rust-checks-runner=${{ steps.rust-checks-runner.outcome }}
         run: |
           set -euo pipefail
           for outcome in $OUTCOMES; do
@@ -434,6 +454,82 @@ jobs:
                 ;;
             esac
           done
+
+  rust-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fixture crates
+        run: |
+          set -euo pipefail
+          mkdir -p fixture/src fixture/man fixture/src/bin
+          printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+            'edition = "2021"' '' '[features]' 'gen = []' > fixture/Cargo.toml
+          printf '%s\n' 'pub fn answer() -> u32 { 42 }' '' \
+            '#[cfg(test)]' 'mod tests {' \
+            '    #[test]' \
+            '    fn answer_is_42() { assert_eq!(super::answer(), 42); }' \
+            '}' > fixture/src/lib.rs
+          printf '%s\n' 'fn main() {' \
+            '    let out = std::env::args().nth(1).expect("output dir");' \
+            '    let man = std::path::Path::new(&out).join("man");' \
+            '    std::fs::create_dir_all(&man).expect("man dir");' \
+            '    std::fs::write(man.join("fixture.1"), "fixture manual\n")' \
+            '        .expect("write man page");' \
+            '}' > fixture/src/bin/fixture-gen.rs
+          printf 'fixture manual\n' > fixture/man/fixture.1
+          git -C fixture init -b main -q
+          git -C fixture config user.name Test
+          git -C fixture config user.email test@example.invalid
+          git -C fixture add -A
+          git -C fixture commit -q -m fixture
+          cargo generate-lockfile --manifest-path fixture/Cargo.toml
+      - id: setup
+        uses: ./setup-rust
+        with:
+          toolchain: stable
+          components: clippy,rustfmt
+          sccache: "true"
+          linker: mold
+          nextest: "true"
+          working-directory: fixture
+      - name: Cache result is observable
+        env:
+          CACHE_HIT: ${{ steps.setup.outputs.cache-hit }}
+          SHARED_KEY: ${{ steps.setup.outputs.shared-key }}
+        run: |
+          echo "shared-key=$SHARED_KEY cache-hit=${CACHE_HIT:-false}"
+          test -n "$SHARED_KEY"
+      - name: sccache compiles the fixture twice
+        working-directory: fixture
+        run: |
+          set -euo pipefail
+          cargo test --locked
+          cargo clean
+          cargo test --locked
+          sccache --show-stats
+      - name: rust-checks with nextest, timings, and assets fold
+        uses: ./rust-checks
+        with:
+          toolchain: ""
+          cache: "false"
+          checks: fmt,clippy,test
+          test-runner: nextest
+          timings: "true"
+          gen-bin: fixture-gen
+          assets-gen-bin: fixture-gen
+          assets-dirs: man
+          working-directory: fixture
+      - name: Timings report exists
+        run: ls fixture/target/cargo-timings/cargo-timing.html
+      - name: Freshness with prebuilt tools
+        uses: ./freshness
+        with:
+          checks: lockfile,machete,audit,deny
+          working-directory: fixture
 
   macos-tests:
     runs-on: macos-latest

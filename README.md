@@ -181,14 +181,18 @@ version:
 Fails on a stale `Cargo.lock`, unused dependencies, outdated
 dependencies, advisories, and cargo-deny policy failures. The
 caller checks out the repository and installs the Rust toolchain
-and cache; the action installs the check tools at pinned versions
-with `--locked` and runs the `checks` input subset in a fixed
+and cache; the action installs cargo-machete, cargo-audit, and
+cargo-deny as pinned prebuilt binaries and runs the `checks`
+input subset in a fixed
 order. The tools run by their installed binary path, never as
 `cargo <tool>`: a repository `.cargo/config.toml` alias named
 `audit`, `machete`, `outdated`, or `deny` shadows the external
 subcommand and would replace the check. The `.exe` installed
 name is used on Windows runners only. Repository-specific extra
 checks stay as steps in the calling workflow, after this action.
+cargo-outdated has no prebuilt manifest in the installer, so its
+pin installs with `--locked`, skipped when the pinned binary is
+present; no tool installs with `--force`.
 `deny-args` names cargo-deny check categories only (`check`, or
 `check` plus any of `advisories`, `bans`, `licenses`, `sources`,
 or `check all` standing alone);
@@ -198,7 +202,7 @@ a freshly fetched advisory database. Feature selection stays with
 the consuming `deny.toml`; no `--all-features` is added.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/freshness@<full-commit-sha> # v1.2.0
+      - uses: geckonia/shared-ci-actions/freshness@<full-commit-sha> # v3.0.0
         with:
           checks: lockfile,audit,deny
 ```
@@ -281,7 +285,10 @@ in the example, when no config file carries them.
 
 Regenerates checked-in assets with a generator binary and fails
 if the committed assets drifted. The caller checks out the
-repository and installs the Rust toolchain and cache; generator
+repository; `toolchain` installs and asserts a toolchain and
+the cargo cache is on by default with the shared generation, so
+an assets job restores the clippy and test cache for the same
+feature scope. Generator
 tests and lint stay as steps in the calling workflow. The asset
 directories must be clean in git. In `output-dir` mode (the
 default) the generator takes an output directory argument and
@@ -315,7 +322,7 @@ deletion. `package` adds `-p <package>` for a workspace member's
 generator.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/assets-drift@<full-commit-sha> # v1.2.0
+      - uses: geckonia/shared-ci-actions/assets-drift@<full-commit-sha> # v3.0.0
         with:
           gen-bin: tool-gen
 ```
@@ -447,6 +454,39 @@ the PAT), the full-history checkout of the default branch with
           token: ${{ secrets.LOCKFILE_REFRESH_PAT }}
 ```
 
+### `setup-rust`
+
+Installs a Rust toolchain and the shared cargo cache for a job
+that runs its own cargo commands. The cache is on by default:
+one shared generation per feature scope (`cache-shared-key`
+plus `cache-key-extra`), saved only from `main`
+(`cache-save-if-main`) and saved on failure
+(`cache-on-failure`), so clippy, test, MSRV, and assets jobs
+restore one generation instead of one per job id. Tag refs
+neither restore nor save. Cache off sets `CARGO_INCREMENTAL=0`
+for the job. `toolchain` accepts `stable`, `beta`, `nightly`,
+or a version; pass a `read-rust-version` output for the
+manifest-derived and MSRV legs, which cache under their own
+toolchain hash. `sccache: "true"` installs pinned sccache and
+compiles through it with the GitHub Actions cache backend
+(`RUSTC_WRAPPER`, `SCCACHE_GHA_ENABLED`,
+`CARGO_INCREMENTAL=0`); `linker: mold` or `linker: lld` links
+Linux legs with that linker through `RUSTFLAGS`, which
+replaces `.cargo/config.toml` rustflags for the job;
+`nextest: "true"` installs pinned cargo-nextest. The
+`cache-hit` and `shared-key` outputs and the step summary name
+the cache result. A job that runs the shared check set uses
+`rust-checks`, which carries the same toolchain, cache,
+sccache, and linker inputs; a job uses one of the two, not
+both cache steps.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/setup-rust@<full-commit-sha> # v3.0.0
+        with:
+          toolchain: stable
+          components: clippy,rustfmt
+```
+
 ### `rust-checks`
 
 Runs the shared Rust check set in a fixed order — `fmt`,
@@ -459,10 +499,18 @@ steps, so required status checks keep their names exactly: a
 No reusable workflow is involved, so no check name gains a
 caller prefix. With `toolchain` set, the action installs it
 (pinned dtolnay/rust-toolchain) and asserts it against
-`rustc --version`; with `cache: "true"` it restores the cargo
-cache (pinned Swatinem/rust-cache; tag refs neither restore
-nor save). Both default off, leaving installation to the
-caller. Toolchain, components, and cache booleans validate
+`rustc --version`. The cargo cache is on by default (pinned
+Swatinem/rust-cache; tag refs neither restore nor save): one
+shared generation per feature scope from the check arguments,
+saved only from `main` and saved on failure, with the
+`cache-hit` output and step summary naming the result. Cache
+off sets `CARGO_INCREMENTAL=0` for the job. `sccache`,
+`linker`, and `test-runner: nextest` carry the `setup-rust`
+options; `timings: "true"` passes `--timings` to the compiling
+legs and each leg logs its duration. `assets-gen-bin` folds an
+assets-drift leg into this job after the checks, reusing the
+generator build; the standalone `assets-drift` action keeps
+its own job shape. Toolchain, components, and cache booleans validate
 before the installer runs. Pass a `read-rust-version` output
 as `toolchain` for the manifest-derived and MSRV legs; that
 step and any `RUSTUP_TOOLCHAIN` job environment stay in the
@@ -480,7 +528,7 @@ Unknown, empty, or repeated checks fail, and a set-but-ungated
 extra leg fails instead of silently not running.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v2.0.0
+      - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v3.0.0
         with:
           checks: fmt,clippy,test
 ```
@@ -492,13 +540,15 @@ prebuilt binary, verified by sha256, on Linux x86_64 runners.
 No toolchain install and no Docker image pull. Feature
 selection stays with `deny.toml`; `--all-features` passes only
 with `all-features: "true"`, for a job that relies on the
-cargo-deny-action default today. `audit: "true"` also installs
-and runs cargo-audit at the pinned version and needs the
-caller toolchain. The calling job keeps its name, so a
+cargo-deny-action default today. `audit: "true"` also runs
+cargo-audit at the pinned version, installed as a prebuilt
+binary; the cargo-deny and cargo-audit pins hold one value
+across `rust-deny` and `freshness`, held by the CI pin guard.
+The calling job keeps its name, so a
 `rust-deny` check stays `rust-deny`.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/rust-deny@<full-commit-sha> # v2.0.0
+      - uses: geckonia/shared-ci-actions/rust-deny@<full-commit-sha> # v3.0.0
 ```
 
 ### `sign-artifacts`
@@ -648,11 +698,11 @@ compares by its version part.
 
 Deletes superseded Actions cache generations, keeping the
 newest entry per key prefix (the trailing hash segment groups
-generations). The calling workflow keeps the schedule and
-`actions: write`.
+generations). `limit` lists 1000 entries by default. The
+calling workflow keeps the schedule and `actions: write`.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/cache-prune@<full-commit-sha> # v2.0.0
+      - uses: geckonia/shared-ci-actions/cache-prune@<full-commit-sha> # v3.0.0
         with:
           token: ${{ github.token }}
 ```
@@ -893,6 +943,8 @@ per-asset checksums, and `SHA256SUMS` included:
 | `dependency-review` | `allow-licenses` | empty | SPDX license allow list mirroring the consuming `deny.toml`. |
 | `dependency-review` | `allow-dependencies-licenses` | empty | Package URLs exempt from the license check. |
 | `dependency-review` | `config-file` | empty | Dependency review config file in the consuming repository. |
+| `assets-drift` | `toolchain` / `components` | empty / empty | Toolchain to install and assert; empty leaves installation to the caller. |
+| `assets-drift` | `cache` / `cache-shared-key` | `true` / `rust` | Shared cargo cache generation for the generator feature scope. |
 | `assets-drift` | `gen-bin` | required | Generator binary name. |
 | `assets-drift` | `package` | empty | Cargo package holding the generator binary. |
 | `assets-drift` | `features` | `gen` | Cargo features for the generator build. Empty builds without `--features`. |
@@ -932,9 +984,15 @@ per-asset checksums, and `SHA256SUMS` included:
 | `lockfile-refresh` | `title` | `chore(deps): refresh Cargo.lock` | PR title and commit subject. |
 | `lockfile-refresh` | `auto-merge` | `false` | Enable rebase auto-merge on the refresh PR: `true` or `false`. |
 | `lockfile-refresh` | `working-directory` | `.` | Directory holding the checkout. |
+| `setup-rust` | `toolchain` / `components` / `targets` | `stable` / empty / empty | Toolchain to install and assert; empty `toolchain` leaves installation to the caller. |
+| `setup-rust` | `cache` / `cache-workspaces` / `cache-prefix-key` / `cache-shared-key` / `cache-key-extra` / `cache-on-failure` / `cache-save-if-main` / `cache-targets` | `true` / `. -> target` / empty / `rust` / empty / `true` / `true` / `true` | Shared rust-cache generation. Tag refs neither restore nor save; cache off sets `CARGO_INCREMENTAL=0`. |
+| `setup-rust` | `sccache` / `linker` / `nextest` | `false` / `none` / `false` | sccache with the GitHub Actions cache backend; `mold` or `lld` linker on Linux; pinned cargo-nextest install. |
+| `setup-rust` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `rust-checks` | `checks` | `fmt,clippy,test` | Checks to run, fixed order. Unknown, empty, or repeated checks fail. |
 | `rust-checks` | `toolchain` / `components` | empty / empty | Toolchain to install and assert; empty leaves installation to the caller. |
-| `rust-checks` | `cache` / `cache-workspaces` / `cache-prefix-key` / `cache-on-failure` / `cache-save-if-main` / `cache-targets` | `false` / `. -> target` / empty / `false` / `false` / `true` | rust-cache shape. Tag refs neither restore nor save. |
+| `rust-checks` | `cache` / `cache-workspaces` / `cache-prefix-key` / `cache-shared-key` / `cache-on-failure` / `cache-save-if-main` / `cache-targets` | `true` / `. -> target` / empty / `rust` / `true` / `true` / `true` | Shared rust-cache generation; the feature scope from the check arguments joins the key. Tag refs neither restore nor save. |
+| `rust-checks` | `sccache` / `linker` / `test-runner` / `timings` | `false` / `none` / `cargo` / `false` | sccache backend; `mold` or `lld` on Linux; `nextest` test leg; `--timings` on compiling legs. |
+| `rust-checks` | `assets-gen-bin` / `assets-package` / `assets-features` / `assets-dirs` / `assets-mode` / `assets-output-dir` | empty / empty / `gen` / `man completions` / `output-dir` / empty | Assets-drift leg in this job; empty `assets-gen-bin` skips it and set-but-ungated assets inputs fail. |
 | `rust-checks` | `fmt-args` / `clippy-args` / `check-args` / `doc-args` / `test-args` / `doctest-args` / `bench-args` / `package-args` | workspace defaults | Per-check cargo arguments carrying repository scope and features. |
 | `rust-checks` | `extra-clippy-args` / `extra-check-args` / `extra-doc-args` | empty | Second scoped run; empty skips it. |
 | `rust-checks` | `gen-bin` / `gen-package` / `gen-features` | empty / empty / `gen` | Generator-binary test leg; empty `gen-bin` skips it. |
@@ -942,7 +1000,7 @@ per-asset checksums, and `SHA256SUMS` included:
 | `rust-checks` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `rust-deny` | `manifest` | `Cargo.toml` | Workspace manifest; `deny.toml` auto-discovers beside it. |
 | `rust-deny` | `all-features` | `false` | Pass the cargo-deny global `--all-features` option. |
-| `rust-deny` | `audit` | `false` | Also run pinned cargo-audit; needs the caller toolchain. |
+| `rust-deny` | `audit` | `false` | Also run pinned cargo-audit, installed as a prebuilt binary. |
 | `rust-deny` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `sign-artifacts` | `private-key` / `fingerprint` | required | Signing subkey and its pinned fingerprint. Primary secret material fails. |
 | `sign-artifacts` | `passphrase` | required | Subkey passphrase. The subkey must be passphrase-protected. |
@@ -986,7 +1044,7 @@ per-asset checksums, and `SHA256SUMS` included:
 | `pin-bump` | `token-name` / `tag-pattern` / `branch` / `base` / `title` / `body` / `auto-merge` / `working-directory` | defaults in action.yml | Naming, tag shape, branch and PR shape. |
 | `attest-provenance` | `subject-name` / `subject-digest` | empty | Registry subject, alternative to `subject-path`. |
 | `toolchain-drift` | `dockerfile` / `toolchain-file` / `image` / `working-directory` | `Dockerfile` / `rust-toolchain.toml` / `rust` / `.` | Drift pair. |
-| `cache-prune` | `token` / `repository` / `limit` | required / calling repo / `100` | Prune target. |
+| `cache-prune` | `token` / `repository` / `limit` | required / calling repo / `1000` | Prune target. |
 | `mutants` | `version` / `shard` / `shards` / `files` / `args` / `working-directory` | `25.3.1` / required / required / empty / `--no-shuffle` / `.` | Shard run. |
 | `dependabot-automerge` | `mode` / `token` / `pr-number` / `dependencies-json` / `excluded-dependencies` / `repository` | required / required / required / empty / empty / calling repo | Policy inputs. |
 
@@ -1003,7 +1061,7 @@ cannot request permissions themselves.
 | `debug-rerun` | `actions: write` |
 | `post-release-bump` | `contents: read`; writes use the PAT input |
 | `lockfile-refresh` | `contents: read`; writes use the PAT input |
-| `rust-checks`, `rust-deny`, `sign-artifacts`, `crates-publish` | `contents: read` (the checkout) |
+| `setup-rust`, `rust-checks`, `rust-deny`, `sign-artifacts`, `crates-publish` | `contents: read` (the checkout) |
 | `attest-provenance` | `id-token: write`, `attestations: write` |
 | `pat-check`, `check-version`, `release-package`, `release-checksums` | `contents: read` |
 | `release-publish` | `contents: write`, `id-token: write`, `attestations: write` (undraft: `contents: write`, plus `attestations: read` on a private repository) |
