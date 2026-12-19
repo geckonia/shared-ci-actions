@@ -172,6 +172,7 @@ if [ "$layout" = "nested" ]; then
 fi
 
 binaries=()
+folded_binaries=()
 while IFS= read -r bin; do
   bin=${bin#"${bin%%[![:space:]]*}"}; bin=${bin%"${bin##*[![:space:]]}"}
   [ -n "$bin" ] || continue
@@ -192,21 +193,23 @@ while IFS= read -r bin; do
     *) test -x "$binary_dir/$file" || {
          echo "binary $(safe "$binary_dir")/$(safe "$file") is not executable" >&2; exit 1; } ;;
   esac
-  for prior in ${binaries[@]+"${binaries[@]}"}; do
-    if [ "$(fold_case "$prior")" = "$(fold_case "$file")" ]; then
+  folded_file=$(fold_case "$file")
+  for prior_folded in ${folded_binaries[@]+"${folded_binaries[@]}"}; do
+    if [ "$prior_folded" = "$folded_file" ]; then
       echo "duplicate binaries entry: $(safe "$bin")" >&2; exit 1
     fi
   done
   cp -- "$binary_dir/$file" "$root/"
   binaries+=("$file")
+  folded_binaries+=("$folded_file")
 done <<< "${INPUT_BINARIES:-}"
 test "${#binaries[@]}" -gt 0 || { echo "binaries input is empty" >&2; exit 2; }
 
 entries=("${binaries[@]}")
-tar_folded=()
+entries_folded=("${folded_binaries[@]}")
+tar_folded=("${folded_binaries[@]}")
 tar_folded_is_dir=()
 for entry in "${binaries[@]}"; do
-  tar_folded+=("$(fold_case "$entry")")
   tar_folded_is_dir+=(0)
 done
 # Folded collision, ancestor-aware: a file entry and a path
@@ -266,8 +269,10 @@ while IFS= read -r path; do
   # Windows runners fold case, and a directory plus a file under
   # it would duplicate tar entries.
   folded=$(fold_case "$path")
-  for prior in "${entries[@]}"; do
-    prior_folded=$(fold_case "$prior")
+  prior_index=0
+  while [ "$prior_index" -lt "${#entries[@]}" ]; do
+    prior="${entries[$prior_index]}"
+    prior_folded="${entries_folded[$prior_index]}"
     case "$folded" in
       "$prior_folded"|"$prior_folded"/*)
         echo "files entry $(safe "$path") collides with $(safe "$prior")" >&2; exit 1 ;;
@@ -276,6 +281,7 @@ while IFS= read -r path; do
       "$folded"/*)
         echo "files entry $(safe "$path") collides with $(safe "$prior")" >&2; exit 1 ;;
     esac
+    prior_index=$((prior_index + 1))
   done
   if [ -d "$path" ] && [ -n "$(find "$path" -type l -print -quit)" ]; then
     echo "files entry $(safe "$path") contains a symlink" >&2; exit 1
@@ -315,7 +321,7 @@ while IFS= read -r path; do
     done < "$entries_file"
     rm -f "$entries_file"
   else
-    entry_folded=$(fold_case "$path")
+    entry_folded="$folded"
     check_folded_collision "$entry_folded" 0 "$path"
     tar_folded+=("$entry_folded")
     tar_folded_is_dir+=(0)
@@ -323,6 +329,7 @@ while IFS= read -r path; do
   mkdir -p -- "$root/$(dirname -- "$path")"
   cp -R -- "$path" "$root/$path"
   entries+=("$path")
+  entries_folded+=("$folded")
 done <<< "${INPUT_FILES:-}"
 
 # Ustar entry paths fit the format: BSD tar silently omits a

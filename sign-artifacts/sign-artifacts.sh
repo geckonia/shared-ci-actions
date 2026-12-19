@@ -108,6 +108,7 @@ files=("${normalized_files[@]}")
 # Signed names follow the release naming rule, and a symlink is
 # never signed in place of its target. Duplicates sign once.
 unique_files=()
+unique_folded_files=()
 for f in "${files[@]}"; do
   case "$f" in
     *[[:space:]]*|*[[:cntrl:]]*|*'#'*|*','*)
@@ -135,14 +136,15 @@ for f in "${files[@]}"; do
     CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])
       fail "invalid artifact name: $f (reserved Windows device name)" ;;
   esac
-  case "$(fold_case "$base_name")" in
+  folded_base=$(fold_case "$base_name")
+  case "$folded_base" in
     *.asc|*.sha256)
       case "$base_name" in
         *.asc|*.sha256) ;;
         *) fail "invalid artifact name: $f (signature and checksum suffixes are lowercase)" ;;
       esac ;;
   esac
-  case "$(fold_case "$base_name")" in
+  case "$folded_base" in
     sha256sums|sha256sums.asc)
       case "$base_name" in
         SHA256SUMS|SHA256SUMS.asc) ;;
@@ -170,17 +172,25 @@ for f in "${files[@]}"; do
     fi
     [ ! -L "$check_prefix" ] || fail "artifact crosses a symlinked directory: $f"
   done
+  # Fold once per path; both pairwise loops reuse the cache.
+  folded_f=$(fold_case "$f")
   duplicate=0
-  for prior in ${unique_files[@]+"${unique_files[@]}"}; do
-    if [ "$prior" = "$f" ]; then
+  prior_index=0
+  while [ "$prior_index" -lt "${#unique_files[@]}" ]; do
+    if [ "${unique_files[$prior_index]}" = "$f" ]; then
       duplicate=1
-    elif [ "$(fold_case "$prior")" = "$(fold_case "$f")" ]; then
+    elif [ "${unique_folded_files[$prior_index]}" = "$folded_f" ]; then
       fail "case-folded duplicate artifact: $f"
     fi
+    prior_index=$((prior_index + 1))
   done
-  [ "$duplicate" = 1 ] || unique_files+=("$f")
+  if [ "$duplicate" != 1 ]; then
+    unique_files+=("$f")
+    unique_folded_files+=("$folded_f")
+  fi
 done
 files=("${unique_files[@]}")
+folded_files=("${unique_folded_files[@]}")
 
 GNUPGHOME=$(mktemp -d); export GNUPGHOME
 current_tmp=""
@@ -221,8 +231,11 @@ echo "signing with the pinned subkey"
 # and a generated .asc never overwrites an input file through
 # a case-folded name.
 seen_outputs=()
-for f in "${files[@]}"; do
-  folded_f=$(fold_case "$f")
+file_index=0
+while [ "$file_index" -lt "${#files[@]}" ]; do
+  f="${files[$file_index]}"
+  folded_f="${folded_files[$file_index]}"
+  file_index=$((file_index + 1))
   case "$folded_f" in
     *.asc)
       case "$f" in
@@ -236,11 +249,14 @@ for f in "${files[@]}"; do
       || fail "signature outputs collide case-folded: $f.asc"
   done
   seen_outputs+=("$folded_output")
-  for other in "${files[@]}"; do
+  other_index=0
+  while [ "$other_index" -lt "${#files[@]}" ]; do
+    other="${files[$other_index]}"
     if [ "$other" != "$f.asc" ] &&
-       [ "$(fold_case "$other")" = "$folded_output" ]; then
+       [ "${folded_files[$other_index]}" = "$folded_output" ]; then
       fail "signature output $f.asc collides case-folded with input $other"
     fi
+    other_index=$((other_index + 1))
   done
   if [ -e "$f.asc" ] || [ -L "$f.asc" ]; then
     [ ! -L "$f.asc" ] && [ -f "$f.asc" ] || fail "signature output is not a regular file: $f.asc"

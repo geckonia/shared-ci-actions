@@ -185,7 +185,8 @@ validate_asset_basename() {
   esac
   # Signature and checksum suffixes are lowercase: a .ASC or
   # .SHA256 name classifies folded but never validates.
-  case "$(fold_case "$1")" in
+  validate_folded=$(fold_case "$1")
+  case "$validate_folded" in
     *.asc|*.sha256)
       case "$1" in
         *.asc|*.sha256) ;;
@@ -195,7 +196,7 @@ validate_asset_basename() {
   # The checksum file name is exact: a lowercase sha256sums
   # satisfies a case-insensitive filesystem test but is not
   # the canonical asset consumers fetch.
-  case "$(fold_case "$1")" in
+  case "$validate_folded" in
     sha256sums|sha256sums.asc)
       case "$1" in
         SHA256SUMS|SHA256SUMS.asc) ;;
