@@ -51,9 +51,17 @@ for pair in "gen-bin ${GEN_BIN:-}" "gen-package ${GEN_PACKAGE:-}"; do
   fi
 done
 case "${GEN_FEATURES:-gen}" in
-  *[!A-Za-z0-9_.,:/+-]*|,*|*,|*,,*)
-    fail "invalid gen-features entry: ${GEN_FEATURES:-gen}" ;;
+  ,*|*,|*,,*) fail "invalid gen-features entry: ${GEN_FEATURES:-gen}" ;;
 esac
+old_ifs=$IFS; IFS=,
+# shellcheck disable=SC2206
+gen_feature_list=(${GEN_FEATURES:-gen})
+IFS=$old_ifs
+for feature in "${gen_feature_list[@]}"; do
+  if ! [[ "$feature" =~ ^[A-Za-z0-9][A-Za-z0-9_+.-]*(\?/[A-Za-z0-9][A-Za-z0-9_+.-]*|[/:][A-Za-z0-9][A-Za-z0-9_+.-]*)?$ ]]; then
+    fail "invalid gen-features entry: $feature"
+  fi
+done
 extra_lines=${EXTRA_TEST_ARGS:-}
 if [ -n "$extra_lines" ]; then
   case "$extra_lines" in *[![:space:]]*) ;; *) fail "extra-test-args is whitespace only" ;; esac
@@ -136,8 +144,11 @@ run_extra clippy clippy "${EXTRA_CLIPPY_ARGS:-}"
 run_check check check "${CHECK_ARGS---workspace --all-targets --locked}"
 run_extra check check "${EXTRA_CHECK_ARGS:-}"
 # Rustdoc warnings are not errors without the escalation.
-RUSTDOCFLAGS="-D warnings" run_check doc doc "${DOC_ARGS---workspace --no-deps --document-private-items --locked}"
-RUSTDOCFLAGS="-D warnings" run_extra doc doc "${EXTRA_DOC_ARGS:-}"
+# Caller RUSTDOCFLAGS stay; the escalation appends.
+RUSTDOCFLAGS="${RUSTDOCFLAGS:+$RUSTDOCFLAGS }-D warnings" \
+  run_check doc doc "${DOC_ARGS---workspace --no-deps --document-private-items --locked}"
+RUSTDOCFLAGS="${RUSTDOCFLAGS:+$RUSTDOCFLAGS }-D warnings" \
+  run_extra doc doc "${EXTRA_DOC_ARGS:-}"
 run_check test test "${TEST_ARGS---workspace --all-targets --locked}"
 if [ -n "${GEN_BIN:-}" ]; then
   gen_pkg=""
