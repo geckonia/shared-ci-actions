@@ -1,0 +1,220 @@
+---
+name: lint
+description: >-
+  Run actionlint with shellcheck, typos, narration-check, and
+  dependency-review in one job. Every selected check runs; the
+  job fails at the end naming each failed check. The calling
+  job keeps its name, so the required status check is the lint
+  job. Dependency review runs on pull request events only and
+  reports a skip on other events.
+author: Tomáš Chvátal
+inputs:
+  checks:
+    description: >-
+      Comma, space, or newline separated checks to run, from
+      actionlint, typos, narration, dependency-review. An
+      unknown, empty, or repeated check fails.
+    required: false
+    default: actionlint,typos,narration,dependency-review
+  shellcheck-globs:
+    description: >-
+      Shell globs for the actionlint shellcheck step. Empty
+      skips shellcheck.
+    required: false
+    default: "scripts/*.sh .github/workflows/*.sh"
+  typos-files:
+    description: Files or patterns for typos. Empty checks the tree.
+    required: false
+    default: ""
+  typos-config:
+    description: Typos config file. Empty auto-discovers typos.toml.
+    required: false
+    default: ""
+  typos-isolated:
+    description: "Ignore implicit typos configuration: true or false."
+    required: false
+    default: "false"
+  narration-base:
+    description: Narration diff base ref. Empty derives it from the event.
+    required: false
+    default: ""
+  narration-scan:
+    description: "Narration scan mode: diff, all, or both."
+    required: false
+    default: both
+  narration-paths:
+    description: Newline-separated narration paths in scope.
+    required: false
+    default: ""
+  narration-allowlist-file:
+    description: Repo-relative narration allowlist file.
+    required: false
+    default: ""
+  dependency-review-fail-on-severity:
+    description: Lowest advisory severity that fails dependency review.
+    required: false
+    default: ""
+  dependency-review-comment-summary-in-pr:
+    description: Dependency review summary comment mode.
+    required: false
+    default: ""
+  dependency-review-allow-licenses:
+    description: SPDX license allow list for dependency review.
+    required: false
+    default: ""
+  dependency-review-allow-dependencies-licenses:
+    description: Package URLs exempt from the license check.
+    required: false
+    default: ""
+  dependency-review-config-file:
+    description: Dependency review config file.
+    required: false
+    default: ""
+  working-directory:
+    description: Directory holding the checkout to check.
+    required: false
+    default: .
+runs:
+  using: composite
+  steps:
+    - name: Validate lint inputs
+      id: validate
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_CHECKS: ${{ inputs.checks }}
+        INPUT_ISOLATED: ${{ inputs.typos-isolated }}
+        INPUT_CONFIG: ${{ inputs.typos-config }}
+        INPUT_FAIL_ON_SEVERITY: ${{ inputs.dependency-review-fail-on-severity }}
+        INPUT_COMMENT_SUMMARY_IN_PR: ${{ inputs.dependency-review-comment-summary-in-pr }}
+        INPUT_CONFIG_FILE: ${{ inputs.dependency-review-config-file }}
+        INPUT_ALLOW_LICENSES: ${{ inputs.dependency-review-allow-licenses }}
+        INPUT_ALLOW_DEPENDENCIES_LICENSES: ${{ inputs.dependency-review-allow-dependencies-licenses }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
+        bash "$action_path/validate.sh"
+        for sibling in typos/validate.sh dependency-review/validate.sh; do
+          if [ ! -f "$action_path/../$sibling" ]; then
+            echo "sibling script not found: $sibling" >&2
+            exit 2
+          fi
+        done
+        bash "$action_path/../typos/validate.sh"
+        bash "$action_path/../dependency-review/validate.sh"
+    - name: Install actionlint
+      if: ${{ steps.validate.outputs.actionlint == 'true' }}
+      shell: bash
+      env:
+        ACTIONLINT_VERSION: 1.7.12
+        ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 # linux_amd64
+      run: |
+        set -euo pipefail
+        if [ "$(uname -s)" != "Linux" ] || [ "$(uname -m)" != "x86_64" ]; then
+          echo "lint actionlint needs a Linux x86_64 runner (got $(uname -s) $(uname -m))" >&2
+          exit 2
+        fi
+        cd "${RUNNER_TEMP:-/tmp}"
+        curl -fsSL --retry 3 -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+        echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c -
+        tar -xzf actionlint.tar.gz actionlint
+        ./actionlint -version
+        shellcheck --version
+    - name: actionlint
+      id: actionlint
+      if: ${{ steps.validate.outputs.actionlint == 'true' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_SHELLCHECK_GLOBS: ${{ inputs.shellcheck-globs }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes=
+        if [ -n "$INPUT_SHELLCHECK_GLOBS" ]; then
+          action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
+          sibling="$action_path/../actionlint/shellcheck.sh"
+          if [ ! -f "$sibling" ]; then
+            echo "actionlint sibling script not found: $sibling" >&2
+            exit 2
+          fi
+          bash "$sibling"
+        fi
+    - name: typos
+      id: typos
+      if: ${{ steps.validate.outputs.typos == 'true' }}
+      continue-on-error: true
+      uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+      with:
+        files: ${{ inputs.typos-files }}
+        config: ${{ inputs.typos-config }}
+        isolated: ${{ inputs.typos-isolated }}
+        write_changes: "false"
+    - name: Narration comments
+      id: narration
+      if: ${{ steps.validate.outputs.narration == 'true' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_BASE: ${{ inputs.narration-base }}
+        INPUT_SCAN: ${{ inputs.narration-scan }}
+        INPUT_PATHS: ${{ inputs.narration-paths }}
+        INPUT_ALLOWLIST_FILE: ${{ inputs.narration-allowlist-file }}
+        INPUT_SELF_TEST: "true"
+        EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
+        sibling="$action_path/../narration-check/narration.sh"
+        if [ ! -f "$sibling" ]; then
+          echo "narration sibling script not found: $sibling" >&2
+          exit 2
+        fi
+        bash "$sibling"
+    - name: Dependency review skip
+      if: ${{ steps.validate.outputs.dependency-review == 'true' && github.event_name != 'pull_request' }}
+      shell: bash
+      run: |
+        echo "dependency-review runs on pull request events only; skipped on ${{ github.event_name }}"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          echo "- dependency-review skipped: not a pull request event" >> "$GITHUB_STEP_SUMMARY"
+        fi
+    - name: Dependency review
+      id: dependency-review
+      if: ${{ steps.validate.outputs.dependency-review == 'true' && github.event_name == 'pull_request' }}
+      continue-on-error: true
+      uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+      with:
+        fail-on-severity: ${{ inputs.dependency-review-fail-on-severity }}
+        comment-summary-in-pr: ${{ inputs.dependency-review-comment-summary-in-pr }}
+        allow-licenses: ${{ inputs.dependency-review-allow-licenses }}
+        allow-dependencies-licenses: ${{ inputs.dependency-review-allow-dependencies-licenses }}
+        config-file: ${{ inputs.dependency-review-config-file }}
+    - name: Lint result
+      if: ${{ always() }}
+      shell: bash
+      env:
+        OUTCOMES: >-
+          actionlint=${{ steps.actionlint.outcome }}
+          typos=${{ steps.typos.outcome }}
+          narration=${{ steps.narration.outcome }}
+          dependency-review=${{ steps.dependency-review.outcome }}
+      run: |
+        set -euo pipefail
+        failed=0
+        for outcome in $OUTCOMES; do
+          case "$outcome" in
+            *=success|*=skipped) echo "ok: $outcome" ;;
+            *)
+              echo "lint check failed: $outcome" >&2
+              failed=1
+              ;;
+          esac
+        done
+        exit "$failed"
+branding:
+  icon: list-checks
+  color: green
