@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shellcheck the scripts the shellcheck-globs input names,
-# whole-file. Every glob must match at least one file: an emptied
-# directory fails instead of passing without checking anything.
+# whole-file. A glob matching no file is a clean no-op: a
+# repository with no shell scripts passes, and matched scripts
+# are still checked.
 #
 # The input is space-separated, or one glob per line when it
 # contains a newline; the line form names files with spaces in
@@ -69,9 +70,13 @@ for pattern in "${patterns[@]}"; do
   matches=($pattern)
   IFS=$saved_ifs
   if [ "${#matches[@]}" -eq 0 ]; then
-    echo "shellcheck-globs entry matched no file: $pattern" >&2
-    exit 1
+    echo "shellcheck-globs entry matched no file, skipping: $pattern"
+    continue
   fi
   files+=("${matches[@]}")
 done
+if [ "${#files[@]}" -eq 0 ]; then
+  echo "no shell scripts matched; shellcheck is a no-op"
+  exit 0
+fi
 shellcheck -- "${files[@]}"

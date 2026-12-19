@@ -31,13 +31,22 @@ INPUT_SHELLCHECK_GLOBS="scripts/a.sh .github/workflows/*.sh" \
 grep -qx "scripts/a.sh" "$SHELLCHECK_LOG" || fail "a.sh not checked"
 grep -qx ".github/workflows/b.sh" "$SHELLCHECK_LOG" || fail "b.sh not checked"
 
-# A glob matching no file fails, beside a glob that matches.
+# A glob matching no file is a no-op beside a glob that matches:
+# the matched scripts are still checked.
 : > "$SHELLCHECK_LOG"
-if INPUT_SHELLCHECK_GLOBS="scripts/*.sh missing/*.sh" \
-    bash "$script_dir/shellcheck.sh" > /dev/null 2>&1; then
-  fail "non-matching glob accepted"
-fi
-[ ! -s "$SHELLCHECK_LOG" ] || fail "shellcheck ran despite bad glob"
+INPUT_SHELLCHECK_GLOBS="scripts/a.sh missing/*.sh" \
+  bash "$script_dir/shellcheck.sh" > "$tmp/out" 2>&1 \
+  || fail "non-matching glob rejected"
+grep -qx "scripts/a.sh" "$SHELLCHECK_LOG" || fail "a.sh not checked beside empty glob"
+grep -q "matched no file, skipping: missing" "$tmp/out" || fail "empty glob not logged"
+
+# No glob matching anything is a clean no-op; shellcheck never runs.
+: > "$SHELLCHECK_LOG"
+INPUT_SHELLCHECK_GLOBS="missing/*.sh also-missing/*.sh" \
+  bash "$script_dir/shellcheck.sh" > "$tmp/out" 2>&1 \
+  || fail "all-empty globs rejected"
+[ ! -s "$SHELLCHECK_LOG" ] || fail "shellcheck ran with no scripts"
+grep -q "shellcheck is a no-op" "$tmp/out" || fail "no-op not logged"
 
 # One glob per line names a file with a space in its name.
 : > "$SHELLCHECK_LOG"
