@@ -2,8 +2,11 @@
 name: mutants
 description: >-
   Install pinned cargo-mutants and run one shard over the named
-  scope. The calling workflow keeps schedule, matrix, timeout
-  and artifact upload.
+  scope, writing the list counts and the verdict to the step
+  summary. The calling workflow keeps schedule, matrix, timeout
+  and artifact upload. The exit code keeps cargo-mutants'
+  distinction: 2 a mutant survived, 3 one timed out, 4 the
+  unmutated tests failed.
 author: Tomáš Chvátal
 inputs:
   version:
@@ -23,17 +26,44 @@ inputs:
     required: false
     default: ""
   args:
-    description: Extra cargo mutants arguments.
+    description: >-
+      Extra cargo mutants arguments. Must not name the shard,
+      scope, output or directory, a mode that runs no tests, a
+      meta flag, or a flag outside the pinned cargo-mutants
+      flag table; version and table bump together.
     required: false
     default: "--no-shuffle"
   working-directory:
     description: Directory holding the Cargo project.
     required: false
     default: "."
+outputs:
+  result:
+    description: >-
+      caught, survivors, timeouts, survivors-and-timeouts,
+      baseline-failed or tool-failed, read from the outcome
+      counts so a timeout never hides a survivor.
+    value: ${{ steps.mutants.outputs.result }}
+  exit-code:
+    description: The shard exit code.
+    value: ${{ steps.mutants.outputs.exit-code }}
+  caught:
+    description: Mutants caught.
+    value: ${{ steps.mutants.outputs.caught }}
+  missed:
+    description: Mutants that survived.
+    value: ${{ steps.mutants.outputs.missed }}
+  timeout:
+    description: Mutants that timed out.
+    value: ${{ steps.mutants.outputs.timeout }}
+  unviable:
+    description: Mutants that did not build.
+    value: ${{ steps.mutants.outputs.unviable }}
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: mutants
+      shell: bash
       env:
         MUTANTS_VERSION: ${{ inputs.version }}
         MUTANTS_SHARD: ${{ inputs.shard }}

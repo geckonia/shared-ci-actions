@@ -645,7 +645,25 @@ generations). The calling workflow keeps the schedule and
 
 Installs pinned cargo-mutants and runs one shard over the named
 scope files. The calling workflow keeps schedule, matrix,
-timeout and artifact upload; a survivor fails the shard.
+timeout and artifact upload. The step summary opens with the
+per-file `--list` counts (the total for a whole-workspace run)
+and closes with the verdict: counts, and the missed, timeout
+and unviable lists. The exit code keeps cargo-mutants'
+distinction — 2 a mutant survived, 3 one timed out, 4 the
+unmutated tests failed, anything else cargo-mutants itself
+failed — and the `result` output (`caught`, `survivors`,
+`timeouts`, `survivors-and-timeouts`, `baseline-failed`,
+`tool-failed`) plus `exit-code`, `caught`, `missed`, `timeout`
+and `unviable` read the outcome counts, so a timeout never
+hides a survivor behind it. `args` must not name the shard,
+scope, output or directory (`--shard`, `--file`/`-f`,
+`--output`/`-o`, `--dir`/`-d`), a mode that runs no tests
+(`--list`, `--list-files`, `--iterate`, `--check`), a meta
+flag (`--help`, `--version`, `--completions`, `--emit-schema`,
+`--Zmutate-file`), a bare `--`, a positional token, a trailing
+flag missing its value, or a flag outside the pinned
+cargo-mutants flag table; the inputs own the first set, and
+version and table bump together.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/mutants@<full-commit-sha> # v1.4.0

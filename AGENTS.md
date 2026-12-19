@@ -97,7 +97,12 @@ shared repository has no Cargo project for them to check.
   invalid `rust-checks` toolchain, components, or cache boolean,
   cache inputs set with cache off, a set-but-ungated extra or
   generator leg, an invalid generator name, feature, or extra-test
-  line, an invalid `rust-deny` audit or all-features value, an
+  line, an invalid `rust-deny` audit or all-features value, a
+  `mutants` args token naming the shard, scope, output or
+  directory, a no-test mode (`--list`, `--iterate`, `--check`),
+  a meta flag, a bare `--`, a positional token, a trailing flag
+  missing its value, or a flag outside the pinned
+  cargo-mutants flag table, an
   absolute or `..` or missing manifest, a non-Linux-x86_64
   `rust-deny` runner, a `sign-artifacts` glob matching no file, a
   fingerprint that is not a usable signing subkey, primary secret
