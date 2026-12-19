@@ -64,79 +64,53 @@ shared repository has no Cargo project for them to check.
 ## Rules
 
 - Comments state current fact or why, short. No storytelling
-  comments: process history and pending-state phrasing belong in
-  the pull request body. The narration check scans this tree,
-  including workflow and test comments.
+  comments: process history and pending-state phrasing belong in the pull request body. The
+  narration check scans this tree, including workflow and test comments.
 - Workflow and action pins are full commit SHAs with the version in
-  a comment. The actionlint binary is pinned by version and sha256
-  digest and moves by hand; Dependabot proposes the other
-  updates, grouping the codeql init/analyze pair so the two pins
-  move together.
+  a comment. The actionlint binary is pinned by version and sha256 digest and moves by hand;
+  Dependabot proposes the other updates, grouping the codeql init/analyze pair so the two pins move
+  together.
 - Fail closed: an empty or unresolvable `lockfile-crates` `base`,
-  an empty `output` or one naming the Cargo.lock, no Cargo.lock
-  at the base or `HEAD` exit non-zero. An unknown, empty, or repeated
-  `freshness` check, `deny-args` outside the cargo-deny check
-  categories, an invalid `codeql` language, build mode, upload
-  value, or language/build-mode pair, `manual` without a
-  `build-command` that builds or a `build-command` outside
-  `manual`, an invalid `dependency-review` severity, comment
-  mode, license expression, or package URL, a missing
-  `dependency-review` config file, an invalid `typos` `isolated`
-  value or missing config file, an invalid `assets-drift` generator, package, feature,
-  mode, or asset directory, a symlinked, overlapping, or
-  `.git`- or `target`-component asset directory, dirty asset
-  directories, an
-  unreadable entry outside the asset directories, an
-  `output-dir` overlapping a committed asset directory or
-  holding an entry outside the asset directory base names,
-  generated output outside the asset directories, a
-  malformed `debug-rerun` repository, run id, attempt, or
-  conclusion, and a `toolchain-pin` file list naming no file, a
-  `files` entry matching no file, an unreadable or invalid-YAML
-  workflow file, a duplicate mapping key, a non-string job or
-  step `uses:` value, a ref-less dtolnay uses value, a non-SHA
-  pin, more than one pin, or a future-dated pin exit non-zero.
-  `toolchain-pin` parses workflow YAML with PyYAML and exits non-zero when
-  `python3` cannot import it. An empty or installation-token
-  `post-release-bump` token, a non-bare released or next version,
-  a dirty checkout, a bump changing nothing, and a change outside
-  the allowed paths exit non-zero; a pre-release or an
-  already-moved main is a no-op success. An empty or
-  installation-token `lockfile-refresh` token, a token without
-  push or pull-requests write, a dirty checkout, a reused branch
-  carrying non-lockfile changes, and a refresh changing files
-  besides `Cargo.lock` exit non-zero; an already-fresh lockfile
-  is a no-op success that deletes the reused branch. An unknown, empty, or repeated `rust-checks` check, a
-  `sign-artifacts` glob matching no file, a fingerprint that is
-  not a usable signing subkey, primary secret material in the
-  import, and a `crates-publish` unknown registry state exit
-  non-zero. Empty
-  `dependency-review`
-  severity and comment inputs are valid: they leave the config
-  file, or the upstream default, in force. A guarded
-  `debug-rerun` run (other conclusion, later attempt, itself) is
-  a no-op success. `read-rust-version` exits 2 on a missing
-  manifest, a missing, empty, or malformed version, package
-  and workspace versions that differ, and inheritance naming a
-  workspace the package is not a member of.
-  For `narration-check`, an unresolvable base, a missing allowlist
-  file, an invalid path or allowlist entry, a `paths` entry
-  matching no file, and an absolute or `..` allowlist-file path
-  exit 2; an all-zero base scans the whole tree at HEAD, and the
-  scan runs from the repository root. Its pattern set is bounded
-  and heuristic: a clean scan means no listed shape matched, and
-  review still owns paraphrases. Allowlist entries name one exact
-  path, never a pattern. The `codeql` build-command check is
-  bounded and heuristic the same way: it rejects recognizably
-  no-op-only commands in common spellings and fails closed on
-  malformed input, and an unrecognized command, an unlisted
-  tool subcommand or wrapper, or a name that does not resolve
-  from a literal assignment counts as building, with review
-  owning those shapes. Its tables do not grow to chase
-  adversarial spellings.
+  an empty `output` or one naming the Cargo.lock, no Cargo.lock at the base or `HEAD` exit non-zero.
+  An unknown, empty, or repeated `freshness` check, `deny-args` outside the cargo-deny check
+  categories, an invalid `codeql` language, build mode, upload value, or language/build-mode pair,
+  `manual` without a `build-command` that builds or a `build-command` outside `manual`, an invalid
+  `dependency-review` severity, comment mode, license expression, or package URL, a missing
+  `dependency-review` config file, an invalid `typos` `isolated` value or missing config file, an
+  invalid `assets-drift` generator, package, feature, mode, or asset directory, a symlinked,
+  overlapping, or `.git`- or `target`-component asset directory, dirty asset directories, an
+  unreadable entry outside the asset directories, an `output-dir` overlapping a committed asset
+  directory or holding an entry outside the asset directory base names, generated output outside the
+  asset directories, a malformed `debug-rerun` repository, run id, attempt, or conclusion, and a
+  `toolchain-pin` file list naming no file, a `files` entry matching no file, an unreadable or
+  invalid-YAML workflow file, a duplicate mapping key, a non-string job or step `uses:` value, a
+  ref-less dtolnay uses value, a non-SHA pin, more than one pin, or a future-dated pin exit
+  non-zero. `toolchain-pin` parses workflow YAML with PyYAML and exits non-zero when `python3`
+  cannot import it. An empty or installation-token `post-release-bump` token, a non-bare released or
+  next version, a dirty checkout, a bump changing nothing, and a change outside the allowed paths
+  exit non-zero; a pre-release or an already-moved main is a no-op success. An empty or
+  installation-token `lockfile-refresh` token, a token without push or pull-requests write, a dirty
+  checkout, a reused branch carrying non-lockfile changes, and a refresh changing files besides
+  `Cargo.lock` exit non-zero; an already-fresh lockfile is a no-op success that deletes the reused
+  branch. An unknown, empty, or repeated `rust-checks` check, a `sign-artifacts` glob matching no
+  file, a fingerprint that is not a usable signing subkey, primary secret material in the import,
+  and a `crates-publish` unknown registry state exit non-zero. Empty `dependency-review` severity
+  and comment inputs are valid: they leave the config file, or the upstream default, in force. A
+  guarded `debug-rerun` run (other conclusion, later attempt, itself) is a no-op success.
+  `read-rust-version` exits 2 on a missing manifest, a missing, empty, or malformed version, package
+  and workspace versions that differ, and inheritance naming a workspace the package is not a member
+  of. For `narration-check`, an unresolvable base, a missing allowlist file, an invalid path or
+  allowlist entry, a `paths` entry matching no file, and an absolute or `..` allowlist-file path
+  exit 2; an all-zero base scans the whole tree at HEAD, and the scan runs from the repository root.
+  Its pattern set is bounded and heuristic: a clean scan means no listed shape matched, and review
+  still owns paraphrases. Allowlist entries name one exact path, never a pattern. The `codeql`
+  build-command check is bounded and heuristic the same way: it rejects recognizably no-op-only
+  commands in common spellings and fails closed on malformed input, and an unrecognized command, an
+  unlisted tool subcommand or wrapper, or a name that does not resolve from a literal assignment
+  counts as building, with review owning those shapes. Its tables do not grow to chase adversarial
+  spellings.
 - Releases are SemVer tags; the major tag moves to the newest
-  release in its line. A breaking input, output, or check-semantics
-  change bumps the major version.
+  release in its line. A breaking input, output, or check-semantics change bumps the major version.
 - A check belongs here only when consuming repositories run it
-  identically. Repository-specific config (for example `typos.toml`)
-  stays in the consuming repository.
+  identically. Repository-specific config (for example `typos.toml`) stays in the consuming
+  repository.
