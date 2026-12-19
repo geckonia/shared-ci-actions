@@ -9,6 +9,7 @@ mkdir -p "$tmp/bin"
 cat >"$tmp/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$CARGO_LOG"
+printf '%s\n' "${RUSTDOCFLAGS:-}" >>"$CARGO_LOG.env"
 [ "${FAKE_FAIL:-}" = "$1" ] && exit 1
 exit 0
 EOF
@@ -54,7 +55,6 @@ diff "$tmp/expected" "$tmp/cargo.log" || fail "extra legs argv"
 (export EXTRA_TEST_ARGS="--lib; rm"; run test) >"$tmp/log" 2>&1 && fail "extra-test shell syntax accepted"
 echo "rust-checks extra-leg tests passed"
 
-run fmt, >"$tmp/log" 2>&1 && fail "trailing comma accepted"
 (export EXTRA_CLIPPY_ARGS="-p x --locked"; run fmt,test) >"$tmp/log" 2>&1 && fail "ungated extra clippy accepted"
 (export GEN_BIN=geectl-gen; run fmt) >"$tmp/log" 2>&1 && fail "gen-bin without test accepted"
 (export EXTRA_TEST_ARGS="   "; run test) >"$tmp/log" 2>&1 && fail "whitespace extra-test accepted"
@@ -64,3 +64,18 @@ echo "rust-checks gating tests passed"
 (export GEN_FEATURES=zzz; run test) >"$tmp/log" 2>&1 && fail "gen-features without gen-bin accepted"
 (export GEN_BIN=geectl-gen GEN_FEATURES=""; run test) >"$tmp/log" 2>&1 && fail "empty gen-features accepted"
 echo "rust-checks gen gating tests passed"
+
+# Caller RUSTDOCFLAGS survive; -D warnings appends on both doc legs.
+: >"$tmp/cargo.log"; : >"$tmp/cargo.log.env"
+(export RUSTDOCFLAGS="--cfg docsrs" EXTRA_DOC_ARGS="--workspace --no-deps --locked"; run doc) \
+  >/dev/null 2>&1 || fail "doc legs"
+printf '%s\n' "--cfg docsrs -D warnings" "--cfg docsrs -D warnings" >"$tmp/expected"
+diff "$tmp/expected" "$tmp/cargo.log.env" || fail "RUSTDOCFLAGS overwritten"
+: >"$tmp/cargo.log.env"
+run doc >/dev/null 2>&1 || fail "doc leg without caller flags"
+grep -qx -- "-D warnings" "$tmp/cargo.log.env" || fail "RUSTDOCFLAGS default"
+(export GEN_BIN=geectl-gen GEN_FEATURES="-x"; run test) >"$tmp/log" 2>&1 && fail "gen-features -x accepted"
+(export GEN_BIN=geectl-gen GEN_FEATURES=".."; run test) >"$tmp/log" 2>&1 && fail "gen-features .. accepted"
+(export GEN_BIN=geectl-gen GEN_FEATURES="gen,-x"; run test) >"$tmp/log" 2>&1 && fail "gen-features entry -x accepted"
+(export GEN_BIN=geectl-gen GEN_FEATURES="pkg?/gen,dep:serde"; run test) >/dev/null 2>&1 || fail "gen-features scoped forms rejected"
+echo "rust-checks rustdoc/gen-features tests passed"

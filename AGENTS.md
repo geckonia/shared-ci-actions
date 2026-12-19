@@ -93,10 +93,16 @@ shared repository has no Cargo project for them to check.
   installation-token `lockfile-refresh` token, a token without push or pull-requests write, a dirty
   checkout, a reused branch carrying non-lockfile changes, and a refresh changing files besides
   `Cargo.lock` exit non-zero; an already-fresh lockfile is a no-op success that deletes the reused
-  branch. An unknown, empty, or repeated `rust-checks` check, an invalid generator name or
-  extra-test line, an invalid `rust-deny` audit value, an absolute or `..` or missing manifest,
-  a non-Linux-x86_64 `rust-deny` runner, a `sign-artifacts` glob matching no file, a fingerprint that is not a usable signing subkey, primary secret material in the import,
-  and a `crates-publish` unknown registry state exit non-zero. Empty `dependency-review` severity
+  branch. An unknown, empty, or repeated `rust-checks` check, an
+  invalid `rust-checks` toolchain, components, or cache boolean,
+  cache inputs set with cache off, a set-but-ungated extra or
+  generator leg, an invalid generator name, feature, or extra-test
+  line, an invalid `rust-deny` audit or all-features value, an
+  absolute or `..` or missing manifest, a non-Linux-x86_64
+  `rust-deny` runner, a `sign-artifacts` glob matching no file, a
+  fingerprint that is not a usable signing subkey, primary secret
+  material in the import, and a `crates-publish` unknown registry
+  state exit non-zero. Empty `dependency-review` severity
   and comment inputs are valid: they leave the config file, or the upstream default, in force. A
   guarded `debug-rerun` run (other conclusion, later attempt, itself) is a no-op success.
   `read-rust-version` exits 2 on a missing manifest, a missing, empty, or malformed version, package

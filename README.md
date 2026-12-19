@@ -756,11 +756,11 @@ merge-capable token stays out of the metadata job.
 | `rust-checks` | `extra-clippy-args` / `extra-check-args` / `extra-doc-args` | empty | Second scoped run; empty skips it. |
 | `rust-checks` | `gen-bin` / `gen-package` / `gen-features` | empty / empty / `gen` | Generator-binary test leg; empty `gen-bin` skips it. |
 | `rust-checks` | `extra-test-args` | empty | Extra `cargo test` runs, one validated argument list per line. |
+| `rust-checks` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `rust-deny` | `manifest` | `Cargo.toml` | Workspace manifest; `deny.toml` auto-discovers beside it. |
 | `rust-deny` | `all-features` | `false` | Pass `--all-features` to cargo-deny check. |
 | `rust-deny` | `audit` | `false` | Also run pinned cargo-audit; needs the caller toolchain. |
 | `rust-deny` | `working-directory` | `.` | Directory holding the Cargo project. |
-| `rust-checks` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `sign-artifacts` | `private-key` / `fingerprint` | required | Signing subkey and its pinned fingerprint. Primary secret material fails. |
 | `sign-artifacts` | `passphrase` | empty | Subkey passphrase. |
 | `sign-artifacts` | `files` | required | Newline-separated globs. Every glob must match a file. |
