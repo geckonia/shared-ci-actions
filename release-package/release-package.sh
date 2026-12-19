@@ -343,7 +343,15 @@ for entry in "${entries[@]}"; do
       validate_ustar_entry "$asset/$ancestor/"
     done
   fi
-  if [ -d "$entry" ]; then stored="$stored/"; fi
+  # The staged entry decides the trailing slash: a binary name
+  # can match a checkout directory that is not in the tarball.
+  if [ -L "$root/$entry" ]; then
+    echo "staged entry $(safe "$entry") is a symlink" >&2; exit 1
+  elif [ -d "$root/$entry" ]; then
+    stored="$stored/"
+  elif [ ! -f "$root/$entry" ]; then
+    echo "staged entry $(safe "$entry") is not a regular file or directory" >&2; exit 1
+  fi
   validate_ustar_entry "$stored"
 done
 if [ "$layout" = "nested" ]; then validate_ustar_entry "$asset/"; fi

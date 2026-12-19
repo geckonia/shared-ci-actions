@@ -262,6 +262,20 @@ if run INPUT_NAME=tool INPUT_VERSION=1.2.3 INPUT_LAYOUT=nested \
     INPUT_BINARIES=tool INPUT_FILES=sub 2>/dev/null; then
   fail "suffix-100 nested directory packaged"
 fi
+# A boundary-length binary is a file entry even when a checkout
+# directory carries the same name: no trailing slash stores.
+boundary_bin=$(printf 'b%.0s' $(seq 1 100))
+mkdir -p "$tmp/work/target/release" "$tmp/work/$boundary_bin"
+printf 'bin\n' > "$tmp/work/target/release/$boundary_bin"
+chmod +x "$tmp/work/target/release/$boundary_bin"
+run INPUT_NAME=tool INPUT_VERSION=1.2.3 INPUT_BINARIES="$boundary_bin"
+tar -tzf "$tmp/work/tool-1.2.3.tar.gz" > "$tmp/list"
+grep -qx "$boundary_bin" "$tmp/list" || fail "boundary binary in tarball"
+run INPUT_NAME=tool INPUT_VERSION=1.2.3 INPUT_LAYOUT=nested \
+  INPUT_BINARIES="$boundary_bin"
+tar -tzf "$tmp/work/tool-1.2.3.tar.gz" > "$tmp/list"
+grep -qx "tool-1.2.3/$boundary_bin" "$tmp/list" \
+  || fail "nested boundary binary in tarball"
 if run INPUT_NAME="$(printf 'n%.0s' $(seq 1 69))" INPUT_VERSION=1.2.3 \
     INPUT_TARGET=x86_64-unknown-linux-gnu \
     INPUT_LAYOUT=nested INPUT_BINARIES=tool INPUT_FILES=LICENSE 2>/dev/null; then
