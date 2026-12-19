@@ -386,6 +386,16 @@ jobs:
         uses: ./rust-deny
         with:
           manifest: missing.toml
+      - id: rust-checks-toolchain
+        continue-on-error: true
+        uses: ./rust-checks
+        with:
+          toolchain: "stable; rm"
+      - id: rust-checks-cache
+        continue-on-error: true
+        uses: ./rust-checks
+        with:
+          cache: "yes"
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
@@ -405,6 +415,8 @@ jobs:
             codeql-whitespace=${{ steps.codeql-whitespace.outcome }}
             codeql-noop=${{ steps.codeql-noop.outcome }}
             rust-deny-manifest=${{ steps.rust-deny-manifest.outcome }}
+            rust-checks-toolchain=${{ steps.rust-checks-toolchain.outcome }}
+            rust-checks-cache=${{ steps.rust-checks-cache.outcome }}
         run: |
           set -euo pipefail
           for outcome in $OUTCOMES; do

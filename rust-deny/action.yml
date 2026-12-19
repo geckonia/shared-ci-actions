@@ -17,6 +17,13 @@ inputs:
       --locked. Needs the caller Rust toolchain.
     required: false
     default: "false"
+  all-features:
+    description: >-
+      Pass --all-features to cargo-deny check. Default false:
+      deny.toml owns feature selection. Set true only where the
+      current job relies on the cargo-deny-action default.
+    required: false
+    default: "false"
   working-directory:
     description: Directory holding the Cargo project.
     required: false
@@ -30,6 +37,7 @@ runs:
       env:
         INPUT_MANIFEST: ${{ inputs.manifest }}
         INPUT_AUDIT: ${{ inputs.audit }}
+        INPUT_ALL_FEATURES: ${{ inputs.all-features }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
