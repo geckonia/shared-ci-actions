@@ -802,9 +802,20 @@ there, accepting pull-ref entries in the pool.
 
 ### `mutants`
 
-Installs pinned cargo-mutants and runs one shard over the named
-scope files. The calling workflow keeps schedule, matrix,
-timeout and artifact upload. The step summary opens with the
+Installs pinned cargo-mutants as a prebuilt binary and runs
+one shard over the named scope files, or over the Rust files
+changed against `diff-base` (intersected with `files` when
+both name a scope; no changed Rust file in scope is a no-op
+success with result `no-scope`). The cargo cache is on by
+default with the shared generation. Budget caps bound the
+spend: `max-shards` (default 32) caps the shard count,
+`max-mutants` caps the shard scope from the list counts, and
+`budget-minutes` caps the shard wall clock; a run over a cap
+fails with result `budget-exceeded` and that named, before or
+instead of spending without signal. The calling workflow
+keeps schedule, matrix, timeout and artifact upload;
+`templates/mutants.yml` is the scheduled shape with caps and
+a job timeout above the budget. The step summary opens with the
 per-file `--list` counts (the total for a whole-workspace run)
 and closes with the verdict: counts, and the missed, timeout
 and unviable lists. The exit code keeps cargo-mutants'
@@ -812,7 +823,7 @@ distinction — 2 a mutant survived, 3 one timed out, 4 the
 unmutated tests failed, anything else cargo-mutants itself
 failed — and the `result` output (`caught`, `survivors`,
 `timeouts`, `survivors-and-timeouts`, `baseline-failed`,
-`tool-failed`) plus `exit-code`, `caught`, `missed`, `timeout`
+`tool-failed`, `no-scope`, `budget-exceeded`) plus `exit-code`, `caught`, `missed`, `timeout`
 and `unviable` read the outcome counts, so a timeout never
 hides a survivor behind it. `args` must not name the shard,
 scope, output or directory (`--shard`, `--file`/`-f`,
@@ -825,7 +836,7 @@ cargo-mutants flag table; the inputs own the first set, and
 version and table bump together.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/mutants@<full-commit-sha> # v2.0.0
+      - uses: geckonia/shared-ci-actions/mutants@<full-commit-sha> # v3.0.0
         with:
           shard: ${{ matrix.shard }}
           shards: "16"
@@ -1249,6 +1260,9 @@ saves it; the MSRV leg restores and never saves.
 | `cache-prune` | `token` / `repository` / `limit` | required / calling repo / `1000` | Prune target. |
 | `cache-audit` | `token` / `repository` / `limit` / `budget-gb` / `stale-days` / `fail-over-budget` | required / calling repo / `1000` / `10` / `7` / `false` | Weekly pool report against the budget; read-only, over budget warns unless fail-over-budget is true. |
 | `mutants` | `version` / `shard` / `shards` / `files` / `args` / `working-directory` | `25.3.1` / required / required / empty / `--no-shuffle` / `.` | Shard run. |
+| `mutants` | `diff-base` | empty | Scope to Rust files changed against the base, intersected with `files`. Empty scope is `no-scope` success. |
+| `mutants` | `max-shards` / `max-mutants` / `budget-minutes` | `32` / empty / empty | Budget caps; a run over a cap fails as `budget-exceeded`. |
+| `mutants` | `cache` / `cache-shared-key` | `true` / `rust` | Shared cargo cache generation. |
 | `dependabot-automerge` | `mode` / `token` / `pr-number` / `dependencies-json` / `excluded-dependencies` / `repository` | required / required / required / empty / empty / calling repo | Policy inputs. |
 | `paths-filter` | `base` / `ignore-patterns` / `working-directory` | empty / documentation set / `.` | Diff classification; outputs `docs-only`, `code`, `changed-count`. |
 | `gate` | `results` | required | Needed-job results; `success` and `skipped` pass, `failure` and `cancelled` fail. |

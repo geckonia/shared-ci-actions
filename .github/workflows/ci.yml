@@ -535,6 +535,13 @@ jobs:
         uses: ./docker-build
         with:
           cache-restore: ""
+      - id: mutants-shard-cap
+        continue-on-error: true
+        uses: ./mutants
+        with:
+          shard: "0"
+          shards: "64"
+          max-shards: "32"
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
@@ -569,6 +576,7 @@ jobs:
             docker-empty-push=${{ steps.docker-empty-push.outcome }}
             docker-load-push=${{ steps.docker-load-push.outcome }}
             docker-empty-cache-restore=${{ steps.docker-empty-cache-restore.outcome }}
+            mutants-shard-cap=${{ steps.mutants-shard-cap.outcome }}
         run: |
           set -euo pipefail
           for outcome in $OUTCOMES; do

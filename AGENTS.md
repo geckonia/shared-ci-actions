@@ -141,7 +141,10 @@ shared repository has no Cargo project for them to check.
   directory, a no-test mode (`--list`, `--iterate`, `--check`),
   a meta flag, a bare `--`, a positional token, a trailing flag
   missing its value, or a flag outside the pinned
-  cargo-mutants flag table, an
+  cargo-mutants flag table, a `mutants` shard count over
+  `max-shards`, an invalid budget cap, an all-zero or
+  unresolvable `diff-base`, a missing or wrong-version
+  cargo-mutants binary, an
   absolute or `..` or missing manifest, a non-Linux-x86_64
   `rust-deny` runner, a `sign-artifacts` glob matching no file, a
   missing signing key, a fingerprint that is not a usable signing

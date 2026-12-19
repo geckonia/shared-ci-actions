@@ -1,0 +1,44 @@
+# Mutation testing template. Copy into .github/workflows/ and
+# replace the pin placeholders with the release SHA. The
+# scheduled run names its budget: shard count, mutants per
+# shard, wall clock per shard, and the job timeout above the
+# budget. A run over a cap fails with that named. Pull request
+# runs scope to changed Rust files with diff-base instead of
+# the whole workspace.
+name: mutants
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: geckonia/shared-ci-actions/setup-rust@<full-commit-sha> # v3.0.0
+        with:
+          toolchain: stable
+      - id: mutants
+        uses: geckonia/shared-ci-actions/mutants@<full-commit-sha> # v3.0.0
+        with:
+          shard: ${{ matrix.shard }}
+          shards: "16"
+          max-shards: "32"
+          max-mutants: "2000"
+          budget-minutes: "60"
+          cache: "false"
