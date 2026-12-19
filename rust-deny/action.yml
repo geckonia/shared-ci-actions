@@ -19,7 +19,8 @@ inputs:
     default: "false"
   all-features:
     description: >-
-      Pass --all-features to cargo-deny check. Default false:
+      Pass the cargo-deny global --all-features option.
+      Default false:
       deny.toml owns feature selection. Set true only where the
       current job relies on the cargo-deny-action default.
     required: false
