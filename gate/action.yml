@@ -1,0 +1,29 @@
+---
+name: gate
+description: >-
+  Aggregate needed-job results for an always-run gate job:
+  success and skipped pass, failure and cancelled fail. The
+  gate job carries the required status check name while heavy
+  jobs behind paths-filter skip documentation-only changes.
+author: Tomáš Chvátal
+inputs:
+  results:
+    description: >-
+      Needed-job results, comma, space, or newline separated,
+      for example the needs context results of the heavy jobs.
+      An unknown or empty result fails.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Gate on needed jobs
+      shell: bash
+      env:
+        INPUT_RESULTS: ${{ inputs.results }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
+        bash "$action_path/gate.sh"
+branding:
+  icon: check-square
+  color: green
