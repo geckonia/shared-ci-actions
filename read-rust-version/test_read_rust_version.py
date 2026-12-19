@@ -248,6 +248,50 @@ class ReadRustVersionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "1.70")
 
+    def test_inheritance_exclude_parent_of_glob_member(self):
+        result, _, _ = self.run_script(
+            "[package]\nrust-version = { workspace = true }\n",
+            manifest_rel="crates/tool/Cargo.toml",
+            extra_files={
+                "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n'
+                'exclude = ["crates"]\n'
+                '[workspace.package]\nrust-version = "1.90.0"\n'
+            },
+        )
+        self.assertEqual(result.returncode, 2)
+
+    def test_inheritance_double_star_members_fail(self):
+        result, _, _ = self.run_script(
+            "[package]\nrust-version = { workspace = true }\n",
+            manifest_rel="crates/a/b/Cargo.toml",
+            extra_files={
+                "Cargo.toml": '[workspace]\n'
+                'members = ["crates/**"]\n'
+                '[workspace.package]\nrust-version = "1.90.0"\n'
+            },
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("**", result.stderr)
+
+    def test_inheritance_outside_root_path_dependency_fails(self):
+        result, _, _ = self.run_script(
+            "[package]\n"
+            'workspace = "../ws"\n'
+            "rust-version = { workspace = true }\n",
+            manifest_rel="outside/Cargo.toml",
+            extra_files={
+                "ws/Cargo.toml": "[workspace]\n"
+                'members = ["member"]\n'
+                "[workspace.package]\n"
+                'rust-version = "1.70"\n',
+                "ws/member/Cargo.toml": "[package]\n"
+                'name = "member"\n'
+                "[dependencies]\n"
+                'outside = { path = "../../outside" }\n',
+            },
+        )
+        self.assertEqual(result.returncode, 2)
+
     def test_inheritance_own_workspace_stops_search(self):
         result, _, _ = self.run_script(
             "[package]\nrust-version = { workspace = true }\n"

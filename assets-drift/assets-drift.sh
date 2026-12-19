@@ -25,8 +25,11 @@
 # empty components names the same directory as the plain spelling
 # and normalizes to it. No component of an asset directory is a
 # symlink: removal and comparison through a link act on the link
-# target, outside the committed assets. `cargo run` is a built-in
-# command, so a repository cargo alias cannot shadow it.
+# target, outside the committed assets. No component is `.git`
+# either: in-place removal of the checkout's `.git`, or of a
+# nested repository's, destroys repository metadata, not assets.
+# `cargo run` is a built-in command, so a repository cargo
+# alias cannot shadow it.
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -140,8 +143,12 @@ for dir in "${asset_dirs[@]}"; do
     esac
   done
   if [ -z "$normalized" ] || [ "$normalized" = "target" ] \
-      || [ "${normalized#target/}" != "$normalized" ]; then
-    echo "invalid asset-dirs entry: $dir (want a relative path inside the checkout, outside target/)" >&2
+      || [ "${normalized#target/}" != "$normalized" ] \
+      || [ "$normalized" = ".git" ] \
+      || [ "${normalized#.git/}" != "$normalized" ] \
+      || [ "${normalized%/.git}" != "$normalized" ] \
+      || [ "${normalized#*/.git/}" != "$normalized" ]; then
+    echo "invalid asset-dirs entry: $dir (want a relative path inside the checkout, outside target/ and .git)" >&2
     exit 2
   fi
   # A symlink component, the directory itself included, with or

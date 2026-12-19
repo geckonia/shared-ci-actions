@@ -67,8 +67,8 @@ shared repository has no Cargo project for them to check.
   mode, license expression, or package URL, a missing
   `dependency-review` config file, an invalid `typos` `isolated`
   value or missing config file, an invalid `assets-drift` generator, package, feature,
-  mode, or asset directory, a symlinked or overlapping asset
-  directory, dirty asset directories, an
+  mode, or asset directory, a symlinked, overlapping, or
+  `.git` asset directory, dirty asset directories, an
   unreadable entry outside the asset directories, an
   `output-dir` overlapping a committed asset directory or
   holding an entry outside the asset directory base names,
@@ -95,7 +95,14 @@ shared repository has no Cargo project for them to check.
   scan runs from the repository root. Its pattern set is bounded
   and heuristic: a clean scan means no listed shape matched, and
   review still owns paraphrases. Allowlist entries name one exact
-  path, never a pattern.
+  path, never a pattern. The `codeql` build-command check is
+  bounded and heuristic the same way: it rejects recognizably
+  no-op-only commands in common spellings and fails closed on
+  malformed input, and an unrecognized command, an unlisted
+  tool subcommand or wrapper, or a name that does not resolve
+  from a literal assignment counts as building, with review
+  owning those shapes. Its tables do not grow to chase
+  adversarial spellings.
 - Releases are SemVer tags; the major tag moves to the newest
   release in its line. A breaking input, output, or check-semantics
   change bumps the major version.
