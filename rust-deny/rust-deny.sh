@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# cargo-deny policy check with the pinned upstream prebuilt
+# binary, verified by sha256. The Docker action image pulls a
+# Rust image at build time and rate-limits on hosted runners;
+# the prebuilt binary needs no toolchain. Linux x86_64 only:
+# the pinned artifact is the x86_64 musl build, and another
+# platform fails with that named. Feature selection stays with
+# deny.toml; no --all-features is added.
+set -euo pipefail
+
+manifest=${INPUT_MANIFEST:-Cargo.toml}
+audit=${INPUT_AUDIT:-false}
+case "$audit" in
+  true|false) ;;
+  *)
+    echo "invalid audit input: $audit (want true or false)" >&2
+    exit 2
+    ;;
+esac
+case "$manifest" in
+  /*|*..*)
+    echo "invalid manifest input: $manifest" >&2
+    exit 2
+    ;;
+esac
+if [ ! -f "$manifest" ]; then
+  echo "manifest not found: $manifest" >&2
+  exit 2
+fi
+if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
+  echo "rust-deny needs a Linux x86_64 runner" >&2
+  exit 2
+fi
+
+version=0.21.0
+sha256=a2170b854ff697e79e39c4c538981c9c1bdd803addbae6719a4cb66b4585a903
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+url="https://github.com/EmbarkStudios/cargo-deny/releases/download/${version}/cargo-deny-${version}-x86_64-unknown-linux-musl.tar.gz"
+curl -sSLf --retry 3 -o "$work/cargo-deny.tar.gz" "$url"
+echo "${sha256}  $work/cargo-deny.tar.gz" | sha256sum -c -
+tar -xzf "$work/cargo-deny.tar.gz" -C "$work"
+deny="$work/cargo-deny-${version}-x86_64-unknown-linux-musl/cargo-deny"
+"$deny" --version
+"$deny" --manifest-path "$manifest" check
+
+if [ "$audit" = true ]; then
+  # Needs the caller toolchain. Run by installed path, never as
+  # cargo audit: a .cargo/config.toml alias named audit shadows
+  # the external subcommand and replaces the check.
+  cargo install cargo-audit@0.23.0 --locked --force
+  audit_bin="${CARGO_HOME:-$HOME/.cargo}/bin/cargo-audit"
+  "$audit_bin" audit
+fi

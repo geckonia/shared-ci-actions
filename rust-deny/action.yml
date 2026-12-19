@@ -1,0 +1,39 @@
+---
+name: rust-deny
+description: >-
+  Run the cargo-deny policy check with the pinned upstream
+  prebuilt binary, verified by sha256. Linux x86_64 runners
+  only. The calling job keeps its name, so required status
+  checks keep their names.
+author: Tomáš Chvátal
+inputs:
+  manifest:
+    description: Cargo manifest holding the workspace. deny.toml auto-discovers beside it.
+    required: false
+    default: Cargo.toml
+  audit:
+    description: >-
+      Also run cargo-audit at the pinned version, installed with
+      --locked. Needs the caller Rust toolchain.
+    required: false
+    default: "false"
+  working-directory:
+    description: Directory holding the Cargo project.
+    required: false
+    default: .
+runs:
+  using: composite
+  steps:
+    - name: cargo-deny check
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_MANIFEST: ${{ inputs.manifest }}
+        INPUT_AUDIT: ${{ inputs.audit }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/rust-deny.sh"
+branding:
+  icon: shield
+  color: red
