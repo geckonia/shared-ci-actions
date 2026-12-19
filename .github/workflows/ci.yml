@@ -482,6 +482,7 @@ jobs:
             '    std::fs::write(man.join("fixture.1"), "fixture manual\n").expect("write man page");' \
             '}' > fixture/src/bin/fixture-gen.rs
           printf 'fixture manual\n' > fixture/man/fixture.1
+          printf '%s\n' '[licenses]' 'allow = ["MIT"]' > fixture/deny.toml
           git -C fixture init -b main -q
           git -C fixture config user.name Test
           git -C fixture config user.email test@example.invalid
