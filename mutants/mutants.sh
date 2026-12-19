@@ -14,6 +14,26 @@ MUTANTS_SHARD=$shard_num; MUTANTS_SHARDS=$shards_num
 [ "$MUTANTS_SHARDS" -gt 0 ] || fail "shards is not a positive number"
 [ "$MUTANTS_SHARD" -lt "$MUTANTS_SHARDS" ] || fail "shard $MUTANTS_SHARD is outside 0-$((MUTANTS_SHARDS - 1))"
 
+# Budget caps: shard count, mutant count, and wall clock. A
+# scheduled full-workspace run names its caps in the workflow;
+# a run over a cap fails with that named.
+max_shards=${MUTANTS_MAX_SHARDS:-32}
+[[ $max_shards =~ ^[1-9][0-9]*$ ]] || fail "max-shards '$max_shards' is not a positive number"
+[ "$MUTANTS_SHARDS" -le "$max_shards" ] \
+  || fail "shards $MUTANTS_SHARDS is over the max-shards cap $max_shards"
+max_mutants=${MUTANTS_MAX_MUTANTS:-}
+if [ -n "$max_mutants" ]; then
+  [[ $max_mutants =~ ^[1-9][0-9]*$ ]] || fail "max-mutants '$max_mutants' is not a positive number"
+fi
+budget_minutes=${MUTANTS_BUDGET_MINUTES:-}
+if [ -n "$budget_minutes" ]; then
+  [[ $budget_minutes =~ ^[1-9][0-9]*$ ]] || fail "budget-minutes '$budget_minutes' is not a positive number"
+fi
+case "${MUTANTS_CACHE:-true}" in
+  true|false) ;;
+  *) fail "invalid cache input: ${MUTANTS_CACHE:-}" ;;
+esac
+
 # Arguments split on whitespace by design: flags, not paths. The
 # shard, scope, output directory and project directory are this
 # action's own inputs; naming them in args would desync the list
@@ -122,10 +142,37 @@ while IFS= read -r path; do
     scope_files+=("$path"); scope_canonical+=("$canonical")
   fi
 done <<<"${MUTANTS_FILES:-}"
+# Diff scope: changed Rust files against the base, intersected
+# with the files scope when both name a scope. Deleted files
+# leave the scope; an unresolvable or all-zero base fails.
+diff_base=${MUTANTS_DIFF_BASE:-}
+if [ -n "$diff_base" ]; then
+  if [ -n "$(printf '%s' "$diff_base" | tr -d '0')" ]; then :; else
+    fail "diff-base is all zeros; name a real base ref"
+  fi
+  changed=$(git diff --name-only "$diff_base...HEAD" -- '*.rs' 2>/dev/null) \
+    || fail "cannot diff against diff-base $diff_base"
+  diff_files=()
+  while IFS= read -r path; do
+    [ -n "$path" ] && [ -f "$path" ] || continue
+    if [ "${#scope_files[@]}" -gt 0 ]; then
+      in_scope=0
+      for scoped in "${scope_files[@]}"; do
+        [ "$scoped" = "$path" ] && in_scope=1
+      done
+      [ "$in_scope" -eq 1 ] || continue
+    fi
+    diff_files+=("$path")
+  done <<< "$changed"
+  scope_files=(${diff_files[@]+"${diff_files[@]}"})
+fi
 file_args=()
 for path in ${scope_files[@]+"${scope_files[@]}"}; do
   file_args+=(--file "$path")
 done
+if [ "${MUTANTS_VALIDATE_ONLY:-}" = 1 ]; then
+  exit 0
+fi
 
 # Summary text accumulates in a file and flushes in the main
 # shell: a pipeline subshell would lose the write-failure flag.
@@ -169,16 +216,48 @@ count() {
   fi
 }
 
-install_rc=0
-cargo install cargo-mutants --locked --version "$MUTANTS_VERSION" \
-  || install_rc=$?
-if [ "$install_rc" -ne 0 ]; then
-  echo '- cargo-mutants install failed; the shard did not run.' | summary
+# The action installs the pinned prebuilt binary. Run it by
+# installed path, never as cargo mutants: a .cargo/config.toml
+# alias named mutants shadows the external subcommand and
+# replaces the check.
+mutants_bin="${CARGO_HOME:-$HOME/.cargo}/bin/cargo-mutants"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) mutants_bin="$mutants_bin.exe" ;;
+esac
+if [ ! -x "$mutants_bin" ]; then
+  echo '- cargo-mutants is not installed; the shard did not run.' | summary
   flush_summary
   emit_outputs "result=tool-failed" "exit-code=1" \
     "caught=0" "missed=0" "timeout=0" "unviable=0"
-  echo "::error::cargo-mutants install failed" >&2
+  echo "::error::cargo-mutants is not installed at $mutants_bin" >&2
   exit 1
+fi
+installed_version=$("$mutants_bin" --version 2>/dev/null || true)
+case "$installed_version" in
+  *"$MUTANTS_VERSION"*) ;;
+  *)
+    echo "- cargo-mutants version '$installed_version' is not the pin $MUTANTS_VERSION; the shard did not run." | summary
+    flush_summary
+    emit_outputs "result=tool-failed" "exit-code=1" \
+      "caught=0" "missed=0" "timeout=0" "unviable=0"
+    echo "::error::cargo-mutants version '$installed_version' is not $MUTANTS_VERSION" >&2
+    exit 1
+    ;;
+esac
+
+# An empty diff scope is a no-op success with its own result:
+# no changed Rust file means nothing to mutate, and the
+# summary says so instead of borrowing a caught verdict.
+if [ -n "$diff_base" ] && [ "${#scope_files[@]}" -eq 0 ]; then
+  {
+    echo '## diff scope'
+    echo
+    echo '- No changed Rust file in scope; nothing was mutated.'
+  } | summary
+  flush_summary
+  emit_outputs "result=no-scope" "exit-code=0" \
+    "caught=0" "missed=0" "timeout=0" "unviable=0"
+  exit 0
 fi
 
 # --list does not build. It opens the summary so the scope size is
@@ -192,7 +271,7 @@ if [ "${#scope_files[@]}" -gt 0 ]; then
   } | summary
   total=0
   for path in ${scope_files[@]+"${scope_files[@]}"}; do
-    if listing=$(cargo mutants --list ${list_args[@]+"${list_args[@]}"} --file "$path"); then
+    if listing=$("$mutants_bin" --list ${list_args[@]+"${list_args[@]}"} --file "$path"); then
       n=$(printf '%s' "$listing" | awk 'END { print NR }')
       [ -n "$listing" ] || n=0
       total=$((total + n))
@@ -206,7 +285,7 @@ if [ "${#scope_files[@]}" -gt 0 ]; then
     { echo "| total | $total |"; echo; } | summary
   fi
 else
-  if listing=$(cargo mutants --list ${list_args[@]+"${list_args[@]}"}); then
+  if listing=$("$mutants_bin" --list ${list_args[@]+"${list_args[@]}"}); then
     total=$(printf '%s' "$listing" | awk 'END { print NR }')
     [ -n "$listing" ] || total=0
     { echo "total mutants: $total"; echo; } | summary
@@ -221,6 +300,15 @@ if [ "$list_failed" -eq 1 ]; then
   emit_outputs "result=tool-failed" "exit-code=1" \
     "caught=0" "missed=0" "timeout=0" "unviable=0"
   echo "::error::cargo-mutants --list failed" >&2
+  exit 1
+fi
+
+if [ -n "$max_mutants" ] && [ "${total:-0}" -gt "$max_mutants" ]; then
+  echo "- Scope holds $total mutants, over the max-mutants cap $max_mutants; the shard did not run." | summary
+  flush_summary
+  emit_outputs "result=budget-exceeded" "exit-code=1" \
+    "caught=0" "missed=0" "timeout=0" "unviable=0"
+  echo "::error::scope holds $total mutants, over the max-mutants cap $max_mutants" >&2
   exit 1
 fi
 
@@ -255,8 +343,22 @@ rc=0
 # --output . pins mutants.out here: the default is the workspace
 # root, and CARGO_MUTANTS_OUTPUT or a config output would move
 # the counts away from where this script reads them.
-cargo mutants ${run_args[@]+"${run_args[@]}"} --output . \
-  --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"} || rc=$?
+if [ -n "$budget_minutes" ]; then
+  if ! command -v timeout > /dev/null; then
+    echo '- budget-minutes needs the timeout command; the shard did not run.' | summary
+    flush_summary
+    emit_outputs "result=tool-failed" "exit-code=1" \
+      "caught=0" "missed=0" "timeout=0" "unviable=0"
+    echo "::error::budget-minutes needs the timeout command" >&2
+    exit 1
+  fi
+  timeout --signal=TERM "${budget_minutes}m" \
+    "$mutants_bin" ${run_args[@]+"${run_args[@]}"} --output . \
+    --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"} || rc=$?
+else
+  "$mutants_bin" ${run_args[@]+"${run_args[@]}"} --output . \
+    --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"} || rc=$?
+fi
 caught=$(count caught)
 missed=$(count missed)
 timedout=$(count timeout)
@@ -275,7 +377,13 @@ if [ "$rc" -eq 0 ] && [ "$timedout" -gt 0 ]; then
 elif [ "$rc" -eq 0 ] && [ "$missed" -gt 0 ]; then
   rc=2
 fi
-if [ "$rc" -eq 4 ]; then
+budget_exceeded=0
+if [ -n "$budget_minutes" ] && [ "$rc" -eq 124 ]; then
+  budget_exceeded=1
+fi
+if [ "$budget_exceeded" -eq 1 ]; then
+  result=budget-exceeded
+elif [ "$rc" -eq 4 ]; then
   result=baseline-failed
 elif [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && [ "$rc" -ne 3 ]; then
   # A tool failure outranks partial counts: the run is
@@ -304,7 +412,9 @@ fi
 {
   echo "## $scope_label shard $MUTANTS_SHARD/$MUTANTS_SHARDS (exit $rc)"
   echo
-  if [ "$rc" -eq 4 ]; then
+  if [ "$budget_exceeded" -eq 1 ]; then
+    echo "- The shard ran over its ${budget_minutes}-minute budget and stopped; counts below are partial."
+  elif [ "$rc" -eq 4 ]; then
     echo '- The unmutated tests failed, so nothing was mutated and this run says nothing about coverage.'
   elif [ "$result" = tool-failed ]; then
     echo '- cargo-mutants itself failed; this run says nothing about coverage.'
@@ -355,6 +465,9 @@ flush_summary
 # exit; on a clean run it fails the step instead of passing
 # silently, and the exit-code output names that final exit.
 final_rc=$rc
+if [ "$budget_exceeded" -eq 1 ]; then
+  final_rc=1
+fi
 if [ "$final_rc" -eq 0 ] && { [ "$summary_failed" -eq 1 ] \
     || [ "$counts_failed" -eq 1 ]; }; then
   final_rc=1
