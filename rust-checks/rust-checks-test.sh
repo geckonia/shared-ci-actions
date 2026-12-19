@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$CARGO_LOG"
+[ "${FAKE_FAIL:-}" = "$1" ] && exit 1
+exit 0
+EOF
+chmod +x "$tmp/bin/cargo"
+run() {
+  PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" CHECKS="$1" WORKING_DIRECTORY=. \
+    bash "$here/rust-checks.sh"
+}
+: >"$tmp/cargo.log"; run test,fmt,doctest >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "happy"; }
+printf '%s\n' "fmt --all -- --check" "test --workspace --all-targets --locked" "test --workspace --doc --locked" >"$tmp/expected"
+diff "$tmp/expected" "$tmp/cargo.log" || fail "fixed order or defaults"
+run bogus >"$tmp/log" 2>&1 && fail "unknown accepted"
+run fmt,fmt >"$tmp/log" 2>&1 && fail "repeat accepted"
+run "" >"$tmp/log" 2>&1 && fail "empty accepted"
+: >"$tmp/cargo.log"
+CLIPPY_ARGS="--all-targets --features gen --locked -- -D warnings" run clippy >/dev/null 2>&1 || fail "custom args"
+grep -qx 'clippy --all-targets --features gen --locked -- -D warnings' "$tmp/cargo.log" || fail "custom args not passed"
+FAKE_FAIL=clippy run fmt,clippy,test >"$tmp/log" 2>&1 && fail "failing check passed"
+echo "rust-checks tests passed"

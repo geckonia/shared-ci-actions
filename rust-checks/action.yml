@@ -1,0 +1,62 @@
+---
+name: rust-checks
+description: >-
+  Run the shared Rust check set (fmt, clippy, check, doc, test,
+  doctest, bench) in a fixed order. The caller installs the
+  toolchain and cache.
+author: Tomáš Chvátal
+inputs:
+  checks:
+    description: Comma-separated checks to run. Unknown, empty, or repeated checks fail.
+    required: false
+    default: fmt,clippy,test
+  fmt-args:
+    description: Arguments for cargo fmt.
+    required: false
+    default: "--all -- --check"
+  clippy-args:
+    description: Arguments for cargo clippy.
+    required: false
+    default: "--workspace --all-targets --locked -- -D warnings"
+  check-args:
+    description: Arguments for cargo check.
+    required: false
+    default: "--workspace --all-targets --locked"
+  doc-args:
+    description: Arguments for cargo doc.
+    required: false
+    default: "--workspace --no-deps --document-private-items --locked"
+  test-args:
+    description: Arguments for cargo test.
+    required: false
+    default: "--workspace --all-targets --locked"
+  doctest-args:
+    description: Arguments for the doctest cargo test run.
+    required: false
+    default: "--workspace --doc --locked"
+  bench-args:
+    description: Arguments for cargo bench.
+    required: false
+    default: "--workspace --locked --no-run"
+  working-directory:
+    description: Directory holding the Cargo project.
+    required: false
+    default: "."
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CHECKS: ${{ inputs.checks }}
+        FMT_ARGS: ${{ inputs.fmt-args }}
+        CLIPPY_ARGS: ${{ inputs.clippy-args }}
+        CHECK_ARGS: ${{ inputs.check-args }}
+        DOC_ARGS: ${{ inputs.doc-args }}
+        TEST_ARGS: ${{ inputs.test-args }}
+        DOCTEST_ARGS: ${{ inputs.doctest-args }}
+        BENCH_ARGS: ${{ inputs.bench-args }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/rust-checks.sh"
+branding:
+  icon: check-circle
+  color: green
