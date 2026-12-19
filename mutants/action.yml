@@ -74,6 +74,10 @@ inputs:
     description: Cache generation shared across jobs.
     required: false
     default: rust
+  cache-workspaces:
+    description: rust-cache workspaces input.
+    required: false
+    default: ". -> target"
   working-directory:
     description: Directory holding the Cargo project.
     required: false
@@ -129,7 +133,7 @@ runs:
       if: ${{ inputs.cache == 'true' && !startsWith(github.ref, 'refs/tags/') }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        workspaces: ". -> target"
+        workspaces: ${{ inputs.cache-workspaces }}
         prefix-key: v0-rust
         shared-key: ${{ inputs.cache-shared-key }}
         cache-on-failure: "true"
