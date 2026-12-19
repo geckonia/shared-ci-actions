@@ -16,7 +16,7 @@ inputs:
   limit:
     description: Cache entries to list.
     required: false
-    default: "100"
+    default: "1000"
 runs:
   using: composite
   steps:
