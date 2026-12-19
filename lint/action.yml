@@ -71,7 +71,10 @@ inputs:
     required: false
     default: ""
   working-directory:
-    description: Directory holding the checkout to check.
+    description: >-
+      Directory holding the checkout to check. Applies to
+      actionlint, narration, and input validation; typos and
+      dependency-review run at the checkout root.
     required: false
     default: .
 runs:
@@ -120,7 +123,6 @@ runs:
         echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c -
         tar -xzf actionlint.tar.gz actionlint
         ./actionlint -version
-        shellcheck --version
     - name: actionlint
       id: actionlint
       if: ${{ steps.validate.outputs.actionlint == 'true' }}
@@ -132,6 +134,11 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
+        if [ -n "$INPUT_SHELLCHECK_GLOBS" ]; then
+          # actionlint drops a rule whose external tool is
+          # missing and still exits 0.
+          shellcheck --version
+        fi
         "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes=
         if [ -n "$INPUT_SHELLCHECK_GLOBS" ]; then
           action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
