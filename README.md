@@ -575,6 +575,64 @@ calling workflow keeps the schedule, concurrency,
           branch: skill-tag-bump
 ```
 
+
+### `toolchain-drift`
+
+Fails when the Dockerfile Rust image tag drifts from the
+`rust-toolchain.toml` channel; a variant suffix (`1.96.1-slim`)
+compares by its version part.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/toolchain-drift@<full-commit-sha> # v1.4.0
+```
+
+### `cache-prune`
+
+Deletes superseded Actions cache generations, keeping the
+newest entry per key prefix (the trailing hash segment groups
+generations). The calling workflow keeps the schedule and
+`actions: write`.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/cache-prune@<full-commit-sha> # v1.4.0
+        with:
+          token: ${{ github.token }}
+```
+
+### `mutants`
+
+Installs pinned cargo-mutants and runs one shard over the named
+scope files. The calling workflow keeps schedule, matrix,
+timeout and artifact upload; a survivor fails the shard.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/mutants@<full-commit-sha> # v1.4.0
+        with:
+          shard: ${{ matrix.shard }}
+          shards: "16"
+          files: |
+            src/lib.rs
+```
+
+### `dependabot-automerge`
+
+Dependabot auto-merge policy in `enable` and `revoke` modes:
+minor/patch only, `excluded-dependencies` never, human commits
+never, a stale flag cleared when eligibility flips. The calling
+workflow keeps the `pull_request_target` trigger, the
+fetch-metadata job, and per-job permissions so the
+merge-capable token stays out of the metadata job.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/dependabot-automerge@<full-commit-sha> # v1.4.0
+        with:
+          mode: enable
+          token: ${{ github.token }}
+          pr-number: ${{ github.event.pull_request.number }}
+          dependencies-json: ${{ needs.metadata.outputs.deps }}
+          excluded-dependencies: rmcp
+```
+
 ## Inputs
 
 | Action | Input | Default | Meaning |
@@ -668,6 +726,11 @@ calling workflow keeps the schedule, concurrency,
 | `check-version` | `manifest` / `inherit-members` / `working-directory` | `Cargo.toml` / empty / `.` | Manifest, inheriting members, checkout. |
 | `pin-bump` | `token` / `upstream` / `current-command` / `update-command` / `paths` | required | PAT, upstream repo, pin read/rewrite commands, allowed paths. |
 | `pin-bump` | `token-name` / `tag-pattern` / `branch` / `base` / `title` / `body` / `auto-merge` / `working-directory` | defaults in action.yml | Naming, tag shape, branch and PR shape. |
+| `attest-provenance` | `subject-name` / `subject-digest` | empty | Registry subject, alternative to `subject-path`. |
+| `toolchain-drift` | `dockerfile` / `toolchain-file` / `image` / `working-directory` | `Dockerfile` / `rust-toolchain.toml` / `rust` / `.` | Drift pair. |
+| `cache-prune` | `token` / `repository` / `limit` | required / calling repo / `100` | Prune target. |
+| `mutants` | `version` / `shard` / `shards` / `files` / `args` / `working-directory` | `25.3.1` / required / required / empty / `--no-shuffle` / `.` | Shard run. |
+| `dependabot-automerge` | `mode` / `token` / `pr-number` / `dependencies-json` / `excluded-dependencies` / `repository` | required / required / required / empty / empty / calling repo | Policy inputs. |
 
 ## Permissions
 
@@ -686,6 +749,9 @@ cannot request permissions themselves.
 | `attest-provenance` | `id-token: write`, `attestations: write` |
 | `pat-check`, `check-version` | `contents: read` |
 | `pin-bump` | `contents: read`; writes use the PAT input |
+| `toolchain-drift`, `mutants` | `contents: read` |
+| `cache-prune` | `actions: write` |
+| `dependabot-automerge` | `contents: write`, `pull-requests: write` |
 | `toolchain-pin` | `contents: read` when the token reads a private upstream repository; a public upstream needs no permission |
 
 ## Portability

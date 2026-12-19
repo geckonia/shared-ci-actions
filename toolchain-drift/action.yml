@@ -1,0 +1,36 @@
+---
+name: toolchain-drift
+description: >-
+  Fail when the Dockerfile Rust image tag drifts from the
+  rust-toolchain.toml channel.
+author: Tomáš Chvátal
+inputs:
+  dockerfile:
+    description: Dockerfile holding the Rust image tag.
+    required: false
+    default: Dockerfile
+  toolchain-file:
+    description: rust-toolchain file holding the channel.
+    required: false
+    default: rust-toolchain.toml
+  image:
+    description: Image name whose tag is checked.
+    required: false
+    default: rust
+  working-directory:
+    description: Directory holding the checkout.
+    required: false
+    default: "."
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        DOCKERFILE: ${{ inputs.dockerfile }}
+        TOOLCHAIN_FILE: ${{ inputs.toolchain-file }}
+        IMAGE: ${{ inputs.image }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/toolchain-drift.sh"
+branding:
+  icon: git-compare
+  color: green

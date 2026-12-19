@@ -1,0 +1,47 @@
+---
+name: mutants
+description: >-
+  Install pinned cargo-mutants and run one shard over the named
+  scope. The calling workflow keeps schedule, matrix, timeout
+  and artifact upload.
+author: Tomáš Chvátal
+inputs:
+  version:
+    description: cargo-mutants version, exact.
+    required: false
+    default: "25.3.1"
+  shard:
+    description: Shard index.
+    required: true
+  shards:
+    description: Shard count.
+    required: true
+  files:
+    description: >-
+      Newline-separated files in scope, one --file each. Empty
+      mutates the whole workspace.
+    required: false
+    default: ""
+  args:
+    description: Extra cargo mutants arguments.
+    required: false
+    default: "--no-shuffle"
+  working-directory:
+    description: Directory holding the Cargo project.
+    required: false
+    default: "."
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MUTANTS_VERSION: ${{ inputs.version }}
+        MUTANTS_SHARD: ${{ inputs.shard }}
+        MUTANTS_SHARDS: ${{ inputs.shards }}
+        MUTANTS_FILES: ${{ inputs.files }}
+        MUTANTS_ARGS: ${{ inputs.args }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/mutants.sh"
+branding:
+  icon: shuffle
+  color: purple

@@ -1,0 +1,31 @@
+---
+name: cache-prune
+description: >-
+  Delete superseded Actions cache generations, keeping the
+  newest entry per key prefix. The calling job grants
+  actions write.
+author: Tomáš Chvátal
+inputs:
+  token:
+    description: Token with actions write permission.
+    required: true
+  repository:
+    description: Repository as owner/name. Empty uses the calling repository.
+    required: false
+    default: ""
+  limit:
+    description: Cache entries to list.
+    required: false
+    default: "100"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPOSITORY_INPUT: ${{ inputs.repository }}
+        LIMIT: ${{ inputs.limit }}
+      run: bash "$GITHUB_ACTION_PATH/cache-prune.sh"
+branding:
+  icon: trash-2
+  color: green
