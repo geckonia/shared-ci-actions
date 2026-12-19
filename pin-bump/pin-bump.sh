@@ -74,7 +74,17 @@ case "$latest_bare" in
     # A prerelease latest never replaces a release pin of the
     # same or newer version.
     newest=$(printf '%s\n%s\n' "${current_bare%%-*}" "${latest_bare%%-*}" | sort -V | tail -1)
-    suffix_newest=$(printf '%s\n%s\n' "${current_bare#*-}" "${latest_bare#*-}" | sort -V | tail -1)
+    # SemVer prerelease ordering: numeric identifiers compare
+    # numerically and sort before alphanumeric ones.
+    suffix_newest=$(python3 - "${current_bare#*-}" "${latest_bare#*-}" <<'PYEOF'
+import sys
+def key(s):
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p)
+            for p in s.split(".")]
+a, b = sys.argv[1], sys.argv[2]
+print(a if key(a) > key(b) else b)
+PYEOF
+)
     if [ "$newest" != "${latest_bare%%-*}" ] \
         || { [ "${current_bare%%-*}" = "${latest_bare%%-*}" ] \
              && { [ "$current_bare" = "${current_bare%%-*}" ] \
