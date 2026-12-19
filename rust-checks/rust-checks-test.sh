@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Subshell exports scope one case each; the lost change is the point.
+# shellcheck disable=SC2030,SC2031
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
