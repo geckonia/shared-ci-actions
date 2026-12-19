@@ -22,7 +22,21 @@ for tool in cargo-machete cargo-outdated cargo-audit cargo-deny; do
   cat > "$tmp/cargo-home/bin/$tool" <<'STUB'
 #!/usr/bin/env bash
 if [ "${1:-}" = --version ]; then
-  echo "$(basename "$0") ${STUB_VERSION:-0.19.0}"
+  case "$(basename "$0")" in
+    cargo-machete) version=0.10.1 ;;
+    cargo-audit) version=0.23.0 ;;
+    cargo-deny) version=0.21.0 ;;
+    *) version=${STUB_VERSION:-0.19.0} ;;
+  esac
+  if [ "${STALE_TOOL:-}" = "$(basename "$0")" ]; then
+    version=0.0.1-stale
+  fi
+  # cargo-machete --version prints the bare version.
+  if [ "$(basename "$0")" = cargo-machete ]; then
+    echo "$version"
+  else
+    echo "$(basename "$0") $version"
+  fi
   exit 0
 fi
 printf '%s%s\n' "$(basename "$0")" "${*:+ $*}" >> "$CARGO_LOG"
@@ -133,6 +147,10 @@ STUB
 chmod +x "$tmp/bin/uname"
 cat > "$tmp/cargo-home/bin/cargo-audit.exe" <<'STUB'
 #!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  echo "cargo-audit 0.23.0"
+  exit 0
+fi
 printf 'cargo-audit.exe %s\n' "$*" >> "$CARGO_LOG"
 STUB
 chmod +x "$tmp/cargo-home/bin/cargo-audit.exe"
@@ -163,6 +181,10 @@ chmod +x "$tmp/bin/uname"
 mkdir -p "$tmp/C:/cargo-home/bin"
 cat > "$tmp/C:/cargo-home/bin/cargo-audit.exe" <<'STUB'
 #!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  echo "cargo-audit 0.23.0"
+  exit 0
+fi
 printf 'windows cargo-audit.exe %s\n' "$*" >> "$CARGO_LOG"
 STUB
 chmod +x "$tmp/C:/cargo-home/bin/cargo-audit.exe"
@@ -179,6 +201,10 @@ done
 mkdir -p "$tmp/C:cargo-home/bin"
 cat > "$tmp/C:cargo-home/bin/cargo-audit.exe" <<'STUB'
 #!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  echo "cargo-audit 0.23.0"
+  exit 0
+fi
 printf 'drive-relative cargo-audit.exe %s\n' "$*" >> "$CARGO_LOG"
 STUB
 chmod +x "$tmp/C:cargo-home/bin/cargo-audit.exe"
@@ -196,6 +222,19 @@ STUB_VERSION=0.18.0 INPUT_CHECKS="outdated" \
   bash "$script_dir/freshness.sh" > /dev/null
 grep -qx 'cargo install cargo-outdated@0.19.0 --locked' "$CARGO_LOG" \
   || fail "stale cargo-outdated not installed: $(cat "$CARGO_LOG")"
+
+# A stale prebuilt tool fails instead of running as the pin:
+# the version assert runs before the check, so nothing logs.
+for pair in "machete cargo-machete" "audit cargo-audit" "deny cargo-deny"; do
+  # shellcheck disable=SC2086
+  set -- $pair
+  : > "$CARGO_LOG"
+  if STALE_TOOL="$2" INPUT_CHECKS="$1" \
+      bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
+    fail "stale $2 accepted"
+  fi
+  [ ! -s "$CARGO_LOG" ] || fail "stale $2 ran its check"
+done
 
 # A missing prebuilt tool fails instead of skipping its check.
 mv "$tmp/cargo-home/bin/cargo-audit" "$tmp/cargo-audit.bak"

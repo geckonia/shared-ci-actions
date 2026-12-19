@@ -48,6 +48,11 @@ mkdir -p "$dir"
 cat >"$dir/cargo-deny" <<'INNER'
 #!/usr/bin/env bash
 printf 'cargo-deny %s\n' "$*" >>"$DENY_LOG"
+if [ "${1:-}" = --version ]; then
+  stub_version=$(basename "$(dirname "$0")" \
+    | sed 's/^cargo-deny-//;s/-x86_64.*//')
+  echo "cargo-deny ${DENY_STUB_VERSION:-$stub_version}"
+fi
 INNER
 chmod +x "$dir/cargo-deny"
 tar -czf "$out" -C "$stage" "cargo-deny-$version-x86_64-unknown-linux-musl"
@@ -56,6 +61,10 @@ EOF
 mkdir -p "$work/cargo-home/bin"
 cat >"$work/cargo-home/bin/cargo-audit" <<'EOF'
 #!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  echo "cargo-audit ${AUDIT_STUB_VERSION:-0.23.0}"
+  exit 0
+fi
 printf 'cargo-audit %s\n' "$*" >>"$DENY_LOG"
 EOF
 chmod +x "$work/cargo-home/bin/cargo-audit"
@@ -112,4 +121,10 @@ run_deny env INPUT_MANIFEST=sub/Cargo.toml INPUT_ALL_FEATURES=true \
 } >"$work/expected"
 diff "$work/expected" "$work/deny.log" || fail "subdir manifest argv"
 run_deny env FAKE_SHA_FAIL=1 >"$work/log" 2>&1 && fail "sha mismatch accepted"
+# A stale downloaded cargo-deny or installed cargo-audit fails
+# the version assert instead of running as the pin.
+run_deny env DENY_STUB_VERSION=0.0.1-stale >"$work/log" 2>&1 \
+  && fail "stale cargo-deny accepted"
+run_deny env INPUT_AUDIT=true AUDIT_STUB_VERSION=0.0.1-stale \
+  >"$work/log" 2>&1 && fail "stale cargo-audit accepted"
 echo "rust-deny tests pass"

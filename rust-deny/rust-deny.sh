@@ -41,6 +41,7 @@ if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
 fi
 
 version=0.21.0
+audit_version=0.23.0
 sha256=a2170b854ff697e79e39c4c538981c9c1bdd803addbae6719a4cb66b4585a903
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -49,7 +50,15 @@ curl -sSLf --retry 3 -o "$work/cargo-deny.tar.gz" "$url"
 echo "${sha256}  $work/cargo-deny.tar.gz" | sha256sum -c -
 tar -xzf "$work/cargo-deny.tar.gz" -C "$work"
 deny="$work/cargo-deny-${version}-x86_64-unknown-linux-musl/cargo-deny"
-"$deny" --version
+deny_actual=$("$deny" --version)
+printf '%s\n' "$deny_actual"
+case "$deny_actual" in
+  "$version"|*" $version"|*" $version "*) ;;
+  *)
+    echo "cargo-deny version is not the pin $version: $deny_actual" >&2
+    exit 2
+    ;;
+esac
 deny_args=()
 if [ "$all_features" = true ]; then
   deny_args=(--all-features)
@@ -69,6 +78,15 @@ if [ "$audit" = true ]; then
     echo "cargo-audit is not installed at $audit_bin" >&2
     exit 2
   fi
+  # A stale binary at the installed path is not the pinned check.
+  audit_actual=$("$audit_bin" --version 2>/dev/null || true)
+  case "$audit_actual" in
+    "$audit_version"|*" $audit_version"|*" $audit_version "*) ;;
+    *)
+      echo "cargo-audit version is not the pin $audit_version: ${audit_actual:-no version output}" >&2
+      exit 2
+      ;;
+  esac
   lock="$(dirname "$manifest")/Cargo.lock"
   "$audit_bin" audit --file "$lock"
 fi

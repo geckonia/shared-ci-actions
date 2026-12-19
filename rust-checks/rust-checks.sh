@@ -68,12 +68,12 @@ for pair in "gen-bin ${GEN_BIN:-}" "gen-package ${GEN_PACKAGE:-}"; do
     esac
   fi
 done
-case "${GEN_FEATURES:-gen}" in
-  ,*|*,|*,,*) fail "invalid gen-features entry: ${GEN_FEATURES:-gen}" ;;
+case "${GEN_FEATURES-gen}" in
+  ,*|*,|*,,*) fail "invalid gen-features entry: ${GEN_FEATURES-gen}" ;;
 esac
 old_ifs=$IFS; IFS=,
 # shellcheck disable=SC2206
-gen_feature_list=(${GEN_FEATURES:-gen})
+gen_feature_list=(${GEN_FEATURES-gen})
 IFS=$old_ifs
 for feature in "${gen_feature_list[@]}"; do
   if ! [[ "$feature" =~ ^[A-Za-z0-9][A-Za-z0-9_+.-]*(\?/[A-Za-z0-9][A-Za-z0-9_+.-]*|[/:][A-Za-z0-9][A-Za-z0-9_+.-]*)?$ ]]; then
@@ -133,20 +133,34 @@ timings_args() { # args-string -> args with --timings in cargo position
     printf '%s' "$args"
     return 0
   fi
-  case " $args " in
-    *" --timings "*|*" --timings="*) printf '%s' "$args" ;;
-    *" -- "*)
-      printf '%s --timings -- %s' "${args%% -- *}" "${args#* -- }"
-      ;;
-    *) printf '%s --timings' "$args" ;;
-  esac
+  # Word by word: a trailing or leading bare -- is the separator
+  # token itself, and a --timings after it names a libtest
+  # argument, not the cargo flag. Globbing is off, so a flag
+  # value cannot expand to file names.
+  local words word out="" inserted=0
+  # shellcheck disable=SC2206
+  words=($args)
+  for word in ${words[@]+"${words[@]}"}; do
+    if [ "$inserted" -eq 0 ]; then
+      case "$word" in
+        --timings|--timings=*) inserted=1 ;;
+        --) out="${out:+$out }--timings"; inserted=1 ;;
+      esac
+    fi
+    out="${out:+$out }$word"
+  done
+  if [ "$inserted" -eq 0 ]; then
+    out="${out:+$out }--timings"
+  fi
+  printf '%s' "$out"
 }
 run_check() { # gate subcommand args...
   local gate=$1 name=$2; shift 2
   case "$seen" in *" $gate "*) ;; *) return 0 ;; esac
   local args="$*"
+  # fmt and package reject --timings; every other leg accepts it.
   case "$gate" in
-    check|test|bench) args=$(timings_args "$args") ;;
+    clippy|check|doc|test|doctest|bench) args=$(timings_args "$args") ;;
   esac
   local label="cargo $name $args"
   if [ "$gate" = test ] && [ "${TEST_RUNNER:-cargo}" = nextest ]; then
@@ -173,9 +187,7 @@ run_extra() { # gate subcommand args-string
   local gate=$1 name=$2 args=$3
   case "$seen" in *" $gate "*) ;; *) return 0 ;; esac
   [ -n "$args" ] || return 0
-  case "$gate" in
-    check) args=$(timings_args "$args") ;;
-  esac
+  args=$(timings_args "$args")
   echo "::group::cargo $name $args"
   local rc=0 start=$SECONDS
   set -f
@@ -203,9 +215,13 @@ if [ -n "${GEN_BIN:-}" ]; then
   if [ -n "${GEN_PACKAGE:-}" ]; then
     gen_pkg="-p $GEN_PACKAGE"
   fi
-  echo "::group::cargo test --locked $gen_pkg --features ${GEN_FEATURES:-gen} --bin $GEN_BIN"
+  gen_timings=""
+  if [ "${TIMINGS:-false}" = true ]; then
+    gen_timings=" --timings"
+  fi
+  echo "::group::cargo test --locked $gen_pkg --features ${GEN_FEATURES-gen}$gen_timings --bin $GEN_BIN"
   # shellcheck disable=SC2086
-  cargo test --locked $gen_pkg --features "${GEN_FEATURES:-gen}" --bin "$GEN_BIN"
+  cargo test --locked $gen_pkg --features "${GEN_FEATURES-gen}"$gen_timings --bin "$GEN_BIN"
   echo "::endgroup::"
 fi
 if [ -n "$extra_lines" ]; then
@@ -213,10 +229,11 @@ if [ -n "$extra_lines" ]; then
     line=${line%$'\r'}
     case "$line" in *[![:space:]]*) ;; *) continue ;; esac
     if [ -n "$line" ]; then
-      echo "::group::cargo test --locked $line"
+      extra_args=$(timings_args "--locked $line")
+      echo "::group::cargo test $extra_args"
       set -f
       # shellcheck disable=SC2086
-      cargo test --locked $line
+      cargo test $extra_args
       echo "::endgroup::"
     fi
   done

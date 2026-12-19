@@ -163,7 +163,11 @@ inputs:
     default: cargo
   timings:
     description: >-
-      Pass --timings to the check, test, and bench legs. The report lands in target/cargo-timings.
+      Pass --timings to every compiling leg whose cargo
+      command accepts it: clippy, check, doc, test, doctest,
+      bench, and the extra and generator legs. fmt and package
+      reject --timings. The report lands in
+      target/cargo-timings.
     required: false
     default: "false"
   assets-gen-bin:
@@ -199,7 +203,7 @@ inputs:
     default: "."
 outputs:
   cache-hit:
-    description: rust-cache cache-hit output, empty with cache off.
+    description: rust-cache cache-hit output, empty with cache off or on a tag ref.
     value: ${{ steps.cache.outputs.cache-hit }}
   shared-key:
     description: The final shared cache key.
@@ -233,7 +237,14 @@ runs:
         CLIPPY_ARGS: ${{ inputs.clippy-args }}
         EXTRA_CLIPPY_ARGS: ${{ inputs.extra-clippy-args }}
         CHECK_ARGS: ${{ inputs.check-args }}
+        EXTRA_CHECK_ARGS: ${{ inputs.extra-check-args }}
+        DOC_ARGS: ${{ inputs.doc-args }}
+        EXTRA_DOC_ARGS: ${{ inputs.extra-doc-args }}
         TEST_ARGS: ${{ inputs.test-args }}
+        DOCTEST_ARGS: ${{ inputs.doctest-args }}
+        BENCH_ARGS: ${{ inputs.bench-args }}
+        PACKAGE_ARGS: ${{ inputs.package-args }}
+        EXTRA_TEST_ARGS: ${{ inputs.extra-test-args }}
         GEN_BIN: ${{ inputs.gen-bin }}
         GEN_PACKAGE: ${{ inputs.gen-package }}
         GEN_FEATURES: ${{ inputs.gen-features }}
@@ -379,15 +390,21 @@ runs:
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
         SHARED_KEY: ${{ steps.validate.outputs.shared-key }}
         SCCACHE: ${{ inputs.sccache }}
+        REF: ${{ github.ref }}
       run: |
+        cache_result=""
         if [ "$CACHE" = true ]; then
-          echo "rust-cache shared-key=$SHARED_KEY cache-hit=${CACHE_HIT:-false}"
+          case "$REF" in
+            refs/tags/*) cache_result="cache skipped on tag ref" ;;
+            *) cache_result="cache-hit=${CACHE_HIT:-false}" ;;
+          esac
+          echo "rust-cache shared-key=$SHARED_KEY $cache_result"
         fi
         if [ "$SCCACHE" = true ] && command -v sccache > /dev/null; then
           sccache --show-stats || true
         fi
         if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ "$CACHE" = true ]; then
-          echo "- rust-cache shared-key \`$SHARED_KEY\`, cache-hit \`${CACHE_HIT:-false}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- rust-cache shared-key \`$SHARED_KEY\`, $cache_result" >> "$GITHUB_STEP_SUMMARY"
         fi
 branding:
   icon: check-circle

@@ -111,6 +111,13 @@ tool_path() {
   printf '%s\n' "$cargo_home/bin/$1$tool_suffix"
 }
 
+# Tool pins: the prebuilt pins hold one value with the action
+# installer pins, held by the pin guard.
+machete_version=0.10.1
+audit_version=0.23.0
+deny_version=0.21.0
+outdated_version=0.19.0
+
 if [ "${FRESHNESS_VALIDATE_ONLY:-}" = 1 ]; then
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
     for pair in "machete $want_machete" "audit $want_audit" "deny $want_deny"; do
@@ -124,26 +131,38 @@ if [ "${FRESHNESS_VALIDATE_ONLY:-}" = 1 ]; then
 fi
 
 # The prebuilt tools must be present at their pins: a missing
-# binary is a failed install step, not a check to skip.
-for pair in "machete $want_machete cargo-machete" \
-            "audit $want_audit cargo-audit" \
-            "deny $want_deny cargo-deny"; do
+# binary is a failed install step, not a check to skip, and a
+# stale binary at the installed path is not the pinned check.
+for pair in "machete $want_machete cargo-machete $machete_version" \
+            "audit $want_audit cargo-audit $audit_version" \
+            "deny $want_deny cargo-deny $deny_version"; do
   # shellcheck disable=SC2086
   set -- $pair
-  if [ "$2" -eq 1 ] && [ ! -x "$(tool_path "$3")" ]; then
-    echo "$3 is not installed at $(tool_path "$3")" >&2
-    exit 2
+  if [ "$2" -eq 1 ]; then
+    tool_bin=$(tool_path "$3")
+    if [ ! -x "$tool_bin" ]; then
+      echo "$3 is not installed at $tool_bin" >&2
+      exit 2
+    fi
+    tool_actual=$("$tool_bin" --version 2>/dev/null || true)
+    case "$tool_actual" in
+      "$4"|*" $4"|*" $4 "*) ;;
+      *)
+        echo "$3 version is not the pin $4: ${tool_actual:-no version output}" >&2
+        exit 2
+        ;;
+    esac
   fi
 done
 if [ "$want_outdated" -eq 1 ]; then
   outdated_bin=$(tool_path cargo-outdated)
-  outdated_version=""
+  outdated_actual=""
   if [ -x "$outdated_bin" ]; then
-    outdated_version=$("$outdated_bin" --version 2>/dev/null || true)
+    outdated_actual=$("$outdated_bin" --version 2>/dev/null || true)
   fi
-  case "$outdated_version" in
-    *" 0.19.0"|*" 0.19.0 "*) ;;
-    *) cargo install cargo-outdated@0.19.0 --locked ;;
+  case "$outdated_actual" in
+    "$outdated_version"|*" $outdated_version"|*" $outdated_version "*) ;;
+    *) cargo install "cargo-outdated@$outdated_version" --locked ;;
   esac
 fi
 

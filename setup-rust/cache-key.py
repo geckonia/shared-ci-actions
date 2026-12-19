@@ -2,7 +2,8 @@
 """Print a cache-key fragment for a cargo argument set.
 
 The fragment names the inputs that change dependency
-compilation: feature selection, profile, and target triple.
+compilation: feature selection, profile, target triple,
+--config overrides, and unstable -Z flags.
 Check names, package scope, and target selection stay out, so
 clippy, test, and assets jobs with the same scope and features
 share one cache generation. Argument strings arrive one per
@@ -20,7 +21,24 @@ VALUE_FLAGS = {
     "--package": "skip",
     "-p": "skip",
     "--profile": "profile",
+    "--cargo-profile": "profile",
     "--target": "target",
+    "--config": "config",
+    "-Z": "unstable",
+    # Value flags naming no compilation scope: consuming the
+    # value keeps a flag-shaped value out of the fragment.
+    "--manifest-path": "skip",
+    "--exclude": "skip",
+    "--jobs": "skip",
+    "-j": "skip",
+    "--build-jobs": "skip",
+    "--message-format": "skip",
+    "--color": "skip",
+    "--target-dir": "skip",
+    "--bin": "skip",
+    "--test": "skip",
+    "--bench": "skip",
+    "--example": "skip",
 }
 BOOL_FLAGS = {
     "--all-features": "all-features",
@@ -59,7 +77,13 @@ def collect() -> set[str]:
                     index += 1
             elif word in BOOL_FLAGS and BOOL_FLAGS[word] != "skip":
                 tokens.add(BOOL_FLAGS[word])
+            elif word.startswith("-F") and len(word) > 2:
+                add("features", word[2:])
+            elif word.startswith("-Z") and len(word) > 2:
+                add("unstable", word[2:])
             elif word.startswith("-p") and len(word) > 2:
+                pass
+            elif word.startswith("-j") and len(word) > 2:
                 pass
             index += 1
     add("features", os.environ.get("CACHE_KEY_FEATURES", ""))

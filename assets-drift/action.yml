@@ -76,7 +76,7 @@ inputs:
     default: .
 outputs:
   cache-hit:
-    description: rust-cache cache-hit output, empty with cache off.
+    description: rust-cache cache-hit output, empty with cache off or on a tag ref.
     value: ${{ steps.cache.outputs.cache-hit }}
 runs:
   using: composite
@@ -88,6 +88,7 @@ runs:
         TOOLCHAIN: ${{ inputs.toolchain }}
         COMPONENTS: ${{ inputs.components }}
         CACHE: ${{ inputs.cache }}
+        CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}
         CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
         ASSETS_FEATURES: ${{ inputs.features }}
         ACTION_PATH: ${{ github.action_path }}
