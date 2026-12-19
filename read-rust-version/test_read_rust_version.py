@@ -260,6 +260,33 @@ class ReadRustVersionTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
 
+    def test_inheritance_exclude_glob_shape_excludes_nothing(self):
+        # Exclude entries are literal paths: a glob-shaped entry
+        # leaves a glob member a member, as Cargo reads it.
+        for exclude in ("crates/*", "crates/t*", "*/tool"):
+            result, _, _ = self.run_script(
+                "[package]\nrust-version = { workspace = true }\n",
+                manifest_rel="crates/tool/Cargo.toml",
+                extra_files={
+                    "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n'
+                    f'exclude = ["{exclude}"]\n'
+                    '[workspace.package]\nrust-version = "1.90.0"\n',
+                },
+            )
+            self.assertEqual(result.returncode, 0, exclude)
+            self.assertEqual(result.stdout.strip(), "1.90.0")
+        result, _, _ = self.run_script(
+            "[package]\nrust-version = { workspace = true }\n",
+            manifest_rel="crates/tool/sub/Cargo.toml",
+            extra_files={
+                "Cargo.toml": '[workspace]\nmembers = ["crates/*/*"]\n'
+                'exclude = ["crates/*"]\n'
+                '[workspace.package]\nrust-version = "1.90.0"\n',
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "1.90.0")
+
     def test_inheritance_double_star_members_fail(self):
         result, _, _ = self.run_script(
             "[package]\nrust-version = { workspace = true }\n",

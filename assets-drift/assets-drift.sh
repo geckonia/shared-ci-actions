@@ -28,6 +28,10 @@
 # target, outside the committed assets. No component is `.git`
 # either: in-place removal of the checkout's `.git`, or of a
 # nested repository's, destroys repository metadata, not assets.
+# No component is `target` either, at any depth: a directory
+# named target is where cargo build output lands, and the
+# snapshot exempts it, so assets under one could change
+# uncompared.
 # `cargo run` is a built-in command, so a repository cargo
 # alias cannot shadow it.
 set -euo pipefail
@@ -144,6 +148,8 @@ for dir in "${asset_dirs[@]}"; do
   done
   if [ -z "$normalized" ] || [ "$normalized" = "target" ] \
       || [ "${normalized#target/}" != "$normalized" ] \
+      || [ "${normalized%/target}" != "$normalized" ] \
+      || [ "${normalized#*/target/}" != "$normalized" ] \
       || [ "$normalized" = ".git" ] \
       || [ "${normalized#.git/}" != "$normalized" ] \
       || [ "${normalized%/.git}" != "$normalized" ] \

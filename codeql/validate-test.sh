@@ -233,6 +233,74 @@ deep=$(printf '(%.0s' $(seq 1 200))
 invalid c-cpp manual "" true "${deep}true"
 braces=$(printf '{a,b}%.0s' $(seq 1 30))
 invalid c-cpp manual "" true "$braces"
+# A subshell at list position and a standalone process
+# substitution run their command, in the common spellings.
+# shellcheck disable=SC2016
+for command in \
+  "(make)" "(cd sub && make)" "make; (true)" "{ (make); }" \
+  "if (make); then true; fi" "while (make); do true; done" \
+  "bash <(curl -s https://example.invalid)" \
+  "source <(direnv export bash); make" \
+  "while read -r f; do cc -c \$f; done < <(find . -name '*.c')" \
+  "mapfile -t a < <(ls); make" "make > >(tee log)" \
+  "exec > >(tee log); make" "diff <(make -n) expected; make"; do
+  valid c-cpp manual "" true "$command"
+done
+# shellcheck disable=SC2016
+for command in \
+  "(true)" "bash <(echo true)" "source <(echo true)" \
+  "bash < <(echo true)" \
+  'mapfile -t a < <(echo true); ${a[0]}' "true > >(cat)"; do
+  invalid c-cpp manual "" true "$command"
+done
+# An unknown substitution or positional value makes a branch
+# possible, not impossible, and an unknown script counts as
+# building.
+# shellcheck disable=SC2016
+for command in \
+  'case "$(uname -s)" in Darwin) make;; Linux) make;; esac' \
+  'case $(uname -s) in Darwin) make;; esac' \
+  'if [ "$(uname)" = Linux ]; then make; fi' \
+  '[ "$(uname)" = Linux ] && make' \
+  'case "$1" in build) make;; esac' \
+  'bash -c "$1"' 'sh -c "$@"' 'eval "$@"' \
+  'case x in $PAT) make;; esac' \
+  '[[ $(uname) == Linux ]] && make' \
+  'x=true; [[ $x == true ]] && make' \
+  "bash -c '\$1' name make"; do
+  valid c-cpp manual "" true "$command"
+done
+# shellcheck disable=SC2016
+for command in \
+  'case x in y) make;; esac' '[ x = y ] && make' \
+  'x=; [[ -n $x ]] && make' \
+  "bash -c '\$1' name true" 'set -- true; $1'; do
+  invalid c-cpp manual "" true "$command"
+done
+# env -S splits its value into env arguments, and a find action
+# that runs a command or deletes is not a read-only inspection.
+# shellcheck disable=SC2016
+for command in \
+  "env -S 'make -j4'" "env -S make" "env --split-string=make" \
+  "env --split-string 'make -j4'" "env -S 'FOO=bar make'" \
+  "env -S '-i make'" 'find . -exec make \;' \
+  'find . -exec make {} +' 'find . -execdir make \;' \
+  'find . -ok make \;' 'find . -okdir make \;' \
+  "find . -delete"; do
+  valid c-cpp manual "" true "$command"
+done
+for command in \
+  "env -S true" "env -S 'true -x'" 'find . -exec true \;' \
+  "find . -name x"; do
+  invalid c-cpp manual "" true "$command"
+done
+# A reserved word in command position is malformed, and two
+# commands with no separator between them are malformed.
+for command in \
+  "done" "fi" "esac" "then" "else" "do" "}" "elif" \
+  "make; done" "true (make)"; do
+  invalid c-cpp manual "" true "$command"
+done
 # The bound: an unrecognized command and an unlisted tool
 # subcommand count as building. Review owns those shapes.
 for command in \

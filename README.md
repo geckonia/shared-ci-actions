@@ -297,9 +297,11 @@ working tree outside the asset directories, is output nobody
 committed or compared. A mode-only change, a touch, and a change
 inside a nested `.git` count as changes, and an entry outside
 the asset directories that cannot be read fails the run before
-the generator starts. Cargo target output inside the tree, at
-the top level or nested, is build output and exempt. No
-component of an asset directory is a symlink or `.git`, and a
+the generator starts. Untracked cargo target output inside the
+tree, at the top level or nested, is build output and exempt;
+a tracked file under a `target` directory is source and its
+change fails. No component of an asset directory is a symlink,
+`.git`, or `target`, and a
 spelling with dot or empty components (`./man`, `man/`) names
 the same directory as the plain spelling.
 In `in-place` mode the asset directories are removed, the
