@@ -49,6 +49,7 @@ jobs:
           bash cache-prune/cache-prune-test.sh
           bash mutants/mutants-test.sh
           bash dependabot-automerge/dependabot-automerge-test.sh
+          bash attest-provenance/attest-provenance-test.sh
       - name: Fixture repository
         id: fixture
         run: |

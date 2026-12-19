@@ -42,33 +42,7 @@ runs:
         SUBJECT_PATH: ${{ inputs.subject-path }}
         SUBJECT_NAME: ${{ inputs.subject-name }}
         SUBJECT_DIGEST: ${{ inputs.subject-digest }}
-      run: |
-        case "$PUSH_TO_REGISTRY" in
-          true|false) ;;
-          *) echo "::error::push-to-registry must be true or false" >&2; exit 1 ;;
-        esac
-        if [ -n "$SUBJECT_PATH" ] && { [ -n "$SUBJECT_NAME" ] || [ -n "$SUBJECT_DIGEST" ]; }; then
-          echo "::error::subject-path and subject-name/subject-digest are alternatives" >&2; exit 1
-        fi
-        if [ "$PUSH_TO_REGISTRY" = true ] && [ -z "$SUBJECT_NAME" ]; then
-          echo "::error::push-to-registry needs subject-name/subject-digest" >&2; exit 1
-        fi
-        if [ -z "$SUBJECT_PATH" ]; then
-          if [ -z "$SUBJECT_NAME" ] || [ -z "$SUBJECT_DIGEST" ]; then
-            echo "::error::subject-path, or subject-name with subject-digest, is required" >&2; exit 1
-          fi
-          case "$SUBJECT_DIGEST" in
-            sha256:*) ;;
-            *) echo "::error::subject-digest must start with sha256:" >&2; exit 1 ;;
-          esac
-          hex=${SUBJECT_DIGEST#sha256:}
-          case "$hex" in
-            *[!0-9a-f]*|"") echo "::error::subject-digest is not sha256 hex" >&2; exit 1 ;;
-          esac
-          if [ "${#hex}" -ne 64 ]; then
-            echo "::error::subject-digest is not 64 hex digits" >&2; exit 1
-          fi
-        fi
+      run: bash "$GITHUB_ACTION_PATH/validate.sh"
     - id: attest
       uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
       with:
