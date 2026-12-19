@@ -2,12 +2,58 @@
 name: rust-checks
 description: >-
   Run the shared Rust check set (fmt, clippy, check, doc, test,
-  doctest, bench) in a fixed order. The caller installs the
-  toolchain and cache.
+  doctest, bench, package) in a fixed order, optionally
+  installing the toolchain and cache first. The calling job
+  keeps its name, runner, and timeout, so required status
+  checks keep their names.
 author: Tomáš Chvátal
 inputs:
+  toolchain:
+    description: >-
+      Toolchain to install with dtolnay/rust-toolchain and
+      assert against rustc --version: stable, beta, nightly, or
+      a version. Empty leaves toolchain installation to the
+      caller. Pass a read-rust-version output for the
+      manifest-derived and MSRV legs; that step and any
+      RUSTUP_TOOLCHAIN job environment stay in the calling
+      workflow.
+    required: false
+    default: ""
+  components:
+    description: Toolchain components, comma separated.
+    required: false
+    default: rustfmt, clippy
+  cache:
+    description: >-
+      Run Swatinem/rust-cache. Tag refs never restore. Only
+      true or false.
+    required: false
+    default: "false"
+  cache-workspaces:
+    description: rust-cache workspaces input.
+    required: false
+    default: ". -> target"
+  cache-prefix-key:
+    description: rust-cache prefix-key input. Empty keeps the default.
+    required: false
+    default: ""
+  cache-on-failure:
+    description: rust-cache cache-on-failure input.
+    required: false
+    default: "false"
+  cache-save-if-main:
+    description: Save the cache only on refs/heads/main.
+    required: false
+    default: "false"
+  cache-targets:
+    description: rust-cache cache-targets input.
+    required: false
+    default: "true"
   checks:
-    description: Comma-separated checks to run. Unknown, empty, or repeated checks fail.
+    description: >-
+      Comma-separated checks to run, from fmt, clippy, check,
+      doc, test, doctest, bench, package. Unknown, empty, or
+      repeated checks fail.
     required: false
     default: fmt,clippy,test
   fmt-args:
@@ -18,14 +64,30 @@ inputs:
     description: Arguments for cargo clippy.
     required: false
     default: "--workspace --all-targets --locked -- -D warnings"
+  extra-clippy-args:
+    description: >-
+      Arguments for a second clippy run, for a feature-gated
+      generator the main run skips. Empty skips it.
+    required: false
+    default: ""
   check-args:
     description: Arguments for cargo check.
     required: false
     default: "--workspace --all-targets --locked"
+  extra-check-args:
+    description: Arguments for a second check run. Empty skips it.
+    required: false
+    default: ""
   doc-args:
-    description: Arguments for cargo doc.
+    description: >-
+      Arguments for cargo doc, run with RUSTDOCFLAGS=-D
+      warnings.
     required: false
     default: "--workspace --no-deps --document-private-items --locked"
+  extra-doc-args:
+    description: Arguments for a second doc run. Empty skips it.
+    required: false
+    default: ""
   test-args:
     description: Arguments for cargo test.
     required: false
@@ -38,6 +100,32 @@ inputs:
     description: Arguments for cargo bench.
     required: false
     default: "--workspace --locked --no-run"
+  package-args:
+    description: Arguments for cargo package.
+    required: false
+    default: "--workspace --locked"
+  gen-bin:
+    description: >-
+      Generator binary whose tests run after the test leg as
+      cargo test --locked --features <gen-features> --bin
+      <gen-bin>. Empty skips the leg.
+    required: false
+    default: ""
+  gen-package:
+    description: Package scope (-p) for the generator test leg.
+    required: false
+    default: ""
+  gen-features:
+    description: Features for the generator test leg.
+    required: false
+    default: gen
+  extra-test-args:
+    description: >-
+      Extra cargo test runs, one argument list per line, after
+      the test and generator legs. Tokens validate against a
+      character allowlist; shell syntax fails the step.
+    required: false
+    default: ""
   working-directory:
     description: Directory holding the Cargo project.
     required: false
@@ -45,16 +133,66 @@ inputs:
 runs:
   using: composite
   steps:
-    - shell: bash
+    - name: Install Rust toolchain
+      if: ${{ inputs.toolchain != '' }}
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
+    - name: Assert toolchain
+      if: ${{ inputs.toolchain != '' }}
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+      run: |
+        set -euo pipefail
+        rustc --version
+        case "$TOOLCHAIN" in
+          stable) ;;
+          beta|nightly) rustc --version | grep -q "$TOOLCHAIN" ;;
+          [0-9]*.[0-9]*)
+            actual=$(rustc --version | cut -d' ' -f2)
+            case "$actual" in
+              "$TOOLCHAIN"|"$TOOLCHAIN".*) ;;
+              *)
+                echo "rustc $actual, expected $TOOLCHAIN" >&2
+                exit 1
+                ;;
+            esac
+            ;;
+          *)
+            echo "invalid toolchain input: $TOOLCHAIN" >&2
+            exit 2
+            ;;
+        esac
+    - name: Cache cargo
+      if: ${{ inputs.cache == 'true' && !startsWith(github.ref, 'refs/tags/') }}
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: ${{ inputs.cache-workspaces }}
+        prefix-key: ${{ inputs.cache-prefix-key || 'v0-rust' }}
+        cache-on-failure: ${{ inputs.cache-on-failure }}
+        cache-targets: ${{ inputs.cache-targets }}
+        save-if: ${{ inputs.cache-save-if-main != 'true' || github.ref == 'refs/heads/main' }}
+    - name: Rust checks
+      shell: bash
       env:
         CHECKS: ${{ inputs.checks }}
         FMT_ARGS: ${{ inputs.fmt-args }}
         CLIPPY_ARGS: ${{ inputs.clippy-args }}
+        EXTRA_CLIPPY_ARGS: ${{ inputs.extra-clippy-args }}
         CHECK_ARGS: ${{ inputs.check-args }}
+        EXTRA_CHECK_ARGS: ${{ inputs.extra-check-args }}
         DOC_ARGS: ${{ inputs.doc-args }}
+        EXTRA_DOC_ARGS: ${{ inputs.extra-doc-args }}
         TEST_ARGS: ${{ inputs.test-args }}
         DOCTEST_ARGS: ${{ inputs.doctest-args }}
         BENCH_ARGS: ${{ inputs.bench-args }}
+        PACKAGE_ARGS: ${{ inputs.package-args }}
+        GEN_BIN: ${{ inputs.gen-bin }}
+        GEN_PACKAGE: ${{ inputs.gen-package }}
+        GEN_FEATURES: ${{ inputs.gen-features }}
+        EXTRA_TEST_ARGS: ${{ inputs.extra-test-args }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "$GITHUB_ACTION_PATH/rust-checks.sh"
 branding:
