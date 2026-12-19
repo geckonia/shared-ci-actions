@@ -175,9 +175,17 @@ runs:
               ;;
           esac
         done
-        if [ "$CACHE" = true ] && [ -z "$CACHE_WORKSPACES" ]; then
-          echo "cache-workspaces is empty" >&2
-          exit 2
+        if [ "$CACHE" = true ]; then
+          case "$CACHE_WORKSPACES" in
+            *[![:space:]]*) ;;
+            *) echo "cache-workspaces is empty" >&2; exit 2 ;;
+          esac
+          if [ -n "$CACHE_PREFIX_KEY" ]; then
+            case "$CACHE_PREFIX_KEY" in
+              *[![:space:]]*) ;;
+              *) echo "cache-prefix-key is whitespace only" >&2; exit 2 ;;
+            esac
+          fi
         fi
         if [ "$CACHE" != true ]; then
           if [ -n "$CACHE_PREFIX_KEY" ] || [ "$CACHE_ON_FAILURE" = true ] \
