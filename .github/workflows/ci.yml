@@ -468,17 +468,18 @@ jobs:
           mkdir -p fixture/src fixture/man fixture/src/bin
           printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
             'edition = "2021"' '' '[features]' 'gen = []' > fixture/Cargo.toml
-          printf '%s\n' 'pub fn answer() -> u32 { 42 }' '' \
+          printf '%s\n' 'pub fn answer() -> u32 {' '    42' '}' '' \
             '#[cfg(test)]' 'mod tests {' \
             '    #[test]' \
-            '    fn answer_is_42() { assert_eq!(super::answer(), 42); }' \
+            '    fn answer_is_42() {' \
+            '        assert_eq!(super::answer(), 42);' \
+            '    }' \
             '}' > fixture/src/lib.rs
           printf '%s\n' 'fn main() {' \
             '    let out = std::env::args().nth(1).expect("output dir");' \
             '    let man = std::path::Path::new(&out).join("man");' \
             '    std::fs::create_dir_all(&man).expect("man dir");' \
-            '    std::fs::write(man.join("fixture.1"), "fixture manual\n")' \
-            '        .expect("write man page");' \
+            '    std::fs::write(man.join("fixture.1"), "fixture manual\n").expect("write man page");' \
             '}' > fixture/src/bin/fixture-gen.rs
           printf 'fixture manual\n' > fixture/man/fixture.1
           git -C fixture init -b main -q
@@ -495,6 +496,7 @@ jobs:
           sccache: "true"
           linker: mold
           nextest: "true"
+          cache-workspaces: "fixture -> target"
           working-directory: fixture
       - name: Cache result is observable
         env:
