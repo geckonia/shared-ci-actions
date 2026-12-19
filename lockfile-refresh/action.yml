@@ -1,0 +1,65 @@
+---
+name: lockfile-refresh
+description: >-
+  Refresh Cargo.lock with cargo update and open or update the
+  refresh PR with a PAT so CI runs on it.
+author: Tomáš Chvátal
+inputs:
+  token:
+    description: >-
+      Fine-grained PAT with contents and pull-requests write. The
+      workflow GITHUB_TOKEN is rejected, since events it creates
+      start no workflows.
+    required: true
+  token-name:
+    description: >-
+      Secret name the token came from, named in error messages.
+    required: false
+    default: LOCKFILE_REFRESH_PAT
+  base:
+    description: >-
+      Base branch for the refresh PR. Empty uses the repository
+      default branch.
+    required: false
+    default: ""
+  branch:
+    description: Automation-owned refresh branch.
+    required: false
+    default: lockfile-refresh
+  title:
+    description: PR title and commit subject.
+    required: false
+    default: "chore(deps): refresh Cargo.lock"
+  auto-merge:
+    description: Enable rebase auto-merge on the refresh PR, true or false.
+    required: false
+    default: "false"
+  working-directory:
+    description: Directory holding the checkout.
+    required: false
+    default: "."
+outputs:
+  changed:
+    description: true when Cargo.lock changed and a PR was opened or reused.
+    value: ${{ steps.refresh.outputs.changed }}
+  pr:
+    description: Refresh PR number or URL, empty when nothing changed.
+    value: ${{ steps.refresh.outputs.pr }}
+runs:
+  using: composite
+  steps:
+    - id: refresh
+      shell: bash
+      env:
+        REFRESH_TOKEN: ${{ inputs.token }}
+        TOKEN_NAME: ${{ inputs.token-name }}
+        BASE_INPUT: ${{ inputs.base }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        BRANCH: ${{ inputs.branch }}
+        TITLE: ${{ inputs.title }}
+        AUTO_MERGE: ${{ inputs.auto-merge }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/lockfile-refresh.sh"
+branding:
+  icon: refresh-cw
+  color: orange
