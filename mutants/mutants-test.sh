@@ -3,18 +3,16 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
-mkdir -p "$tmp/bin" "$tmp/src"
+mkdir -p "$tmp/bin" "$tmp/src" "$tmp/cargo-home/bin"
 echo 'fn main() {}' >"$tmp/src/lib.rs"
 echo 'fn other() {}' >"$tmp/src/other.rs"
-cat >"$tmp/bin/cargo" <<'EOF'
+cat >"$tmp/cargo-home/bin/cargo-mutants" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >>"$CARGO_LOG"
-case "$1" in
-  install) exit "${INSTALL_RC:-0}" ;;
-  mutants) ;;
-  *) exit 99 ;;
-esac
-shift
+if [ "${1:-}" = --version ]; then
+  echo "cargo-mutants ${STUB_VERSION:-25.3.1}"
+  exit 0
+fi
+printf 'mutants %s\n' "$*" >>"$CARGO_LOG"
 for arg in "$@"; do
   if [ "$arg" = "--list" ]; then
     if [ "${LIST_RC:-0}" -ne 0 ]; then exit "$LIST_RC"; fi
@@ -52,15 +50,20 @@ if [ "${MISSED_UNTERMINATED:-0}" -eq 1 ]; then
 fi
 exit "${MUTANTS_RC:-0}"
 EOF
-chmod +x "$tmp/bin/cargo"
+chmod +x "$tmp/cargo-home/bin/cargo-mutants"
 run() {
   (cd "$tmp" && PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" \
+    CARGO_HOME="$tmp/cargo-home" \
     GITHUB_STEP_SUMMARY="${SUMMARY-$tmp/summary.md}" \
     GITHUB_OUTPUT="${OUTPUT-$tmp/output.txt}" \
     MUTANTS_VERSION=25.3.1 MUTANTS_SHARD="${SHARD-1}" MUTANTS_SHARDS=16 \
     MUTANTS_FILES="${FILES-src/lib.rs}" \
     MUTANTS_ARGS="${ARGS---no-shuffle}" WORKING_DIRECTORY=. \
-    INSTALL_RC="${INSTALL_RC:-0}" LIST_RC="${LIST_RC:-0}" \
+    MUTANTS_DIFF_BASE="${DIFF_BASE:-}" \
+    MUTANTS_MAX_SHARDS="${MAX_SHARDS:-32}" \
+    MUTANTS_MAX_MUTANTS="${MAX_MUTANTS:-}" \
+    MUTANTS_BUDGET_MINUTES="${BUDGET:-}" \
+    STUB_VERSION="${STUB_VERSION:-25.3.1}" LIST_RC="${LIST_RC:-0}" \
     MUTANTS_RC="${MUTANTS_RC:-0}" CAUGHT="${CAUGHT:-2}" \
     MISSED="${MISSED:-0}" TIMEDOUT="${TIMEDOUT:-0}" \
     UNVIABLE="${UNVIABLE:-1}" \
@@ -73,7 +76,7 @@ run() {
 reset_case() {
   : >"$tmp/cargo.log"; : >"$tmp/summary.md"; : >"$tmp/output.txt"
   rm -rf "$tmp/mutants.out"
-  unset SUMMARY OUTPUT SHARD FILES ARGS INSTALL_RC LIST_RC MUTANTS_RC \
+  unset SUMMARY OUTPUT SHARD FILES ARGS DIFF_BASE MAX_SHARDS MAX_MUTANTS BUDGET STUB_VERSION LIST_RC MUTANTS_RC \
     CAUGHT MISSED TIMEDOUT UNVIABLE MISSED_UNTERMINATED UNREADABLE_CAUGHT UNREADABLE_MISSED CAUGHT_DIR
 }
 expect_rc() {
@@ -83,9 +86,8 @@ expect_rc() {
 }
 grep_q() { grep -qF -- "$1" "$2" || { cat "$2"; fail "missing '$1' in $2"; }; }
 
-# Happy path: per-file list counts, summary, outputs, pinned install.
+# Happy path: per-file list counts, summary, outputs.
 reset_case; expect_rc 0
-grep -qx 'install cargo-mutants --locked --version 25.3.1' "$tmp/cargo.log" || fail "pinned install"
 grep -qx 'mutants --list --file src/lib.rs' "$tmp/cargo.log" || fail "list run"
 grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/lib.rs' "$tmp/cargo.log" || fail "shard run"
 grep_q '| src/lib.rs | 3 |' "$tmp/summary.md"
@@ -230,10 +232,10 @@ reset_case; SUMMARY='' OUTPUT='' MUTANTS_RC=2 MISSED=1 expect_rc 2
 reset_case; SUMMARY="$tmp/no-such-dir/summary.md" MUTANTS_RC=2 MISSED=1 expect_rc 2
 reset_case; SUMMARY="$tmp/no-such-dir/summary.md" expect_rc 1
 
-reset_case; INSTALL_RC=101 expect_rc 1
+reset_case; STUB_VERSION=0.0.0 expect_rc 1
 grep_q 'result=tool-failed' "$tmp/output.txt"
-grep_q 'install failed' "$tmp/summary.md"
-grep -q -- '--list' "$tmp/cargo.log" && fail "list ran after install failure"
+grep_q 'is not the pin' "$tmp/summary.md"
+grep -q -- '--list' "$tmp/cargo.log" && fail "list ran after version mismatch"
 
 reset_case; echo stale >"$tmp/mutants.out"; expect_rc 0
 grep_q 'result=caught' "$tmp/output.txt"
@@ -287,4 +289,40 @@ reset_case; MUTANTS_RC=2 MISSED=0 TIMEDOUT=1 expect_rc 2
 grep_q 'result=survivors-and-timeouts' "$tmp/output.txt"
 
 reset_case; SHARD=16 expect_rc 1
+
+# Shard cap fails before the tool runs.
+reset_case; MAX_SHARDS=8 expect_rc 1
+[ ! -s "$tmp/cargo.log" ] || fail "shard cap reached the tool"
+reset_case; MAX_SHARDS=bogus expect_rc 1
+reset_case; MAX_MUTANTS=bogus expect_rc 1
+reset_case; BUDGET=bogus expect_rc 1
+
+# Mutant cap reads the list total and stops before the run.
+reset_case; MAX_MUTANTS=2 expect_rc 1
+grep_q 'result=budget-exceeded' "$tmp/output.txt"
+grep_q 'over the max-mutants cap 2' "$tmp/summary.md"
+grep -q -- '--shard' "$tmp/cargo.log" && fail "shard ran over mutant cap"
+reset_case; MAX_MUTANTS=3 expect_rc 0
+
+# Diff scope: changed Rust files only, intersected with files.
+git -C "$tmp" init -b main -q
+git -C "$tmp" config user.name Test
+git -C "$tmp" config user.email test@example.invalid
+git -C "$tmp" add src/lib.rs src/other.rs
+git -C "$tmp" commit -q -m base
+diff_base=$(git -C "$tmp" rev-parse HEAD)
+echo 'fn changed() {}' >> "$tmp/src/other.rs"
+printf 'notes\n' > "$tmp/README.md"
+git -C "$tmp" add -A
+git -C "$tmp" commit -q -m change
+reset_case; FILES='' DIFF_BASE=$diff_base expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/other.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "diff scope run"; }
+reset_case; FILES='src/lib.rs' DIFF_BASE=$diff_base expect_rc 0
+grep_q 'result=no-scope' "$tmp/output.txt"
+grep_q 'No changed Rust file in scope' "$tmp/summary.md"
+grep -q -- '--shard' "$tmp/cargo.log" && fail "no-scope shard ran"
+reset_case; DIFF_BASE=missing-ref expect_rc 1
+reset_case; DIFF_BASE=0000000000000000000000000000000000000000 expect_rc 1
+
 echo "mutants tests passed"
