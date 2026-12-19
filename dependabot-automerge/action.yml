@@ -1,0 +1,47 @@
+---
+name: dependabot-automerge
+description: >-
+  Enable or revoke rebase auto-merge on a Dependabot PR by
+  policy: minor/patch only, excluded dependencies never, human
+  commits never. The calling workflow keeps triggers and the
+  fetch-metadata job.
+author: Tomáš Chvátal
+inputs:
+  mode:
+    description: enable or revoke.
+    required: true
+  token:
+    description: Token with contents and pull-requests write.
+    required: true
+  pr-number:
+    description: Pull request number.
+    required: true
+  dependencies-json:
+    description: >-
+      fetch-metadata updated-dependencies-json output. Required
+      in enable mode.
+    required: false
+    default: ""
+  excluded-dependencies:
+    description: Newline-separated dependency names that never auto-merge.
+    required: false
+    default: ""
+  repository:
+    description: Repository as owner/name. Empty uses the calling repository.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        GH_TOKEN: ${{ inputs.token }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        DEPS_JSON: ${{ inputs.dependencies-json }}
+        EXCLUDED_DEPS: ${{ inputs.excluded-dependencies }}
+        REPOSITORY_INPUT: ${{ inputs.repository }}
+      run: bash "$GITHUB_ACTION_PATH/dependabot-automerge.sh"
+branding:
+  icon: git-merge
+  color: green

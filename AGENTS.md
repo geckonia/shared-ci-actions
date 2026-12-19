@@ -6,7 +6,9 @@ Composite GitHub Actions shared by the Geckonia repositories:
 `dependency-review/`, `assets-drift/`, `debug-rerun/`, `toolchain-pin/`, and
 `post-release-bump/`, `lockfile-refresh/`, `rust-checks/`,
 `sign-artifacts/`, `attest-provenance/`, `crates-publish/`,
-`pat-check/`, `check-version/`, and `pin-bump/`. Every action is a composite action: the calling
+`pat-check/`, `check-version/`, `pin-bump/`,
+`toolchain-drift/`, `cache-prune/`, `mutants/`, and
+`dependabot-automerge/`. Every action is a composite action: the calling
 repository keeps its workflow triggers, job names, permissions,
 matrix, and concurrency, so required status checks keep their
 names and a `workflow_run` or schedule trigger stays where GitHub
@@ -37,6 +39,10 @@ bash crates-publish/crates-publish-test.sh
 bash pat-check/pat-check-test.sh
 bash check-version/check-version-test.sh
 bash pin-bump/pin-bump-test.sh
+bash toolchain-drift/toolchain-drift-test.sh
+bash cache-prune/cache-prune-test.sh
+bash mutants/mutants-test.sh
+bash dependabot-automerge/dependabot-automerge-test.sh
 python3 -m unittest discover -s narration-check/tests
 python3 -m unittest discover -s read-rust-version
 python3 narration-check/scripts/check-narration-comments.py --self-test
