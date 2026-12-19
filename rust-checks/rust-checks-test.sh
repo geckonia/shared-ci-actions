@@ -88,3 +88,36 @@ touch "$tmp/glob/gen" "$tmp/glob2/alpha" "$tmp/glob2/beta"
 (cd "$tmp/glob" && export GEN_BIN=geectl-gen GEN_FEATURES='pkg?/gen'; run test) \
   >/dev/null 2>&1 || fail "gen-features pkg?/gen glob-rejected"
 echo "rust-checks gen-features glob tests passed"
+
+# nextest runs the main test leg; doctest stays cargo test.
+: >"$tmp/cargo.log"
+TEST_RUNNER=nextest run test,doctest >/dev/null 2>&1 || fail "nextest run"
+printf '%s\n' "nextest run --workspace --all-targets --locked" \
+  "test --workspace --doc --locked" >"$tmp/expected"
+diff "$tmp/expected" "$tmp/cargo.log" || fail "nextest argv"
+(export TEST_RUNNER=nextest TEST_ARGS='--workspace -- --test-threads=1'; run test) \
+  >/dev/null 2>&1 && fail "nextest libtest args accepted"
+(export TEST_RUNNER=bogus; run test) >/dev/null 2>&1 \
+  && fail "bogus test-runner accepted"
+
+# --timings lands in cargo position, before the -- separator.
+: >"$tmp/cargo.log"
+TIMINGS=true run clippy,test >/dev/null 2>&1 || fail "timings run"
+printf '%s\n' \
+  "clippy --workspace --all-targets --locked --timings -- -D warnings" \
+  "test --workspace --all-targets --locked --timings" >"$tmp/expected"
+diff "$tmp/expected" "$tmp/cargo.log" || fail "timings argv"
+echo "rust-checks nextest/timings tests passed"
+
+# Validate delegates cache defaults and the feature fragment.
+: >"$tmp/out"
+ACTION_PATH="$here" CLIPPY_ARGS='--workspace --features gen' \
+  GITHUB_OUTPUT="$tmp/out" GITHUB_ENV="$tmp/env" \
+  bash "$here/validate.sh" >/dev/null 2>&1 || fail "validate defaults"
+grep -q '^shared-key=rust-[0-9a-f]\{16\}$' "$tmp/out" \
+  || fail "validate shared key fragment"
+ACTION_PATH="$here" TEST_RUNNER=bogus bash "$here/validate.sh" \
+  >/dev/null 2>&1 && fail "validate bogus test-runner accepted"
+ACTION_PATH="$here" ASSETS_PACKAGE=geectl bash "$here/validate.sh" \
+  >/dev/null 2>&1 && fail "validate ungated assets accepted"
+echo "rust-checks validate tests passed"
