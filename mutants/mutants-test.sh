@@ -305,6 +305,7 @@ grep -q -- '--shard' "$tmp/cargo.log" && fail "shard ran over mutant cap"
 reset_case; MAX_MUTANTS=3 expect_rc 0
 
 # Diff scope: changed Rust files only, intersected with files.
+rm -f "$tmp/src/link.rs"
 git -C "$tmp" init -b main -q
 git -C "$tmp" config user.name Test
 git -C "$tmp" config user.email test@example.invalid
@@ -313,7 +314,7 @@ git -C "$tmp" commit -q -m base
 diff_base=$(git -C "$tmp" rev-parse HEAD)
 echo 'fn changed() {}' >> "$tmp/src/other.rs"
 printf 'notes\n' > "$tmp/README.md"
-git -C "$tmp" add -A
+git -C "$tmp" add src README.md
 git -C "$tmp" commit -q -m change
 reset_case; FILES='' DIFF_BASE=$diff_base expect_rc 0
 grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/other.rs' \
