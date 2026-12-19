@@ -1,0 +1,105 @@
+---
+name: release-publish
+description: Attest signed release assets and create, draft, or undraft the GitHub release with them
+author: Tomáš Chvátal
+inputs:
+  token:
+    description: Token with contents write on the repository.
+    required: true
+  tag:
+    description: Release tag.
+    required: true
+  repository:
+    description: owner/repo holding the release.
+    required: true
+  assets:
+    description: Newline-separated asset paths or globs to upload. Unused in undraft, where a value other than the default or empty fails.
+    required: false
+    default: dist/*
+  mode:
+    description: publish creates or recovers a published release, draft creates a draft, undraft verifies signatures, checksums, and attestation, then publishes an existing draft.
+    required: false
+    default: publish
+  subject-path:
+    description: Attestation subject paths or globs, one per line. Required outside undraft, empty in undraft.
+    required: false
+    default: ""
+  gpg-public-key:
+    description: ASCII-armored public key used to verify every asset signature. Exactly one key; a keyring export fails.
+    required: true
+  gpg-signing-fingerprint:
+    description: Fingerprint of the signing subkey signatures must verify against.
+    required: true
+  signer-workflow:
+    description: Signer workflow identity undraft attestation verification pins, as owner/repo/path. Undraft only, empty in other modes. Empty in undraft verifies repository and tag-ref provenance only; the tag source ref and its current commit are always pinned.
+    required: false
+    default: ""
+  expected-count:
+    description: Exact draft asset count. Required in undraft mode, empty in other modes.
+    required: false
+    default: ""
+  prerelease:
+    description: auto marks a tag that is not bare X.Y.Z or vX.Y.Z as a pre-release, true or false forces it.
+    required: false
+    default: auto
+  title:
+    description: Release title, no leading dash. Empty leaves the release untitled.
+    required: false
+    default: ""
+  working-directory:
+    description: Directory holding the checkout and assets.
+    required: false
+    default: "."
+runs:
+  using: composite
+  steps:
+    # Validation runs before attestation: an invalid set mints no
+    # provenance. Attestation then runs before publication, so a
+    # provenance failure leaves nothing published.
+    - if: inputs.mode != 'undraft'
+      id: validate
+      shell: bash
+      env:
+        VALIDATE_ONLY: "true"
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_ASSETS: ${{ inputs.assets }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_SUBJECT_PATH: ${{ inputs.subject-path }}
+        INPUT_GPG_PUBLIC_KEY: ${{ inputs.gpg-public-key }}
+        INPUT_GPG_SIGNING_FINGERPRINT: ${{ inputs.gpg-signing-fingerprint }}
+        INPUT_EXPECTED_COUNT: ${{ inputs.expected-count }}
+        INPUT_SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
+        INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        INPUT_TITLE: ${{ inputs.title }}
+        INPUT_TOKEN_PRESENT: ${{ inputs.token != '' }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/release-publish.sh"
+    - if: inputs.mode != 'undraft'
+      id: attest
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-path: ${{ steps.validate.outputs.subjects }}
+    - shell: bash
+      env:
+        VALIDATE_ONLY: "false"
+        GH_TOKEN: ${{ inputs.token }}
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_ASSETS: ${{ inputs.assets }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_SUBJECT_PATH: ${{ inputs.subject-path }}
+        INPUT_GPG_PUBLIC_KEY: ${{ inputs.gpg-public-key }}
+        INPUT_GPG_SIGNING_FINGERPRINT: ${{ inputs.gpg-signing-fingerprint }}
+        INPUT_EXPECTED_COUNT: ${{ inputs.expected-count }}
+        INPUT_SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
+        INPUT_EXPECTED_DIGESTS: ${{ steps.validate.outputs.digests }}
+        INPUT_ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        INPUT_SOURCE_DIGEST: ${{ inputs.mode != 'undraft' && github.sha || '' }}
+        INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        INPUT_TITLE: ${{ inputs.title }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/release-publish.sh"
+branding:
+  icon: upload-cloud
+  color: green
