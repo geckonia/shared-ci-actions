@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Classify a diff as docs-only or code for job gating.
 
-Changed files come from `git diff --name-only <base>...HEAD`.
-Every changed file matching an ignore pattern makes the diff
-docs-only; one unmatched file makes it code. An all-zero base
-names no diff and classifies as code, so heavy jobs run. An
+Changed files come from `git diff --name-status -z` against the
+merge base of the base ref and HEAD; both sides of a rename or
+copy classify. Every changed path matching an ignore pattern
+makes the diff docs-only; one unmatched path makes it code. An
+empty diff and an all-zero base classify as code, so heavy jobs
+run instead of skipping on a gating mistake. An option-like or
 unresolvable base fails. Inputs arrive in the environment:
 INPUT_BASE, EVENT_BASE_SHA, INPUT_IGNORE_PATTERNS.
-Outputs: docs-only, code, changed-count.
+Outputs: docs-only, code, changed-count (changed entries; a
+rename or copy is one entry classifying by both paths).
 """
 
 import fnmatch
@@ -55,6 +58,40 @@ def emit(docs_only: bool, changed: int) -> None:
             handle.write(f"changed-count={changed}\n")
 
 
+def changed_entries(base_commit: str) -> list[list[str]] | None:
+    result = subprocess.run(
+        ["git", "-c", "color.ui=never", "diff", "--no-color",
+         "--no-ext-diff", "--no-textconv", "--name-status", "-z",
+         "-M", "-C", "--find-copies-harder", "--end-of-options",
+         f"{base_commit}...HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        print("cannot diff against base "
+              f"{base_commit}: {result.stderr.decode(errors='replace').strip()}",
+              file=sys.stderr)
+        return None
+    fields = result.stdout.decode(errors="surrogateescape").split("\0")
+    entries: list[list[str]] = []
+    index = 0
+    while index < len(fields):
+        status = fields[index]
+        index += 1
+        if not status:
+            continue
+        if status[0] in "RC":
+            entries.append(fields[index:index + 2])
+            index += 2
+        else:
+            entries.append(fields[index:index + 1])
+            index += 1
+    if any(not entry or not all(entry) for entry in entries):
+        print("cannot parse diff name-status output", file=sys.stderr)
+        return None
+    return entries
+
+
 def main() -> int:
     base = os.environ.get("INPUT_BASE", "") or os.environ.get(
         "EVENT_BASE_SHA", ""
@@ -64,27 +101,34 @@ def main() -> int:
     if set(base) == {"0"}:
         emit(False, 0)
         return 0
+    if base.startswith("-"):
+        print(f"invalid base input: {base}", file=sys.stderr)
+        return 2
+    resolved = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", "--end-of-options",
+         f"{base}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if resolved.returncode != 0 or not resolved.stdout.strip():
+        print(f"base input does not resolve to a commit: {base}",
+              file=sys.stderr)
+        return 2
     patterns = [
         line.strip()
         for line in os.environ.get("INPUT_IGNORE_PATTERNS", "").splitlines()
         if line.strip()
     ] or DEFAULT_PATTERNS
-    result = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        print(f"cannot diff against base {base}: {result.stderr.strip()}",
-              file=sys.stderr)
+    entries = changed_entries(resolved.stdout.strip())
+    if entries is None:
         return 2
-    changed = [line for line in result.stdout.splitlines() if line]
-    docs_only = all(
+    paths = [path for entry in entries for path in entry]
+    docs_only = bool(entries) and all(
         any(matches(path, pattern) for pattern in patterns)
-        for path in changed
+        for path in paths
     )
-    emit(docs_only, len(changed))
+    emit(docs_only, len(entries))
     return 0
 
 

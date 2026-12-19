@@ -1,15 +1,15 @@
 # Container image template. Copy into .github/workflows/ and
-# replace the pin placeholders with the release SHA. The layer
-# cache scope names one image; jobs building the image share
-# the scope and restore layers across runs.
+# replace the pin placeholders with the release SHA: every
+# shared-ci pin names the same release. The layer cache scope
+# names one image; jobs building the image share the scope and
+# restore layers across runs. The pull request trigger is not
+# paths-filtered: a source change that breaks the image build
+# builds on the pull request, not after it lands.
 name: docker
 on:
   push:
     branches: [main]
   pull_request:
-    paths:
-      - Dockerfile
-      - ".github/workflows/docker.yml"
 
 permissions:
   contents: read

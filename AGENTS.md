@@ -58,6 +58,8 @@ bash paths-filter/paths-filter-test.sh
 bash gate/gate-test.sh
 bash lint/lint-test.sh
 bash docker-build/docker-build-test.sh
+bash templates/templates-test.sh
+bash narration-check/narration-test.sh
 bash dependabot-automerge/dependabot-automerge-test.sh
 bash attest-provenance/attest-provenance-test.sh
 python3 -m unittest discover -s narration-check/tests
@@ -69,12 +71,12 @@ actionlint -color
 typos
 ```
 
-CI runs the same checks, the attest-build-provenance
-pin-pair guard, the setup-rust pin guard (one value and
+CI runs the same checks, the pin-pair guards (attest-build-provenance,
+typos, dependency-review, and the actionlint version/digest pair
+repeated in `lint`), the setup-rust pin guard (one value and
 existence per repeated toolchain, cache, installer, and
 prebuilt-tool pin, script pins against action pins, and the
-lld apt exemption shape),
-the release suites on macOS bash 3.2, plus
+lld apt exemption shape), the release suites on macOS bash 3.2, plus
 fixture runs of the local
 `lockfile-crates`, `narration-check`, `read-rust-version`,
 `codeql`, `dependency-review`, `debug-rerun`, `setup-rust`,
@@ -96,8 +98,10 @@ shared repository has no Cargo project for them to check.
   relative `uses:` resolves against the consuming checkout.
 - Workflow and action pins are full commit SHAs with the version in
   a comment. The actionlint binary is pinned by version and sha256 digest and moves by hand;
-  Dependabot proposes the other updates, grouping the codeql init/analyze pair and the
-  attest-build-provenance pin pair so each pair moves together.
+  Dependabot proposes the other updates, grouping the codeql init/analyze pair, the
+  attest-build-provenance pin pair, and the typos and dependency-review pins repeated in
+  `lint` so each pair moves together. A CI guard holds every repeated pin, the hand-moved
+  actionlint pair included, to one value.
 - Fail closed: an empty or unresolvable `lockfile-crates` `base`,
   an empty `output` or one naming the Cargo.lock, no Cargo.lock at the base or `HEAD` exit non-zero.
   An unknown, empty, or repeated `freshness` check, `deny-args` outside the cargo-deny check
@@ -139,7 +143,16 @@ shared repository has no Cargo project for them to check.
   `rust-deny` runner, a `sign-artifacts` glob matching no file, a
   missing signing key, a fingerprint that is not a usable signing
   subkey, primary secret material in the import, and a
-  `crates-publish` unknown registry state exit non-zero. Signing and
+  `crates-publish` unknown registry state exit non-zero.
+  An option-like or unresolvable `paths-filter` base exits 2, and an empty diff, an
+  all-zero base, and a rename or copy with a code side classify as code, never docs-only.
+  An unknown or empty `gate` result exits 2; `failure` and `cancelled` fail the gate. An
+  unknown, empty, or repeated `lint` check exits 2; the typos and dependency-review
+  sibling validators run at the checkout root and only for a selected check, every
+  selected check runs after an installer or validator failure, and the result step names
+  each failed step, installer and validators included. An invalid or explicitly empty
+  `docker-build` `push`, `provenance`, `cache-scope`, or `context`, an invalid
+  `platforms` list, `push` without `tags`, and a missing Dockerfile exit 2. Signing and
   attestation have no opt-out: `release-package` rejects a missing or empty binary or file, a
   reserved Windows tar entry name, and an empty nested directory; `release-checksums` rejects a
   directory holding anything but the exact asset set and a count other than `expected-count`;
