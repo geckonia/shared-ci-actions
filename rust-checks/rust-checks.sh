@@ -32,7 +32,7 @@ done
 # Generator and extra-test inputs validate before cargo runs, so
 # an invalid name or shell syntax fails instead of narrowing or
 # widening the legs silently.
-if [ -z "${GEN_BIN:-}" ] && { [ -n "${GEN_PACKAGE:-}" ] || [ "${GEN_FEATURES:-gen}" != gen ]; }; then
+if [ -z "${GEN_BIN:-}" ] && { [ -n "${GEN_PACKAGE:-}" ] || [ "${GEN_FEATURES-gen}" != gen ]; }; then
   fail "gen-package/gen-features are set but gen-bin is empty"
 fi
 if [ -n "${GEN_BIN:-}" ] && [ -z "${GEN_FEATURES-gen}" ]; then

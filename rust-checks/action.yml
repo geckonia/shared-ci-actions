@@ -28,7 +28,7 @@ inputs:
     default: ""
   cache:
     description: >-
-      Run Swatinem/rust-cache. Tag refs never restore. Only
+      Run Swatinem/rust-cache. Tag refs neither restore nor save. Only
       true or false.
     required: false
     default: "false"
@@ -175,6 +175,10 @@ runs:
               ;;
           esac
         done
+        if [ "$CACHE" = true ] && [ -z "$CACHE_WORKSPACES" ]; then
+          echo "cache-workspaces is empty" >&2
+          exit 2
+        fi
         if [ "$CACHE" != true ]; then
           if [ -n "$CACHE_PREFIX_KEY" ] || [ "$CACHE_ON_FAILURE" = true ] \
             || [ "$CACHE_SAVE_IF_MAIN" = true ] || [ "$CACHE_TARGETS" != true ] \
@@ -205,7 +209,13 @@ runs:
               exit 1
             fi
             ;;
-          beta|nightly) rustc --version | grep -q "$TOOLCHAIN" ;;
+          beta|nightly)
+            actual=$(rustc --version | cut -d' ' -f2)
+            if ! [[ "$actual" =~ ^[0-9]+\.[0-9]+\.[0-9]+-$TOOLCHAIN(\.[0-9]+)?$ ]]; then
+              echo "rustc $actual, expected a $TOOLCHAIN build" >&2
+              exit 1
+            fi
+            ;;
           [0-9]*.[0-9]*)
             actual=$(rustc --version | cut -d' ' -f2)
             if ! [[ "$actual" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
