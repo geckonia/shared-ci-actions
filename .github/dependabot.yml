@@ -2,10 +2,11 @@ version: 2
 updates:
   # GitHub Actions used by the workflows and the composite actions.
   # Each update is its own pull request; grouping hides an update
-  # inside a group. The one exception is the codeql init/analyze
-  # pair: the two pins are one CodeQL action version and move
-  # together, so they group. One entry per directory holding an
-  # action.yml or workflow, so every pin is tracked.
+  # inside a group. The exceptions are pin pairs that are one
+  # version and move together: the codeql init/analyze pair and
+  # the attest-build-provenance pin in release-publish and
+  # attest-provenance, which a CI guard holds identical. Every
+  # directory holding a pin has an entry, so every pin is tracked.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -42,6 +43,11 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 100
   - package-ecosystem: "github-actions"
+    directory: "/rust-checks"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
     directory: "/codeql"
     schedule:
       interval: "weekly"
@@ -70,3 +76,15 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 100
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/release-publish"
+      - "/attest-provenance"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+    groups:
+      attest-build-provenance:
+        group-by: dependency-name
+        patterns:
+          - "actions/attest-build-provenance"

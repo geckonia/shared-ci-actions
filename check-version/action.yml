@@ -3,7 +3,7 @@ name: check-version
 description: >-
   Derive the release version and assert it matches the Cargo
   manifest, optionally asserting member manifests inherit the
-  workspace version.
+  workspace version and the tag commit is the base branch tip.
 author: Tomáš Chvátal
 inputs:
   version:
@@ -22,13 +22,35 @@ inputs:
       workspace version with version.workspace = true.
     required: false
     default: ""
+  require-main-tip:
+    description: >-
+      Require the tag commit to be the base branch tip, true or
+      false. Needs token, repository, and sha.
+    required: false
+    default: "true"
+  token:
+    description: Token for the main-tip check.
+    required: false
+    default: ""
+  repository:
+    description: owner/repo for the main-tip check.
+    required: false
+    default: ""
+  sha:
+    description: Tag commit SHA for the main-tip check.
+    required: false
+    default: ""
+  base-branch:
+    description: Branch the tag must tip when require-main-tip is true.
+    required: false
+    default: main
   working-directory:
     description: Directory holding the checkout.
     required: false
     default: "."
 outputs:
   version:
-    description: Checked bare X.Y.Z version.
+    description: Checked version, bare X.Y.Z or X.Y.Z-prerelease.
     value: ${{ steps.check.outputs.version }}
 runs:
   using: composite
@@ -39,6 +61,11 @@ runs:
         VERSION_INPUT: ${{ inputs.version }}
         MANIFEST: ${{ inputs.manifest }}
         INHERIT_MEMBERS: ${{ inputs.inherit-members }}
+        REQUIRE_MAIN_TIP: ${{ inputs.require-main-tip }}
+        GH_TOKEN: ${{ inputs.token }}
+        REPOSITORY: ${{ inputs.repository }}
+        TAG_SHA: ${{ inputs.sha }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "$GITHUB_ACTION_PATH/check-version.sh"
 branding:

@@ -9,9 +9,8 @@ inputs:
     description: ASCII-armored dedicated signing subkey, never the primary key.
     required: true
   passphrase:
-    description: Passphrase for the signing subkey. Empty signs without one.
-    required: false
-    default: ""
+    description: Passphrase for the signing subkey. The subkey must be passphrase-protected.
+    required: true
   fingerprint:
     description: Pinned signing subkey fingerprint.
     required: true
@@ -21,12 +20,6 @@ inputs:
       to working-directory. Every glob must match a file. Each
       file gets a detached armored signature beside it.
     required: true
-  required:
-    description: >-
-      true fails on missing key material; false skips signing
-      when the private key is empty.
-    required: false
-    default: "true"
   working-directory:
     description: Directory holding the artifacts.
     required: false
@@ -40,7 +33,6 @@ runs:
         GPG_PASSPHRASE: ${{ inputs.passphrase }}
         GPG_SIGNING_FINGERPRINT: ${{ inputs.fingerprint }}
         SIGN_FILES: ${{ inputs.files }}
-        SIGN_REQUIRED: ${{ inputs.required }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "$GITHUB_ACTION_PATH/sign-artifacts.sh"
 branding:

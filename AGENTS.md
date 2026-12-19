@@ -5,7 +5,8 @@ Composite GitHub Actions shared by the Geckonia repositories:
 `read-rust-version/`, `freshness/`, `codeql/`,
 `dependency-review/`, `assets-drift/`, `debug-rerun/`, `toolchain-pin/`, and
 `post-release-bump/`, `lockfile-refresh/`, `rust-checks/`, `rust-deny/`,
-`sign-artifacts/`, `attest-provenance/`, `crates-publish/`,
+`sign-artifacts/`, `attest-provenance/`, `crates-publish/`, `release-package/`,
+`release-checksums/`, `release-publish/`,
 `pat-check/`, `check-version/`, `pin-bump/`,
 `toolchain-drift/`, `cache-prune/`, `mutants/`, and
 `dependabot-automerge/`. Every action is a composite action: the calling
@@ -37,6 +38,9 @@ bash rust-checks/rust-checks-test.sh
 bash rust-deny/rust-deny-test.sh
 bash sign-artifacts/sign-artifacts-test.sh
 bash crates-publish/crates-publish-test.sh
+bash release-publish/release-publish-test.sh
+bash release-checksums/release-checksums-test.sh
+bash release-package/release-package-test.sh
 bash pat-check/pat-check-test.sh
 bash check-version/check-version-test.sh
 bash pin-bump/pin-bump-test.sh
@@ -54,7 +58,9 @@ actionlint -color
 typos
 ```
 
-CI runs the same checks plus fixture runs of the local
+CI runs the same checks, the attest-build-provenance
+pin-pair guard, the release suites on macOS bash 3.2, plus
+fixture runs of the local
 `lockfile-crates`, `narration-check`, `read-rust-version`,
 `codeql`, `dependency-review`, `debug-rerun`, and
 `toolchain-pin` actions, and a `negative-fixtures` job whose
@@ -69,8 +75,8 @@ shared repository has no Cargo project for them to check.
   narration check scans this tree, including workflow and test comments.
 - Workflow and action pins are full commit SHAs with the version in
   a comment. The actionlint binary is pinned by version and sha256 digest and moves by hand;
-  Dependabot proposes the other updates, grouping the codeql init/analyze pair so the two pins move
-  together.
+  Dependabot proposes the other updates, grouping the codeql init/analyze pair and the
+  attest-build-provenance pin pair so each pair moves together.
 - Fail closed: an empty or unresolvable `lockfile-crates` `base`,
   an empty `output` or one naming the Cargo.lock, no Cargo.lock at the base or `HEAD` exit non-zero.
   An unknown, empty, or repeated `freshness` check, `deny-args` outside the cargo-deny check
@@ -105,9 +111,16 @@ shared repository has no Cargo project for them to check.
   cargo-mutants flag table, an
   absolute or `..` or missing manifest, a non-Linux-x86_64
   `rust-deny` runner, a `sign-artifacts` glob matching no file, a
-  fingerprint that is not a usable signing subkey, primary secret
-  material in the import, and a `crates-publish` unknown registry
-  state exit non-zero. Empty `dependency-review` severity
+  missing signing key, a fingerprint that is not a usable signing
+  subkey, primary secret material in the import, and a
+  `crates-publish` unknown registry state exit non-zero. Signing and
+  attestation have no opt-out: `release-package` rejects a missing or empty binary or file, a
+  reserved Windows tar entry name, and an empty nested directory; `release-checksums` rejects a
+  directory holding anything but the exact asset set and a count other than `expected-count`;
+  `release-publish` rejects an unsigned, unattested, or checksum-uncovered asset, a signature not
+  verifying against the pinned subkey, a public key holding more than one key or secret material,
+  an attestation bundle not covering the validated bytes at the tag ref, and a published set other
+  than the exact intended one. Empty `dependency-review` severity
   and comment inputs are valid: they leave the config file, or the upstream default, in force. A
   guarded `debug-rerun` run (other conclusion, later attempt, itself) is a no-op success.
   `read-rust-version` exits 2 on a missing manifest, a missing, empty, or malformed version, package

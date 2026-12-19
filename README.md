@@ -2,7 +2,9 @@
 
 Composite GitHub Actions shared by the Geckonia repositories. Each
 action is a subdirectory; consuming repositories pin a full commit
-SHA with the release version in a comment and keep their own
+SHA with the release version in a comment (the examples below
+name the first release carrying each action in its current
+form) and keep their own
 workflow name, job name, permissions, and concurrency, so required
 status checks keep their names.
 
@@ -440,7 +442,7 @@ the PAT), the full-history checkout of the default branch with
       - uses: dtolnay/rust-toolchain@<full-commit-sha> # v1
         with:
           toolchain: stable
-      - uses: geckonia/shared-ci-actions/lockfile-refresh@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/lockfile-refresh@<full-commit-sha> # v2.0.0
         with:
           token: ${{ secrets.LOCKFILE_REFRESH_PAT }}
 ```
@@ -478,7 +480,7 @@ Unknown, empty, or repeated checks fail, and a set-but-ungated
 extra leg fails instead of silently not running.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v2.0.0
         with:
           checks: fmt,clippy,test
 ```
@@ -496,7 +498,7 @@ caller toolchain. The calling job keeps its name, so a
 `rust-deny` check stays `rust-deny`.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/rust-deny@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/rust-deny@<full-commit-sha> # v2.0.0
 ```
 
 ### `sign-artifacts`
@@ -506,11 +508,14 @@ subkey: every file the `files` globs name gets an armored `.asc`
 beside it. Signing fails closed: a missing key or fingerprint, a
 glob matching no file, a fingerprint that is not a usable
 signing subkey in the import, and primary secret material in the
-import all fail the step. `required: false` skips signing when
-the private key is empty, for an explicit unsigned opt-in.
+import all fail the step. Signing has no opt-out. The private
+key secret holds exactly the one pinned signing subkey: export
+it with the exact-spec form (`gpg --export-secret-subkeys
+<fingerprint>!`), because a plain export carries every subkey
+and fails when extra or rotation subkeys exist.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/sign-artifacts@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/sign-artifacts@<full-commit-sha> # v2.0.0
         with:
           private-key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
@@ -531,7 +536,7 @@ jobs; files generated in the release job itself (checksums,
 signatures) stay out of `subject-path`.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/attest-provenance@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/attest-provenance@<full-commit-sha> # v2.0.0
         with:
           subject-path: dist/*.tar.gz
 ```
@@ -539,7 +544,7 @@ signatures) stay out of `subject-path`.
 A registry subject names the image and its digest instead:
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/attest-provenance@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/attest-provenance@<full-commit-sha> # v2.0.0
         with:
           subject-name: ghcr.io/geckonia/tool
           subject-digest: ${{ steps.build.outputs.digest }}
@@ -557,7 +562,7 @@ caller supplies the token, from Trusted Publishing
 existence check sends no credential.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/crates-publish@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/crates-publish@<full-commit-sha> # v2.0.0
         with:
           crates: |
             tool-core
@@ -577,7 +582,7 @@ token-gate workflows that guard a secret-bearing workflow file
 use it directly.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/pat-check@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/pat-check@<full-commit-sha> # v2.0.0
         with:
           token: ${{ secrets.LOCKFILE_REFRESH_PAT }}
 ```
@@ -589,10 +594,21 @@ asserts the Cargo manifest carries it, parsing with `tomllib`
 the way cargo reads it. `inherit-members` names member
 manifests that must inherit the workspace version; a literal
 version beside the workspace one fails instead of diverging.
+A prerelease tag (`v1.2.3-rc.1`) asserts the manifest carries
+the base version or the full prerelease version, and the
+`version` output carries the full prerelease version.
+
+The tag commit must tip the base branch (`require-main-tip`,
+on by default), so a matching-version tag on a stale commit
+never publishes.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/check-version@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/check-version@<full-commit-sha> # v2.0.0
         id: version
+        with:
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          sha: ${{ github.sha }}
 ```
 
 ### `pin-bump`
@@ -607,7 +623,7 @@ calling workflow keeps the schedule, concurrency,
 `contents: read`, and the checkout.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/pin-bump@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/pin-bump@<full-commit-sha> # v2.0.0
         with:
           token: ${{ secrets.SKILL_TAG_BUMP_PAT }}
           token-name: SKILL_TAG_BUMP_PAT
@@ -625,7 +641,7 @@ Fails when the Dockerfile Rust image tag drifts from the
 compares by its version part.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/toolchain-drift@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/toolchain-drift@<full-commit-sha> # v2.0.0
 ```
 
 ### `cache-prune`
@@ -636,7 +652,7 @@ generations). The calling workflow keeps the schedule and
 `actions: write`.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/cache-prune@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/cache-prune@<full-commit-sha> # v2.0.0
         with:
           token: ${{ github.token }}
 ```
@@ -666,7 +682,7 @@ cargo-mutants flag table; the inputs own the first set, and
 version and table bump together.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/mutants@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/mutants@<full-commit-sha> # v2.0.0
         with:
           shard: ${{ matrix.shard }}
           shards: "16"
@@ -684,13 +700,162 @@ fetch-metadata job, and per-job permissions so the
 merge-capable token stays out of the metadata job.
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/dependabot-automerge@<full-commit-sha> # v1.4.0
+      - uses: geckonia/shared-ci-actions/dependabot-automerge@<full-commit-sha> # v2.0.0
         with:
           mode: enable
           token: ${{ github.token }}
           pr-number: ${{ github.event.pull_request.number }}
           dependencies-json: ${{ needs.metadata.outputs.deps }}
           excluded-dependencies: rmcp
+```
+
+### `release-package`
+
+Packages one build leg on a macOS or Linux runner: an
+optional `build-command` (with
+`TARGET` and `VERSION` set), then the named binaries and files
+into `<name>-<version>-<target>.tar.gz` with a per-asset
+`.sha256`. The Windows `.exe` suffix follows the target.
+`layout: nested` puts the files under a
+`<name>-<version>-<target>` directory instead of the tarball
+root. A missing binary or file fails. Tar entry names hold no
+colon or comma and no reserved Windows device name (`CON`,
+`aux.txt`), hidden components fail, and empty files and
+nested directories fail: entries extract on Windows too.
+`version-prefix: v` names the tarball
+`name-v<version>-<target>.tar.gz`. The tarball and its
+`.sha256` land in the working directory; the `asset` output
+names the tarball. The example is a matrix leg with `target`
+set; a host leg leaves `target` empty and drops `--target`
+from the build command. The matrix, runner pins, toolchain
+install, and artifact upload stay in the calling workflow.
+
+```yaml
+      - id: package
+        uses: geckonia/shared-ci-actions/release-package@<full-commit-sha> # v2.0.0
+        with:
+          name: tool
+          version: ${{ needs.check-version.outputs.version }}
+          target: ${{ matrix.target }}
+          binaries: tool
+          build-command: cargo build --release --locked --target "$TARGET"
+```
+
+### `release-checksums`
+
+Writes the combined `SHA256SUMS` for the downloaded assets and
+verifies it. `expected-count` asserts the exact asset count, so
+a skipped build leg never publishes a partial release. Runs
+before `sign-artifacts` and `release-publish`, in that order:
+signing and attestation failures leave nothing published.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/release-checksums@<full-commit-sha> # v2.0.0
+        with:
+          expected-count: "3"
+```
+
+### `release-publish`
+
+Attests the signed assets and creates or
+recovers the GitHub release with them. Assets ride the create
+call, the only sequence an immutable release accepts. The
+minted attestation bundle verifies against the validated
+bytes at the tag ref (`refs/tags/<tag>`) and the run commit
+before anything mutates, so the calling workflow runs from
+the tag ref. Undraft resolves the tag to its current commit,
+peeling annotated tags, and pins that digest too; every
+mutating path re-resolves the tag immediately before
+mutating, so a force-moved tag fails. A
+published release with the exact intended asset set and
+digests is left alone in every mode after verification
+(immutability is the repository setting; a mutable exact set
+is digest-checked on every rerun), a draft
+is updated in place in draft
+mode or recreated in publish mode, a mutable asset-less
+leftover is recreated, and any other published set fails. `mode: draft` creates a draft and
+`mode: undraft` publishes it, for a crates.io publish between
+the two; undraft verifies the draft signatures, checksum
+coverage, and attestation for every primary asset before
+publishing. The release stays untitled unless `title` is set,
+and a created or recovered release body is the
+GitHub-generated notes: draft recovery overwrites a
+hand-edited draft body with generated notes, and no
+custom-notes input exists. Undraft and an exact published
+release leave the body as it stands.
+`SHA256SUMS` is required in the asset set and must cover
+exactly the primary assets with matching digests; per-asset
+`.sha256` files are validated when present.
+`subject-path` names every primary asset, deb and rpm
+packages included, not only tarballs.
+Publish bundle verification pins the repository, tag ref, and
+run commit; the bundle is minted by the same job's attest
+step, so no signer workflow is pinned on that path. Undraft attestation
+verification pins the repository and the tag ref
+(`refs/tags/<tag>`); `signer-workflow` pins the signing
+workflow identity as well. A draft attested from a branch ref
+does not undraft.
+Asset basenames use only letters, digits, dot, underscore,
+plus, and dash, with no leading dot or dash and no reserved
+Windows device stem (`aux.tar.gz`): GitHub renames other
+characters on upload, and Windows cannot save a device name. Asset paths hold no `#`: gh reads
+it as label syntax. Release paths hold no whitespace:
+attestation `subject-path` cannot name a spaced path.
+Prereleases never become the latest release; a stable
+release follows GitHub's latest determination. Without
+`signer-workflow`, undraft attestation
+verification pins the repository and tag ref only: any
+workflow run at the tag ref attesting the same digest passes.
+Signing and attestation are standard for every consumer:
+a `.asc` beside every asset and attestation are both
+required, fail-closed, with no opt-out. The pinned signing
+subkey is Ed25519, RSA of at least 3072 bits, or ECDSA of at
+least 256 bits. Duplicate exact `assets` entries sign and
+publish once; duplicate `subject-path` entries fail. `gpg-public-key`
+holds exactly one key, the pinned signing subkey's primary;
+a keyring export fails. A public key is not secret material:
+provision it as a repository variable, not a secret. Signatures verify only while the
+pinned subkey is unexpired and unrevoked, so a draft undrafts
+before subkey expiry or rotation. `subject-path` must
+name exactly the primary assets. Checksums and signing run before this action in the calling
+job (`release-checksums`, then `sign-artifacts`): a signature
+added after publication cannot join an immutable release.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/release-publish@<full-commit-sha> # v2.0.0
+        with:
+          token: ${{ github.token }}
+          tag: ${{ github.ref_name }}
+          repository: ${{ github.repository }}
+          subject-path: dist/*.tar.gz
+          gpg-public-key: ${{ vars.GPG_PUBLIC_KEY }}
+          gpg-signing-fingerprint: ${{ secrets.GPG_SIGNING_FINGERPRINT }}
+```
+
+Draft, then undraft after the crates.io publish between them.
+`expected-count` is the total draft asset count, signatures,
+per-asset checksums, and `SHA256SUMS` included:
+
+```yaml
+      - uses: geckonia/shared-ci-actions/release-publish@<full-commit-sha> # v2.0.0
+        with:
+          token: ${{ github.token }}
+          tag: ${{ github.ref_name }}
+          repository: ${{ github.repository }}
+          mode: draft
+          subject-path: dist/*.tar.gz
+          gpg-public-key: ${{ vars.GPG_PUBLIC_KEY }}
+          gpg-signing-fingerprint: ${{ secrets.GPG_SIGNING_FINGERPRINT }}
+      # A crates-publish step or job runs between draft and undraft.
+      - uses: geckonia/shared-ci-actions/release-publish@<full-commit-sha> # v2.0.0
+        with:
+          token: ${{ github.token }}
+          tag: ${{ github.ref_name }}
+          repository: ${{ github.repository }}
+          mode: undraft
+          expected-count: "12"
+          gpg-public-key: ${{ vars.GPG_PUBLIC_KEY }}
+          gpg-signing-fingerprint: ${{ secrets.GPG_SIGNING_FINGERPRINT }}
 ```
 
 ## Inputs
@@ -780,19 +945,43 @@ merge-capable token stays out of the metadata job.
 | `rust-deny` | `audit` | `false` | Also run pinned cargo-audit; needs the caller toolchain. |
 | `rust-deny` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `sign-artifacts` | `private-key` / `fingerprint` | required | Signing subkey and its pinned fingerprint. Primary secret material fails. |
-| `sign-artifacts` | `passphrase` | empty | Subkey passphrase. |
+| `sign-artifacts` | `passphrase` | required | Subkey passphrase. The subkey must be passphrase-protected. |
 | `sign-artifacts` | `files` | required | Newline-separated globs. Every glob must match a file. |
-| `sign-artifacts` | `required` | `true` | `false` skips signing when the private key is empty. |
 | `sign-artifacts` | `working-directory` | `.` | Directory holding the artifacts. |
 | `attest-provenance` | `subject-path` | empty | Artifacts to attest, or subject-name/subject-digest. |
 | `attest-provenance` | `push-to-registry` | `false` | Push the attestation bundle to the registry. |
 | `crates-publish` | `crates` / `version` / `token` | required | Crates in dependency order, bare version, crates.io token. |
 | `crates-publish` | `publish-args` | `--locked` | Extra cargo publish arguments. |
 | `crates-publish` | `working-directory` | `.` | Directory holding the Cargo project. |
+| `release-package` | `name` / `version` / `binaries` | required | Tarball prefix, bare version, newline-separated binary names. |
+| `release-package` | `version-prefix` | empty | Prefix before the version in the tarball name, for example `v`. |
+| `release-package` | `target` | empty | Target triple for this leg. Empty builds for the host. |
+| `release-package` | `files` | `LICENSE`, `README.md` | Newline-separated files or directories, paths preserved. |
+| `release-package` | `build-command` | empty | Build command with `TARGET` and `VERSION` set. Empty skips the build. |
+| `release-package` | `binary-dir` | derived | Directory holding the binaries. Empty derives `target/<target>/release`, or `target/release` without a target. |
+| `release-package` | `layout` | `flat` | `flat` or `nested` tarball layout. |
+| `release-package` | `working-directory` | `.` | Directory holding the checkout. |
+| `release-checksums` | `directory` | `dist` | Directory holding the assets. |
+| `release-checksums` | `asset-glob` | `*.tar.gz` | Glob naming the primary assets. |
+| `release-checksums` | `expected-count` | required | Exact asset count, primary plus extra. |
+| `release-checksums` | `extra-assets` | empty | Newline-separated extra asset names or globs to checksum. |
+| `release-checksums` | `working-directory` | `.` | Directory holding the checkout. |
+| `release-publish` | `token` / `tag` / `repository` | required | Contents-write token, release tag, `owner/repo`. |
+| `release-publish` | `assets` | `dist/*` | Newline-separated asset paths or globs. Every entry must match. |
+| `release-publish` | `mode` | `publish` | `publish`, `draft`, or `undraft`. |
+| `release-publish` | `subject-path` | empty | Attestation subjects. Required outside undraft; must name exactly the primary assets. |
+| `release-publish` | `prerelease` | `auto` | `auto`, `true`, or `false`. |
+| `release-publish` | `title` | empty | Release title, no leading dash. Empty leaves it untitled. |
+| `release-publish` | `working-directory` | `.` | Directory holding the checkout and assets. |
+| `release-publish` | `gpg-public-key` / `gpg-signing-fingerprint` | required | Public key and pinned subkey fingerprint signatures verify against. |
+| `release-publish` | `expected-count` | empty | Exact draft asset count, required in undraft mode. |
+| `release-publish` | `signer-workflow` | empty | Signer workflow identity undraft attestation verification pins. Empty verifies repository, tag-ref, and tag-commit provenance only. |
 | `pat-check` | `token` | required | Fine-grained PAT to verify. |
 | `pat-check` | `token-name` / `repository` / `base` | secret name / calling repo / default branch | Error naming and probe targets. |
 | `check-version` | `version` | empty | Version to check. Empty derives it from the tag ref. |
 | `check-version` | `manifest` / `inherit-members` / `working-directory` | `Cargo.toml` / empty / `.` | Manifest, inheriting members, checkout. |
+| `check-version` | `require-main-tip` | `true` | Require the tag commit to tip `base-branch`. |
+| `check-version` | `token` / `repository` / `sha` / `base-branch` | empty / empty / empty / `main` | Main-tip check inputs. |
 | `pin-bump` | `token` / `upstream` / `current-command` / `update-command` / `paths` | required | PAT, upstream repo, pin read/rewrite commands, allowed paths. |
 | `pin-bump` | `token-name` / `tag-pattern` / `branch` / `base` / `title` / `body` / `auto-merge` / `working-directory` | defaults in action.yml | Naming, tag shape, branch and PR shape. |
 | `attest-provenance` | `subject-name` / `subject-digest` | empty | Registry subject, alternative to `subject-path`. |
@@ -816,7 +1005,8 @@ cannot request permissions themselves.
 | `lockfile-refresh` | `contents: read`; writes use the PAT input |
 | `rust-checks`, `rust-deny`, `sign-artifacts`, `crates-publish` | `contents: read` (the checkout) |
 | `attest-provenance` | `id-token: write`, `attestations: write` |
-| `pat-check`, `check-version` | `contents: read` |
+| `pat-check`, `check-version`, `release-package`, `release-checksums` | `contents: read` |
+| `release-publish` | `contents: write`, `id-token: write`, `attestations: write` (undraft: `contents: write`, plus `attestations: read` on a private repository) |
 | `pin-bump` | `contents: read`; writes use the PAT input |
 | `toolchain-drift`, `mutants` | `contents: read` |
 | `cache-prune` | `actions: write` |
@@ -828,8 +1018,8 @@ cannot request permissions themselves.
 The scripts run under bash and use the Python 3 standard
 library, with one exception: `toolchain-pin` parses workflow
 YAML with PyYAML, which `python3` on the runner must import, and
-fails when it cannot. `read-rust-version` and `post-release-bump` need
-Python 3.11 or newer for `tomllib`. No GNU-only grep or date flags and no bash
+fails when it cannot. `read-rust-version`, `post-release-bump`, and
+`check-version` need Python 3.11 or newer for `tomllib`. No GNU-only grep or date flags and no bash
 4 associative arrays, so the scripts run on macOS runners with
 bash 3.2; a recursive `**` component glob in `toolchain-pin`
 `files` or `actionlint` `shellcheck-globs` needs bash 4 globstar
@@ -837,7 +1027,13 @@ and fails on bash 3.2 instead of matching a narrower file set. The other
 exceptions are stated per action: `actionlint` needs a Linux
 x86_64 runner, and `freshness` and `assets-drift` need the
 caller's Rust toolchain. `codeql` with `language: swift` needs
-a macOS runner, as CodeQL does.
+a macOS runner, as CodeQL does. `release-publish` and
+`check-version` need `gh` and `jq` on the runner;
+`sign-artifacts` and `release-publish` need `gpg`.
+`release-publish` needs a `gh` with `attestation verify
+--bundle`/`--source-ref`/`--source-digest` and release asset
+digests; gh 2.108 is known good, and an older `gh` fails
+closed.
 
 ## Releases
 
