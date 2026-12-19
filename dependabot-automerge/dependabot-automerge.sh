@@ -19,9 +19,12 @@ if [ "$MODE" = revoke ]; then
   disable_auto
   exit 0
 fi
-excluded_json=$(printf '%s\n' "${EXCLUDED_DEPS:-}" | jq -R . | jq -cs 'map(select(length > 0))')
+excluded_json=$(printf '%s\n' "${EXCLUDED_DEPS:-}" \
+  | sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+  | jq -R . | jq -cs 'map(select(length > 0))')
 ok=$(printf '%s' "${DEPS_JSON:-}" | jq -r --argjson excluded "$excluded_json" '
   . // [] | if length > 0
+    and all(.dependencyName | type == "string" and length > 0)
     and all(.updateType == "version-update:semver-minor"
          or .updateType == "version-update:semver-patch")
     and all(.dependencyName as $name | $excluded | index($name) | not)
@@ -36,13 +39,14 @@ authors=$(gh api "repos/$repo/pulls/$PR_NUMBER/commits" --paginate \
   | jq -sr 'add | [.[] | (.author.login // "UNKNOWN")] | unique | join(",")' 2>/dev/null || echo UNKNOWN)
 after=$(gh pr view "$PR_NUMBER" --json headRefOid -q .headRefOid --repo "$repo")
 if [ "$before" != "$after" ]; then
-  echo "HEAD moved during check; aborting"
+  echo "HEAD moved during check; clearing any stale flag"
+  disable_auto
   exit 0
 fi
 if [ "$authors" = "dependabot[bot]" ]; then
-  gh pr merge --auto --rebase "$PR_NUMBER" --repo "$repo" \
-    || echo "enable failed (already set, closed or conflicted?); leaving as-is"
+  gh pr merge --auto --rebase "$PR_NUMBER" --repo "$repo"
 else
   safe=$(printf '%s' "$authors" | tr '\r\n' '  ' | cut -c1-200)
   echo "non-Dependabot commits present ($safe); leaving manual"
+  disable_auto
 fi

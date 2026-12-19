@@ -12,7 +12,7 @@ retry_sleep=${PIN_BUMP_RETRY_SLEEP:-10}
 token=${PIN_TOKEN:-}
 token_name=${TOKEN_NAME:-PIN_BUMP_PAT}
 [ -n "${UPSTREAM:-}" ] || fail "upstream is empty"
-case "$UPSTREAM" in */*/*|*[!A-Za-z0-9_./-]*) fail "upstream '$UPSTREAM' is not owner/name" ;; */*) ;; *) fail "upstream '$UPSTREAM' is not owner/name" ;; esac
+[[ $UPSTREAM =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "upstream '$UPSTREAM' is not owner/name"
 [ -n "${CURRENT_COMMAND:-}" ] || fail "current-command is empty"
 [ -n "${UPDATE_COMMAND:-}" ] || fail "update-command is empty"
 branch=${BRANCH:-pin-bump}
@@ -41,7 +41,9 @@ git rev-parse --git-dir >/dev/null 2>&1 || fail "working-directory is not a git 
 
 export GH_TOKEN="$token"
 unset PIN_TOKEN
-latest=$(gh api "repos/$UPSTREAM/tags" --paginate --jq '.[].name' \
+tags=$(gh api "repos/$UPSTREAM/tags" --paginate --jq '.[].name') \
+  || fail "cannot list tags of $UPSTREAM"
+latest=$(printf '%s\n' "$tags" \
   | grep -E "${TAG_PATTERN:-^v[0-9]+\\.[0-9]+\\.[0-9]+$}" | sort -V | tail -1) || true
 [ -n "$latest" ] || fail "could not determine latest tag of $UPSTREAM"
 current=$(env -u GH_TOKEN bash -c "$CURRENT_COMMAND") || fail "current-command failed"
@@ -64,8 +66,11 @@ if [ "$latest" = "$current" ]; then
   out changed false; out pr ""
   exit 0
 fi
-newest=$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -1)
-if [ "$newest" != "$latest" ]; then
+# Compare bare versions: a v-prefix difference or a prerelease
+# pin still bumps to the release.
+current_bare=${current#v}; latest_bare=${latest#v}
+newest=$(printf '%s\n%s\n' "${current_bare%%-*}" "$latest_bare" | sort -V | tail -1)
+if [ "$newest" != "$latest_bare" ]; then
   echo "current pin $current is ahead of latest tag $latest; no downgrade."
   out changed false; out pr ""
   exit 0

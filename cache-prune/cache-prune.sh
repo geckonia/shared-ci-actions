@@ -11,7 +11,7 @@ repo=${REPOSITORY_INPUT:-${GITHUB_REPOSITORY:-}}
 gh cache list --repo "$repo" --limit "${LIMIT:-100}" --json id,key,createdAt |
   jq -r '.[] | [(.key | sub("-[0-9a-fA-F]{6,64}$"; "")), .createdAt, .id] | @tsv' |
   sort -t "$(printf '\t')" -k1,1 -k2,2r |
-  awk -F'\t' '{ if ($1 != prev) { prev = $1 } else { print $3 } }' |
+  awk -F'\t' 'NR == 1 || $1 != prev { prev = $1; next } { print $3 }' |
   while read -r id; do
     echo "Deleting superseded cache id $id"
     gh cache delete "$id" --repo "$repo"

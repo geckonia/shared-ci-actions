@@ -6,6 +6,8 @@ fail() { echo "::error::$*" >&2; exit 1; }
 [[ ${MUTANTS_VERSION:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version '${MUTANTS_VERSION:-}' is not X.Y.Z"
 [[ ${MUTANTS_SHARD:-} =~ ^[0-9]+$ ]] || fail "shard '${MUTANTS_SHARD:-}' is not a number"
 [[ ${MUTANTS_SHARDS:-} =~ ^[1-9][0-9]*$ ]] || fail "shards '${MUTANTS_SHARDS:-}' is not a positive number"
+[ "${#MUTANTS_SHARD}" -le 9 ] && [ "${#MUTANTS_SHARDS}" -le 9 ] \
+  || fail "shard/shards value too large"
 [ "$MUTANTS_SHARD" -lt "$MUTANTS_SHARDS" ] || fail "shard $MUTANTS_SHARD is outside 0-$((MUTANTS_SHARDS - 1))"
 cd "${WORKING_DIRECTORY:-.}"
 cargo install cargo-mutants --locked --version "$MUTANTS_VERSION"
