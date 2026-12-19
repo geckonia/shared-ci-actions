@@ -31,6 +31,8 @@ check_single Swatinem/rust-cache 'Swatinem/rust-cache@[0-9a-f]{40}' $action_file
 # shellcheck disable=SC2086
 check_single taiki-e/install-action 'taiki-e/install-action@[0-9a-f]{40}' $action_files
 # shellcheck disable=SC2086
+check_single actions/github-script 'actions/github-script@[0-9a-f]{40}' $action_files
+# shellcheck disable=SC2086
 check_single crate-ci/typos 'crate-ci/typos@[0-9a-f]{40}' $action_files
 # shellcheck disable=SC2086
 check_single actions/dependency-review-action \
