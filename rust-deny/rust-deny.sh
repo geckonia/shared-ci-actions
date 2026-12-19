@@ -50,12 +50,14 @@ echo "${sha256}  $work/cargo-deny.tar.gz" | sha256sum -c -
 tar -xzf "$work/cargo-deny.tar.gz" -C "$work"
 deny="$work/cargo-deny-${version}-x86_64-unknown-linux-musl/cargo-deny"
 "$deny" --version
-deny_args=""
+deny_args=()
 if [ "$all_features" = true ]; then
-  deny_args="--all-features"
+  deny_args=(--all-features)
 fi
-# shellcheck disable=SC2086
-"$deny" --manifest-path "$manifest" check $deny_args
+# --all-features is a global option: it precedes the check
+# subcommand, which rejects it.
+"$deny" --manifest-path "$manifest" \
+  ${deny_args[@]+"${deny_args[@]}"} check
 
 if [ "$audit" = true ]; then
   # Needs the caller toolchain. Run by installed path, never as

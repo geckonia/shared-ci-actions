@@ -17,6 +17,7 @@ expect_fail() {
 }
 
 expect_fail INPUT_AUDIT=yes
+expect_fail INPUT_ALL_FEATURES=yes
 expect_fail INPUT_MANIFEST=/etc/passwd
 expect_fail INPUT_MANIFEST=../Cargo.toml
 expect_fail INPUT_MANIFEST=missing.toml
@@ -68,19 +69,53 @@ run_deny() {
   (cd "$work" && PATH="$work/bin:$PATH" DENY_LOG="$work/deny.log" \
     CARGO_HOME="$work/cargo-home" HOME="$work" "$@" bash "$here/rust-deny.sh")
 }
+check_combo() {
+  # $1 all-features, $2 audit, $3 expected deny check argv line,
+  # $4 audit expected: yes or no. The whole stub log must match.
+  : >"$work/deny.log"
+  run_deny env INPUT_ALL_FEATURES="$1" INPUT_AUDIT="$2" >"$work/log" 2>&1 \
+    || { cat "$work/log"; fail "combo all-features=$1 audit=$2"; }
+  {
+    echo 'cargo-deny --version'
+    echo "$3"
+    if [ "$4" = yes ]; then
+      echo 'cargo install cargo-audit@0.23.0 --locked --force'
+      echo 'cargo-audit audit --file ./Cargo.lock'
+    fi
+  } >"$work/expected"
+  diff "$work/expected" "$work/deny.log" \
+    || fail "argv all-features=$1 audit=$2"
+}
+# --all-features is a cargo-deny global option: it precedes check.
+check_combo true true \
+  'cargo-deny --manifest-path Cargo.toml --all-features check' yes
+check_combo true false \
+  'cargo-deny --manifest-path Cargo.toml --all-features check' no
+check_combo false true \
+  'cargo-deny --manifest-path Cargo.toml check' yes
+check_combo false false \
+  'cargo-deny --manifest-path Cargo.toml check' no
+# Unset inputs default to all-features and audit off.
 : >"$work/deny.log"
-run_deny env INPUT_ALL_FEATURES=true INPUT_AUDIT=true >"$work/log" 2>&1 \
-  || { cat "$work/log"; fail "positive path"; }
-grep -qx 'cargo-deny --version' "$work/deny.log" || fail "deny version argv"
-grep -qx 'cargo-deny --manifest-path Cargo.toml check --all-features' "$work/deny.log" \
-  || fail "deny check argv"
-grep -qx 'cargo install cargo-audit@0.23.0 --locked --force' "$work/deny.log" \
-  || fail "audit install argv"
-grep -qx 'cargo-audit audit --file ./Cargo.lock' "$work/deny.log" || fail "audit argv"
+run_deny env >"$work/log" 2>&1 || { cat "$work/log"; fail "default path"; }
+{
+  echo 'cargo-deny --version'
+  echo 'cargo-deny --manifest-path Cargo.toml check'
+} >"$work/expected"
+diff "$work/expected" "$work/deny.log" || fail "default argv"
+# A manifest in a subdirectory moves the audit lockfile with it.
+mkdir -p "$work/sub"
+printf '[package]\nname = "fixture"\n' >"$work/sub/Cargo.toml"
 : >"$work/deny.log"
-run_deny env >"$work/log" 2>&1 || { cat "$work/log"; fail "plain path"; }
-grep -qx 'cargo-deny --manifest-path Cargo.toml check' "$work/deny.log" \
-  || fail "plain deny argv"
-grep -q 'cargo-audit' "$work/deny.log" && fail "audit ran unasked"
+run_deny env INPUT_MANIFEST=sub/Cargo.toml INPUT_ALL_FEATURES=true \
+  INPUT_AUDIT=true >"$work/log" 2>&1 \
+  || { cat "$work/log"; fail "subdir manifest path"; }
+{
+  echo 'cargo-deny --version'
+  echo 'cargo-deny --manifest-path sub/Cargo.toml --all-features check'
+  echo 'cargo install cargo-audit@0.23.0 --locked --force'
+  echo 'cargo-audit audit --file sub/Cargo.lock'
+} >"$work/expected"
+diff "$work/expected" "$work/deny.log" || fail "subdir manifest argv"
 run_deny env FAKE_SHA_FAIL=1 >"$work/log" 2>&1 && fail "sha mismatch accepted"
 echo "rust-deny tests pass"
