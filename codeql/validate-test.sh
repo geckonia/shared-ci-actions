@@ -277,20 +277,31 @@ for command in \
   "bash -c '\$1' name true" 'set -- true; $1'; do
   invalid c-cpp manual "" true "$command"
 done
-# env -S splits its value into env arguments, and a find action
+# env -S splits its value into env arguments wherever it
+# follows the other env options, and a find action
 # that runs a command or deletes is not a read-only inspection.
 # shellcheck disable=SC2016
 for command in \
   "env -S 'make -j4'" "env -S make" "env --split-string=make" \
   "env --split-string 'make -j4'" "env -S 'FOO=bar make'" \
-  "env -S '-i make'" 'find . -exec make \;' \
+  "env -S '-i make'" "env -i -S 'make -j4'" \
+  "env -u FOO -S 'make -j4'" "env -C /tmp -S 'make -j4'" \
+  "env --ignore-environment -S 'make -j4'" \
+  "env -0 -S 'make -j4'" "env -i --split-string='make -j4'" \
+  "env -i -Smake" "env -u FOO -S 'FOO=bar make'" \
+  "env -v -S 'make -j4'" "env --block-signal -S 'make -j4'" \
+  "env --unset FOO -S 'make -j4'" "env -iu FOO -S 'make -j4'" \
+  "env -i -S '-u FOO make'" "timeout 5 env -i -S 'make -j4'" \
+  'find . -exec make \;' \
   'find . -exec make {} +' 'find . -execdir make \;' \
   'find . -ok make \;' 'find . -okdir make \;' \
   "find . -delete"; do
   valid c-cpp manual "" true "$command"
 done
 for command in \
-  "env -S true" "env -S 'true -x'" 'find . -exec true \;' \
+  "env -S true" "env -S 'true -x'" "env -i -S true" \
+  "env -u FOO -S true" "env -i --split-string=true" \
+  "env -i -Strue" "env - true" 'find . -exec true \;' \
   "find . -name x"; do
   invalid c-cpp manual "" true "$command"
 done

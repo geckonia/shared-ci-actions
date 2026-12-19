@@ -96,6 +96,16 @@ WRAPPERS = {
     "xvfb-run", "nsenter", "unshare", "docker", "podman", "uv",
 }
 
+# env long options, for the unique-prefix spellings getopt_long
+# accepts; classify_env gives split-string, unset, and chdir
+# their values and treats the rest as flags.
+ENV_LONG_OPTIONS = (
+    "ignore-environment", "null", "unset", "chdir",
+    "split-string", "block-signal", "default-signal",
+    "ignore-signal", "list-signal-handling", "debug", "help",
+    "version",
+)
+
 # Generic wrappers: name -> (options taking a value, options
 # taking an optional value, words skipped before the command,
 # status when no command follows). An optional-value option
@@ -1761,51 +1771,74 @@ class Checker:
                       result.output, result.bare_shell)
 
     def classify_env(self, args, resolved, stdin, builds):
+        # Options run until the first assignment or command word,
+        # and -S/--split-string may follow any of them. Its words
+        # are env arguments ahead of the words after its value.
+        # A lone "-" is the ignore-environment spelling and ends
+        # the options, like "--".
         index = 0
         while index < len(args):
             arg = resolved[index]
             if arg is None:
                 return Result(True, None)
-            split = None
-            if arg in ("-S", "--split-string"):
-                if index + 1 >= len(args):
-                    return Result(builds, None)
-                split = resolved[index + 1]
-                index += 2
-            elif arg.startswith("--split-string="):
-                split = arg.split("=", 1)[1]
+            if arg in ("--", "-"):
                 index += 1
-            elif arg.startswith("-") and not arg.startswith("--") \
-                    and "S" in arg[1:]:
-                attached = arg.split("S", 1)[1]
-                if attached:
-                    split = attached
-                    index += 1
-                elif index + 1 < len(args):
-                    split = resolved[index + 1]
+                break
+            if not arg.startswith("-"):
+                break
+            split = None
+            if arg.startswith("--"):
+                opt, eq, value = arg[2:].partition("=")
+                # getopt_long accepts a unique prefix.
+                matches = [name for name in ENV_LONG_OPTIONS
+                           if name.startswith(opt)]
+                if len(matches) == 1:
+                    opt = matches[0]
+                if opt == "split-string":
+                    if eq:
+                        split = value
+                        index += 1
+                    elif index + 1 < len(args):
+                        split = resolved[index + 1]
+                        index += 2
+                        if split is None:
+                            return Result(True, None)
+                    else:
+                        return Result(builds, None)
+                elif opt in ("unset", "chdir") and not eq:
                     index += 2
                 else:
-                    return Result(builds, None)
+                    index += 1
+            else:
+                index += 1
+                for position, letter in enumerate(arg[1:]):
+                    if letter in "i0v":
+                        continue
+                    if letter in "uC":
+                        if position == len(arg) - 2:
+                            index += 1
+                        break
+                    if letter == "S":
+                        attached = arg[position + 2:]
+                        if attached:
+                            split = attached
+                        elif index < len(args):
+                            split = resolved[index]
+                            index += 1
+                            if split is None:
+                                return Result(True, None)
+                        else:
+                            return Result(builds, None)
+                    break
             if split is not None:
                 try:
                     words = shlex.split(split)
                 except ValueError:
                     return Result(True, None)
-                # The split words are env arguments, ahead of
-                # the words after the -S value.
                 rest = words + args[index:]
                 rest_resolved, sub = self.resolve_args(rest)
                 return self.classify_env(
                     rest, rest_resolved, stdin, builds or sub)
-            if arg == "--":
-                index += 1
-                break
-            if arg.startswith("-") and arg != "-":
-                index = self.skip_options(
-                    args[index:], resolved[index:],
-                    {"u", "unset", "C", "chdir"}) + index
-                break
-            break
         while index < len(args) and resolved[index] \
                 and ASSIGN.match(resolved[index]):
             index += 1
