@@ -858,6 +858,66 @@ per-asset checksums, and `SHA256SUMS` included:
           gpg-signing-fingerprint: ${{ secrets.GPG_SIGNING_FINGERPRINT }}
 ```
 
+### `paths-filter` and `gate`
+
+`paths-filter` classifies the diff against a base ref as
+docs-only or code. The default documentation set is Markdown
+and reStructuredText files, `docs/`, license and notice files,
+and GitHub issue and pull request templates; workflow files
+are code. An all-zero base classifies as code and an
+unresolvable base fails, so a gating mistake runs heavy jobs
+instead of skipping them. Heavy jobs gate on the `code`
+output; an always-run `gate` job needs them, aggregates their
+results (`success` and `skipped` pass, `failure` and
+`cancelled` fail), and carries the required status check name,
+so a documentation-only change leaves no required check
+pending. Live and end-to-end jobs stay unconditional and do
+not consume the paths-filter output. The checkout needs full
+history for the diff base. `templates/rust-ci.yml` is the
+whole shape with timeout defaults.
+
+```yaml
+      - id: filter
+        uses: geckonia/shared-ci-actions/paths-filter@<full-commit-sha> # v3.0.0
+```
+
+### `lint`
+
+Runs actionlint with shellcheck, typos, narration-check, and
+dependency-review in one job instead of one runner per check.
+Every selected check runs; the job fails at the end naming
+each failed check, so one failure does not mask the rest.
+Dependency review runs on pull request events only and
+reports a skip on other events. The narration scan needs a
+full-history checkout. The standalone `actionlint`, `typos`,
+`narration-check`, and `dependency-review` actions keep their
+own job shapes for repositories that keep separate required
+checks; the pins repeat in `lint` and the CI pin guard holds
+each pin to one value.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/lint@<full-commit-sha> # v3.0.0
+        with:
+          shellcheck-globs: "scripts/*.sh"
+```
+
+### `docker-build`
+
+Builds a container image with buildx and the GitHub Actions
+layer cache (`cache-from`/`cache-to: type=gha,mode=max`) under
+one `cache-scope` per image, so layers restore across runs
+instead of recompiling in the image build. The calling job
+keeps registry login; `push: "true"` requires `tags`.
+`templates/docker.yml` is the whole shape.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/docker-build@<full-commit-sha> # v3.0.0
+        with:
+          context: .
+          tags: example/tool:latest
+          cache-scope: tool
+```
+
 ## Inputs
 
 | Action | Input | Default | Meaning |
@@ -989,6 +1049,15 @@ per-asset checksums, and `SHA256SUMS` included:
 | `cache-prune` | `token` / `repository` / `limit` | required / calling repo / `100` | Prune target. |
 | `mutants` | `version` / `shard` / `shards` / `files` / `args` / `working-directory` | `25.3.1` / required / required / empty / `--no-shuffle` / `.` | Shard run. |
 | `dependabot-automerge` | `mode` / `token` / `pr-number` / `dependencies-json` / `excluded-dependencies` / `repository` | required / required / required / empty / empty / calling repo | Policy inputs. |
+| `paths-filter` | `base` / `ignore-patterns` / `working-directory` | empty / documentation set / `.` | Diff classification; outputs `docs-only`, `code`, `changed-count`. |
+| `gate` | `results` | required | Needed-job results; `success` and `skipped` pass, `failure` and `cancelled` fail. |
+| `lint` | `checks` | `actionlint,typos,narration,dependency-review` | Checks to run in one job. Unknown, empty, or repeated checks fail. |
+| `lint` | `shellcheck-globs` | `scripts/*.sh .github/workflows/*.sh` | Shellcheck globs; empty skips shellcheck. |
+| `lint` | `typos-files` / `typos-config` / `typos-isolated` | empty / empty / `false` | Typos inputs, as the `typos` action. |
+| `lint` | `narration-base` / `narration-scan` / `narration-paths` / `narration-allowlist-file` | empty / `both` / empty / empty | Narration inputs, as the `narration-check` action. |
+| `lint` | `dependency-review-fail-on-severity` / `dependency-review-comment-summary-in-pr` / `dependency-review-allow-licenses` / `dependency-review-allow-dependencies-licenses` / `dependency-review-config-file` | empty | Dependency review inputs, as the `dependency-review` action. Pull request events only. |
+| `lint` | `working-directory` | `.` | Directory holding the checkout to check. |
+| `docker-build` | `context` / `file` / `tags` / `platforms` / `push` / `build-args` / `target` / `cache-scope` / `provenance` | `.` / empty / empty / empty / `false` / empty / empty / `docker` / `false` | Image build with `type=gha,mode=max` layer cache. `push` requires `tags`. |
 
 ## Permissions
 
@@ -1011,7 +1080,25 @@ cannot request permissions themselves.
 | `toolchain-drift`, `mutants` | `contents: read` |
 | `cache-prune` | `actions: write` |
 | `dependabot-automerge` | `contents: write`, `pull-requests: write` |
+| `paths-filter`, `gate`, `docker-build` | `contents: read` (the checkout); `docker-build` push uses the caller registry login |
+| `lint` | `contents: read`, plus `pull-requests: write` when the dependency review summary comment is on |
 | `toolchain-pin` | `contents: read` when the token reads a private upstream repository; a public upstream needs no permission |
+
+
+## Timeout defaults
+
+Composite actions cannot set a job timeout; the calling job
+owns `timeout-minutes`. The templates carry these defaults,
+and a job without one hangs to the 360-minute platform limit:
+
+| Job shape | `timeout-minutes` |
+|---|---|
+| `changes` (paths-filter), `gate` | 5 |
+| `lint`, freshness, deny, CodeQL actions | 10 |
+| MSRV, assets, docker build | 20-30 |
+| test, clippy, macOS, Windows legs | 30 |
+| live and end-to-end stacks | 45 |
+| mutants shard | the shard budget plus 15 |
 
 ## Portability
 

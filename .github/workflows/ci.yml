@@ -52,6 +52,10 @@ jobs:
           bash toolchain-drift/toolchain-drift-test.sh
           bash cache-prune/cache-prune-test.sh
           bash mutants/mutants-test.sh
+          bash paths-filter/paths-filter-test.sh
+          bash gate/gate-test.sh
+          bash lint/lint-test.sh
+          bash docker-build/docker-build-test.sh
           bash dependabot-automerge/dependabot-automerge-test.sh
           test "$(grep -c 'actions/attest-build-provenance@' release-publish/action.yml)" = "1"
           test "$(grep -c 'actions/attest-build-provenance@' attest-provenance/action.yml)" = "1"
@@ -402,6 +406,26 @@ jobs:
         uses: ./rust-checks
         with:
           cache: "yes"
+      - id: lint-checks
+        continue-on-error: true
+        uses: ./lint
+        with:
+          checks: bogus
+      - id: gate-failure
+        continue-on-error: true
+        uses: ./gate
+        with:
+          results: success,failure
+      - id: docker-push-tags
+        continue-on-error: true
+        uses: ./docker-build
+        with:
+          push: "true"
+      - id: paths-filter-base
+        continue-on-error: true
+        uses: ./paths-filter
+        with:
+          base: missing-ref
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
@@ -423,6 +447,10 @@ jobs:
             rust-deny-manifest=${{ steps.rust-deny-manifest.outcome }}
             rust-checks-toolchain=${{ steps.rust-checks-toolchain.outcome }}
             rust-checks-cache=${{ steps.rust-checks-cache.outcome }}
+            lint-checks=${{ steps.lint-checks.outcome }}
+            gate-failure=${{ steps.gate-failure.outcome }}
+            docker-push-tags=${{ steps.docker-push-tags.outcome }}
+            paths-filter-base=${{ steps.paths-filter-base.outcome }}
         run: |
           set -euo pipefail
           for outcome in $OUTCOMES; do
@@ -434,6 +462,41 @@ jobs:
                 ;;
             esac
           done
+
+  lint-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./lint
+        with:
+          shellcheck-globs: "*/*.sh"
+          dependency-review-allow-licenses: '0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, ISC, MIT, Unicode-3.0, Unlicense, Zlib'
+
+  docker-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fixture image context
+        run: |
+          mkdir -p fixture-image
+          printf 'hello\n' > fixture-image/hello.txt
+          printf '%s\n' 'FROM scratch' 'COPY hello.txt /hello.txt' \
+            > fixture-image/Dockerfile
+      - uses: ./docker-build
+        with:
+          context: fixture-image
+          tags: fixture/tool:latest
+          cache-scope: shared-ci-fixture
 
   macos-tests:
     runs-on: macos-latest

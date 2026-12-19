@@ -8,7 +8,8 @@ Composite GitHub Actions shared by the Geckonia repositories:
 `sign-artifacts/`, `attest-provenance/`, `crates-publish/`, `release-package/`,
 `release-checksums/`, `release-publish/`,
 `pat-check/`, `check-version/`, `pin-bump/`,
-`toolchain-drift/`, `cache-prune/`, `mutants/`, and
+`toolchain-drift/`, `cache-prune/`, `mutants/`,
+`paths-filter/`, `gate/`, `lint/`, `docker-build/`, and
 `dependabot-automerge/`. Every action is a composite action: the calling
 repository keeps its workflow triggers, job names, permissions,
 matrix, and concurrency, so required status checks keep their
@@ -47,6 +48,10 @@ bash pin-bump/pin-bump-test.sh
 bash toolchain-drift/toolchain-drift-test.sh
 bash cache-prune/cache-prune-test.sh
 bash mutants/mutants-test.sh
+bash paths-filter/paths-filter-test.sh
+bash gate/gate-test.sh
+bash lint/lint-test.sh
+bash docker-build/docker-build-test.sh
 bash dependabot-automerge/dependabot-automerge-test.sh
 bash attest-provenance/attest-provenance-test.sh
 python3 -m unittest discover -s narration-check/tests
@@ -62,7 +67,8 @@ CI runs the same checks, the attest-build-provenance
 pin-pair guard, the release suites on macOS bash 3.2, plus
 fixture runs of the local
 `lockfile-crates`, `narration-check`, `read-rust-version`,
-`codeql`, `dependency-review`, `debug-rerun`, and
+`codeql`, `dependency-review`, `debug-rerun`, `lint`,
+`docker-build`, and
 `toolchain-pin` actions, and a `negative-fixtures` job whose
 steps must all fail. The `freshness` and `assets-drift`
 scripts run against stub `cargo` binaries in their tests: the
@@ -73,6 +79,11 @@ shared repository has no Cargo project for them to check.
 - Comments state current fact or why, short. No storytelling
   comments: process history and pending-state phrasing belong in the pull request body. The
   narration check scans this tree, including workflow and test comments.
+- A composite action reads sibling files through
+  `github.action_path`/.. (the runner downloads the whole
+  repository at the pinned SHA) and fails closed when a sibling
+  is missing. A sibling action is never a `uses:` step: a
+  relative `uses:` resolves against the consuming checkout.
 - Workflow and action pins are full commit SHAs with the version in
   a comment. The actionlint binary is pinned by version and sha256 digest and moves by hand;
   Dependabot proposes the other updates, grouping the codeql init/analyze pair and the
