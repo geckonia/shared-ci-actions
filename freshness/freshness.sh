@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Freshness checks over a Cargo project. The caller checks out the
-# repository and installs the Rust toolchain and cache; this script
-# installs the pinned check tools and runs the selected checks.
-# Tool versions are pinned here, in one place, with --locked: an
-# unpinned cargo install floats to whatever is latest. A check
-# failure fails the step; no check reports without failing.
+# Freshness checks over a Cargo project. The caller checks out
+# the repository and installs the Rust toolchain and cache. The
+# action installs cargo-machete, cargo-audit, and cargo-deny as
+# pinned prebuilt binaries; cargo-outdated has no prebuilt
+# manifest in the installer, so this script installs its pin
+# with --locked and skips the install when the pinned binary is
+# present. A check failure fails the step; no check reports
+# without failing.
 #
 # The check tools run by their installed binary path, never as
 # `cargo <tool>`: a repository .cargo/config.toml alias named audit,
@@ -109,19 +111,40 @@ tool_path() {
   printf '%s\n' "$cargo_home/bin/$1$tool_suffix"
 }
 
-# One install per tool, so a failure names the tool that failed.
-# --force replaces a cached binary of another version with the pin.
-if [ "$want_machete" -eq 1 ]; then
-  cargo install cargo-machete@0.10.1 --locked --force
+if [ "${FRESHNESS_VALIDATE_ONLY:-}" = 1 ]; then
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    for pair in "machete $want_machete" "audit $want_audit" "deny $want_deny"; do
+      # shellcheck disable=SC2086
+      set -- $pair
+      if [ "$2" -eq 1 ]; then value=true; else value=false; fi
+      printf '%s=%s\n' "$1" "$value" >> "$GITHUB_OUTPUT"
+    done
+  fi
+  exit 0
 fi
+
+# The prebuilt tools must be present at their pins: a missing
+# binary is a failed install step, not a check to skip.
+for pair in "machete $want_machete cargo-machete" \
+            "audit $want_audit cargo-audit" \
+            "deny $want_deny cargo-deny"; do
+  # shellcheck disable=SC2086
+  set -- $pair
+  if [ "$2" -eq 1 ] && [ ! -x "$(tool_path "$3")" ]; then
+    echo "$3 is not installed at $(tool_path "$3")" >&2
+    exit 2
+  fi
+done
 if [ "$want_outdated" -eq 1 ]; then
-  cargo install cargo-outdated@0.19.0 --locked --force
-fi
-if [ "$want_audit" -eq 1 ]; then
-  cargo install cargo-audit@0.23.0 --locked --force
-fi
-if [ "$want_deny" -eq 1 ]; then
-  cargo install cargo-deny@0.21.0 --locked --force
+  outdated_bin=$(tool_path cargo-outdated)
+  outdated_version=""
+  if [ -x "$outdated_bin" ]; then
+    outdated_version=$("$outdated_bin" --version 2>/dev/null || true)
+  fi
+  case "$outdated_version" in
+    *" 0.19.0"|*" 0.19.0 "*) ;;
+    *) cargo install cargo-outdated@0.19.0 --locked ;;
+  esac
 fi
 
 if [ "$want_lockfile" -eq 1 ]; then
