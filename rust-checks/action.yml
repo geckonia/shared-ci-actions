@@ -20,9 +20,12 @@ inputs:
     required: false
     default: ""
   components:
-    description: Toolchain components, comma separated.
+    description: >-
+      Toolchain components, comma separated. Empty installs no
+      extra components; legs that lint or format set clippy
+      and rustfmt explicitly.
     required: false
-    default: rustfmt, clippy
+    default: ""
   cache:
     description: >-
       Run Swatinem/rust-cache. Tag refs never restore. Only
@@ -133,6 +136,39 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Validate inputs
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        COMPONENTS: ${{ inputs.components }}
+        CACHE: ${{ inputs.cache }}
+        CACHE_ON_FAILURE: ${{ inputs.cache-on-failure }}
+        CACHE_SAVE_IF_MAIN: ${{ inputs.cache-save-if-main }}
+        CACHE_TARGETS: ${{ inputs.cache-targets }}
+      run: |
+        set -euo pipefail
+        case "$TOOLCHAIN" in
+          ""|stable|beta|nightly|[0-9]*.[0-9]*|[0-9]*.[0-9]*.[0-9]*) ;;
+          *)
+            echo "invalid toolchain input: $TOOLCHAIN" >&2
+            exit 2
+            ;;
+        esac
+        case "$COMPONENTS" in
+          *[!A-Za-z0-9_,\ -]*)
+            echo "invalid components input: $COMPONENTS" >&2
+            exit 2
+            ;;
+        esac
+        for value in "$CACHE" "$CACHE_ON_FAILURE" "$CACHE_SAVE_IF_MAIN" "$CACHE_TARGETS"; do
+          case "$value" in
+            true|false) ;;
+            *)
+              echo "invalid cache boolean input: $value" >&2
+              exit 2
+              ;;
+          esac
+        done
     - name: Install Rust toolchain
       if: ${{ inputs.toolchain != '' }}
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
@@ -148,7 +184,16 @@ runs:
         set -euo pipefail
         rustc --version
         case "$TOOLCHAIN" in
-          stable) ;;
+          stable)
+            actual=$(rustc --version | cut -d' ' -f2)
+            case "$actual" in
+              [0-9]*.[0-9]*.[0-9]*) ;;
+              *)
+                echo "rustc $actual, expected a stable release" >&2
+                exit 1
+                ;;
+            esac
+            ;;
           beta|nightly) rustc --version | grep -q "$TOOLCHAIN" ;;
           [0-9]*.[0-9]*)
             actual=$(rustc --version | cut -d' ' -f2)
@@ -194,7 +239,10 @@ runs:
         GEN_FEATURES: ${{ inputs.gen-features }}
         EXTRA_TEST_ARGS: ${{ inputs.extra-test-args }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
-      run: bash "$GITHUB_ACTION_PATH/rust-checks.sh"
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/rust-checks.sh"
 branding:
   icon: check-circle
   color: green

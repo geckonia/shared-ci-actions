@@ -12,6 +12,7 @@ fail() { echo "::error::$*" >&2; exit 1; }
 checks=${CHECKS:-}
 [ -n "$checks" ] || fail "checks is empty"
 case "$checks" in *[!a-z,]*) fail "checks '$checks' is not a comma-separated check list" ;; esac
+case "$checks" in ,*|*,|*,,*) fail "checks '$checks' holds an empty entry" ;; esac
 
 seen=" "
 old_ifs=$IFS; IFS=,
@@ -34,19 +35,24 @@ done
 for pair in "gen-bin ${GEN_BIN:-}" "gen-package ${GEN_PACKAGE:-}" \
             "gen-features ${GEN_FEATURES:-gen}"; do
   # shellcheck disable=SC2086
+  # shellcheck disable=SC2086
   set -- $pair
   if [ "$#" -gt 2 ]; then
     fail "$1 names one value"
   fi
   if [ "$#" -eq 2 ]; then
     case "$2" in
-      *[!A-Za-z0-9_./-]*|'') fail "invalid $1 entry: $2" ;;
+      -*|*/*|*[!A-Za-z0-9_.,+-]*|'') fail "invalid $1 entry: $2" ;;
     esac
   fi
 done
 extra_lines=${EXTRA_TEST_ARGS:-}
 if [ -n "$extra_lines" ]; then
+  case "$extra_lines" in *[![:space:]]*) ;; *) fail "extra-test-args is whitespace only" ;; esac
+fi
+if [ -n "$extra_lines" ]; then
   printf '%s\n' "$extra_lines" | while IFS= read -r line; do
+    line=${line%$'\r'}
     case "$line" in
       *[![:space:]A-Za-z0-9_./:=@%+,-]*)
         echo "::error::invalid extra-test-args line: $line" >&2
@@ -55,6 +61,44 @@ if [ -n "$extra_lines" ]; then
     esac
   done
 fi
+
+# Set-but-ungated legs fail instead of silently not running, and
+# gen/extra-test legs belong to the test check.
+for pair in "clippy EXTRA_CLIPPY_ARGS" "check EXTRA_CHECK_ARGS" "doc EXTRA_DOC_ARGS"; do
+  # shellcheck disable=SC2086
+  set -- $pair
+  eval "value=\${$2:-}"
+  if [ -n "$value" ]; then
+    case "$seen" in
+      *" $1 "*) ;;
+      *) fail "$2 is set but the $1 check is not selected" ;;
+    esac
+    case "$value" in
+      *[![:space:]]*) ;;
+      *) fail "$2 is whitespace only" ;;
+    esac
+  fi
+done
+if [ -n "${GEN_BIN:-}" ] || [ -n "$extra_lines" ]; then
+  case "$seen" in
+    *" test "*) ;;
+    *) fail "gen-bin/extra-test-args need the test check selected" ;;
+  esac
+fi
+for pair in "fmt FMT_ARGS" "clippy CLIPPY_ARGS" "check CHECK_ARGS" \
+            "doc DOC_ARGS" "test TEST_ARGS" "doctest DOCTEST_ARGS" \
+            "bench BENCH_ARGS" "package PACKAGE_ARGS"; do
+  # shellcheck disable=SC2086
+  set -- $pair
+  case "$seen" in *" $1 "*) ;; *) continue ;; esac
+  eval "value=\${$2-unset}"
+  if [ "$value" != unset ]; then
+    case "$value" in
+      *[![:space:]]*) ;;
+      *) fail "$2 is empty for the selected $1 check" ;;
+    esac
+  fi
+done
 
 cd "${WORKING_DIRECTORY:-.}"
 run_check() { # gate subcommand args...
@@ -98,6 +142,8 @@ if [ -n "${GEN_BIN:-}" ]; then
 fi
 if [ -n "$extra_lines" ]; then
   printf '%s\n' "$extra_lines" | while IFS= read -r line; do
+    line=${line%$'\r'}
+    case "$line" in *[![:space:]]*) ;; *) continue ;; esac
     if [ -n "$line" ]; then
       echo "::group::cargo test --locked $line"
       # shellcheck disable=SC2086

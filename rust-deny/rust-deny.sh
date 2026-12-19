@@ -8,8 +8,9 @@
 # deny.toml; no --all-features is added.
 set -euo pipefail
 
-manifest=${INPUT_MANIFEST:-Cargo.toml}
-audit=${INPUT_AUDIT:-false}
+manifest=${INPUT_MANIFEST-Cargo.toml}
+audit=${INPUT_AUDIT-false}
+all_features=${INPUT_ALL_FEATURES-false}
 case "$audit" in
   true|false) ;;
   *)
@@ -17,8 +18,15 @@ case "$audit" in
     exit 2
     ;;
 esac
+case "$all_features" in
+  true|false) ;;
+  *)
+    echo "invalid all-features input: $all_features (want true or false)" >&2
+    exit 2
+    ;;
+esac
 case "$manifest" in
-  /*|*..*)
+  ""|/*|..|../*|*/..|*/../*)
     echo "invalid manifest input: $manifest" >&2
     exit 2
     ;;
@@ -42,7 +50,12 @@ echo "${sha256}  $work/cargo-deny.tar.gz" | sha256sum -c -
 tar -xzf "$work/cargo-deny.tar.gz" -C "$work"
 deny="$work/cargo-deny-${version}-x86_64-unknown-linux-musl/cargo-deny"
 "$deny" --version
-"$deny" --manifest-path "$manifest" check
+deny_args=""
+if [ "$all_features" = true ]; then
+  deny_args="--all-features"
+fi
+# shellcheck disable=SC2086
+"$deny" --manifest-path "$manifest" check $deny_args
 
 if [ "$audit" = true ]; then
   # Needs the caller toolchain. Run by installed path, never as
@@ -50,5 +63,6 @@ if [ "$audit" = true ]; then
   # the external subcommand and replaces the check.
   cargo install cargo-audit@0.23.0 --locked --force
   audit_bin="${CARGO_HOME:-$HOME/.cargo}/bin/cargo-audit"
-  "$audit_bin" audit
+  lock="$(dirname "$manifest")/Cargo.lock"
+  "$audit_bin" audit --file "$lock"
 fi
