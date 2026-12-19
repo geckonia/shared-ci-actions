@@ -91,7 +91,7 @@ inputs:
     default: "."
 outputs:
   cache-hit:
-    description: rust-cache cache-hit output, empty with cache off.
+    description: rust-cache cache-hit output, empty with cache off or on a tag ref.
     value: ${{ steps.cache.outputs.cache-hit }}
   shared-key:
     description: The final shared cache key.
@@ -207,10 +207,15 @@ runs:
       env:
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
         SHARED_KEY: ${{ steps.validate.outputs.shared-key }}
+        REF: ${{ github.ref }}
       run: |
-        echo "rust-cache shared-key=$SHARED_KEY cache-hit=${CACHE_HIT:-false}"
+        case "$REF" in
+          refs/tags/*) cache_result="cache skipped on tag ref" ;;
+          *) cache_result="cache-hit=${CACHE_HIT:-false}" ;;
+        esac
+        echo "rust-cache shared-key=$SHARED_KEY $cache_result"
         if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-          echo "- rust-cache shared-key \`$SHARED_KEY\`, cache-hit \`${CACHE_HIT:-false}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- rust-cache shared-key \`$SHARED_KEY\`, $cache_result" >> "$GITHUB_STEP_SUMMARY"
         fi
 branding:
   icon: package

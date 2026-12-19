@@ -35,15 +35,25 @@ for sibling in "$setup_script" "$cache_key"; do
   fi
 done
 
+# Every compiling leg joins the fragment: a job whose only
+# feature scope sits in an extra, doc, doctest, bench, package,
+# or extra-test leg shares no generation with the default
+# scope. fmt compiles nothing and stays out. An empty features
+# input builds without --features and fragments as the default
+# scope; only an unset input takes the gen default.
 fragment_inputs=$(printf '%s\n' \
   "${CLIPPY_ARGS:-}" "${EXTRA_CLIPPY_ARGS:-}" \
-  "${CHECK_ARGS:-}" "${TEST_ARGS:-}")
+  "${CHECK_ARGS:-}" "${EXTRA_CHECK_ARGS:-}" \
+  "${DOC_ARGS:-}" "${EXTRA_DOC_ARGS:-}" \
+  "${TEST_ARGS:-}" "${DOCTEST_ARGS:-}" \
+  "${BENCH_ARGS:-}" "${PACKAGE_ARGS:-}" \
+  "${EXTRA_TEST_ARGS:-}")
 fragment_features=""
 if [ -n "${GEN_BIN:-}" ]; then
-  fragment_features="${GEN_FEATURES:-gen}"
+  fragment_features="${GEN_FEATURES-gen}"
 fi
 if [ -n "${ASSETS_GEN_BIN:-}" ]; then
-  fragment_features="$fragment_features,${ASSETS_FEATURES:-gen}"
+  fragment_features="$fragment_features,${ASSETS_FEATURES-gen}"
 fi
 fragment=$(CACHE_KEY_INPUTS="$fragment_inputs" \
   CACHE_KEY_FEATURES="$fragment_features" \

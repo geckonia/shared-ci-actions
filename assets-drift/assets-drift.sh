@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Regenerate checked-in assets and fail on drift. The caller checks
-# out the repository and installs the Rust toolchain and cache.
+# Regenerate checked-in assets and fail on drift. The caller
+# checks out the repository; the action installs the toolchain
+# and cache when its inputs ask.
 #
 # output-dir mode: the generator takes an output directory argument
 # and writes each asset directory under its base name there; each

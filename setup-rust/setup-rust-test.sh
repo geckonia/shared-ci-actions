@@ -70,4 +70,125 @@ bare=$(CACHE_KEY_FEATURES=gen python3 "$here/cache-key.py")
 ws=$(CACHE_KEY_INPUTS='--workspace --features gen' python3 "$here/cache-key.py")
 [ "$pkg" = "$ws" ] || fail "workspace and package fragments differ"
 [ "$(python3 "$here/cache-key.py")" = default ] || fail "empty fragment"
+
+# Every cargo spelling of one scope fragments alike: attached
+# -F, --config and -Z name their scope, and value flags naming
+# no scope consume their value instead of fragmenting it.
+for spelling in '-Fgen' '-F gen' '--features=gen' '-F=gen' \
+    '--target-dir target --features gen' '-j4 -Fgen' \
+    '--exclude other -Fgen'; do
+  got=$(CACHE_KEY_INPUTS="$spelling" python3 "$here/cache-key.py")
+  [ "$got" = "$bare" ] || fail "spelling fragments apart: $spelling -> $got"
+done
+for spelling in '--release' '--profile release' '--profile=release' \
+    '--cargo-profile release' '--cargo-profile=release'; do
+  got=$(CACHE_KEY_INPUTS="$spelling" python3 "$here/cache-key.py")
+  [ "$got" != default ] || fail "profile not in fragment: $spelling"
+  [ -z "${profile_fragment:-}" ] || [ "$got" = "$profile_fragment" ] \
+    || fail "profile spellings differ: $spelling"
+  profile_fragment=$got
+done
+config_a=$(CACHE_KEY_INPUTS='--config build.rustflags=-Cforce' \
+  python3 "$here/cache-key.py")
+config_b=$(CACHE_KEY_INPUTS='--config=build.rustflags=-Cforce' \
+  python3 "$here/cache-key.py")
+config_c=$(CACHE_KEY_INPUTS='--config build.rustflags=-Cdebuginfo=0' \
+  python3 "$here/cache-key.py")
+[ "$config_a" = "$config_b" ] || fail "config spellings differ"
+[ "$config_a" != default ] && [ "$config_a" != "$config_c" ] \
+  || fail "config scope not in fragment"
+unstable_a=$(CACHE_KEY_INPUTS='-Zbuild-std' python3 "$here/cache-key.py")
+unstable_b=$(CACHE_KEY_INPUTS='-Z build-std' python3 "$here/cache-key.py")
+[ "$unstable_a" = "$unstable_b" ] && [ "$unstable_a" != default ] \
+  || fail "unstable scope not in fragment"
+echo "setup-rust cache-key tests passed"
+
+# The tag-ref cache summary names the skip in both actions.
+for action in "$here/action.yml" "$here/../rust-checks/action.yml"; do
+  # shellcheck disable=SC2016
+  grep -q 'REF: ${{ github.ref }}' "$action" \
+    || fail "tag ref not forwarded to cache summary: $action"
+  grep -q 'cache skipped on tag ref' "$action" \
+    || fail "tag cache skip not named: $action"
+done
+echo "setup-rust tag summary tests passed"
+
+# Pin guard: a minimal tree holding every required pin passes
+# with no docker pin anywhere; a vanished pin, a second value,
+# a script pin apart from its action pin, a missing outdated
+# pin, an apt install outside the lld exemption, and a missing
+# lld line each fail.
+pins="$tmp/pins"
+mkdir -p "$pins/freshness" "$pins/rust-deny" "$pins/setup-rust" \
+  "$pins/rust-checks" "$pins/actionlint"
+sha=$(printf '%040d' 0)
+cat >"$pins/freshness/action.yml" <<EOF
+      uses: taiki-e/install-action@$sha
+        tool: cargo-machete@0.10.1
+        tool: cargo-audit@0.23.0
+        tool: cargo-deny@0.21.0
+EOF
+cat >"$pins/freshness/freshness.sh" <<'EOF'
+machete_version=0.10.1
+audit_version=0.23.0
+deny_version=0.21.0
+outdated_version=0.19.0
+cargo install "cargo-outdated@$outdated_version" --locked
+EOF
+cat >"$pins/rust-deny/action.yml" <<'EOF'
+        tool: cargo-audit@0.23.0
+EOF
+cat >"$pins/rust-deny/rust-deny.sh" <<'EOF'
+version=0.21.0
+audit_version=0.23.0
+EOF
+cat >"$pins/setup-rust/action.yml" <<EOF
+      uses: dtolnay/rust-toolchain@$sha
+      uses: Swatinem/rust-cache@$sha
+      uses: actions/github-script@$sha
+      uses: crate-ci/typos@$sha
+      uses: actions/dependency-review-action@$sha
+      uses: actions/attest-build-provenance@$sha
+      uses: github/codeql-action/init@$sha
+      uses: github/codeql-action/analyze@$sha
+        tool: cargo-nextest@0.9.154
+        tool: sccache@0.21.0
+        tool: mold@3.0.0
+        sudo apt-get install -y -qq lld
+EOF
+cat >"$pins/rust-checks/action.yml" <<'EOF'
+        sudo apt-get install -y -qq lld
+EOF
+{
+  echo 'ACTIONLINT_VERSION: 1.7.12'
+  printf 'ACTIONLINT_SHA256: %064d\n' 0
+} >"$pins/actionlint/action.yml"
+bash "$here/pin-guard.sh" "$pins" >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "pin guard fixture"; }
+pin_case() { # name mutation-command...
+  local name=$1; shift
+  rm -rf "$tmp/pins-case"
+  cp -R "$pins" "$tmp/pins-case"
+  "$@"
+  if bash "$here/pin-guard.sh" "$tmp/pins-case" >/dev/null 2>&1; then
+    fail "pin guard accepted: $name"
+  fi
+}
+pin_case "rust-cache pin vanished" \
+  sed -i '/Swatinem\/rust-cache/d' "$tmp/pins-case/setup-rust/action.yml"
+pin_case "second sccache value" \
+  bash -c "echo '        tool: sccache@9.9.9' >>'$tmp/pins-case/rust-checks/action.yml'"
+pin_case "script pin apart from action pin" \
+  sed -i 's/^machete_version=.*/machete_version=0.0.1/' \
+    "$tmp/pins-case/freshness/freshness.sh"
+pin_case "outdated pin vanished" \
+  sed -i '/^outdated_version=/d' "$tmp/pins-case/freshness/freshness.sh"
+pin_case "apt install outside lld exemption" \
+  bash -c "echo '        sudo apt-get install -y -qq gcc' >>'$tmp/pins-case/rust-checks/action.yml'"
+pin_case "lld line vanished" \
+  sed -i '/apt-get install/d' "$tmp/pins-case/rust-checks/action.yml"
+pin_case "codeql pair split" \
+  sed -i "s|codeql-action/analyze@$sha|codeql-action/analyze@$(printf '%040d' 1)|" \
+    "$tmp/pins-case/setup-rust/action.yml"
+echo "setup-rust pin-guard tests passed"
 echo "setup-rust tests passed"

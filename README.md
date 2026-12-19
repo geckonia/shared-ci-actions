@@ -475,8 +475,10 @@ Linux legs with that linker through `RUSTFLAGS`, which
 replaces `.cargo/config.toml` rustflags for the job;
 `nextest: "true"` installs pinned cargo-nextest. The
 `cache-hit` and `shared-key` outputs and the step summary name
-the cache result. A job that runs the shared check set uses
-`rust-checks`, which carries the same toolchain, cache,
+the cache result; on a tag ref the summary names the cache
+skip and `cache-hit` is empty. A job that runs the shared
+check set uses `rust-checks`, which carries the same
+toolchain, cache,
 sccache, and linker inputs; a job uses one of the two, not
 both cache steps.
 
@@ -506,12 +508,15 @@ saved only from `main` and saved on failure, with the
 `cache-hit` output and step summary naming the result. Cache
 off sets `CARGO_INCREMENTAL=0` for the job. `sccache`,
 `linker`, and `test-runner: nextest` carry the `setup-rust`
-options; `timings: "true"` passes `--timings` to the compiling
-legs and each leg logs its duration. `assets-gen-bin` folds an
-assets-drift leg into this job after the checks, reusing the
-generator build; the standalone `assets-drift` action keeps
-its own job shape. Toolchain, components, and cache booleans validate
-before the installer runs. Pass a `read-rust-version` output
+options; `timings: "true"` passes `--timings` to every
+compiling leg whose cargo command accepts it (fmt and package
+reject it) and each leg logs its duration. On a tag ref the
+cache summary names the skip and `cache-hit` is empty.
+`assets-gen-bin` folds an assets-drift leg into this job
+after the checks, reusing the generator build; the standalone
+`assets-drift` action keeps its own job shape. Toolchain,
+components, and cache booleans validate before the installer
+runs. Pass a `read-rust-version` output
 as `toolchain` for the manifest-derived and MSRV legs; that
 step and any `RUSTUP_TOOLCHAIN` job environment stay in the
 calling workflow. Per-check argument inputs carry the
@@ -944,7 +949,7 @@ per-asset checksums, and `SHA256SUMS` included:
 | `dependency-review` | `allow-dependencies-licenses` | empty | Package URLs exempt from the license check. |
 | `dependency-review` | `config-file` | empty | Dependency review config file in the consuming repository. |
 | `assets-drift` | `toolchain` / `components` | empty / empty | Toolchain to install and assert; empty leaves installation to the caller. |
-| `assets-drift` | `cache` / `cache-shared-key` | `true` / `rust` | Shared cargo cache generation for the generator feature scope. |
+| `assets-drift` | `cache` / `cache-workspaces` / `cache-shared-key` | `true` / `. -> target` / `rust` | Shared cargo cache generation for the generator feature scope; empty `features` shares the default generation. Tag refs neither restore nor save. |
 | `assets-drift` | `gen-bin` | required | Generator binary name. |
 | `assets-drift` | `package` | empty | Cargo package holding the generator binary. |
 | `assets-drift` | `features` | `gen` | Cargo features for the generator build. Empty builds without `--features`. |
@@ -991,7 +996,7 @@ per-asset checksums, and `SHA256SUMS` included:
 | `rust-checks` | `checks` | `fmt,clippy,test` | Checks to run, fixed order. Unknown, empty, or repeated checks fail. |
 | `rust-checks` | `toolchain` / `components` | empty / empty | Toolchain to install and assert; empty leaves installation to the caller. |
 | `rust-checks` | `cache` / `cache-workspaces` / `cache-prefix-key` / `cache-shared-key` / `cache-on-failure` / `cache-save-if-main` / `cache-targets` | `true` / `. -> target` / empty / `rust` / `true` / `true` / `true` | Shared rust-cache generation; the feature scope from the check arguments joins the key. Tag refs neither restore nor save. |
-| `rust-checks` | `sccache` / `linker` / `test-runner` / `timings` | `false` / `none` / `cargo` / `false` | sccache backend; `mold` or `lld` on Linux; `nextest` test leg; `--timings` on compiling legs. |
+| `rust-checks` | `sccache` / `linker` / `test-runner` / `timings` | `false` / `none` / `cargo` / `false` | sccache backend; `mold` or `lld` on Linux; `nextest` test leg; `--timings` on every compiling leg whose cargo command accepts it. |
 | `rust-checks` | `assets-gen-bin` / `assets-package` / `assets-features` / `assets-dirs` / `assets-mode` / `assets-output-dir` | empty / empty / `gen` / `man completions` / `output-dir` / empty | Assets-drift leg in this job; empty `assets-gen-bin` skips it and set-but-ungated assets inputs fail. |
 | `rust-checks` | `fmt-args` / `clippy-args` / `check-args` / `doc-args` / `test-args` / `doctest-args` / `bench-args` / `package-args` | workspace defaults | Per-check cargo arguments carrying repository scope and features. |
 | `rust-checks` | `extra-clippy-args` / `extra-check-args` / `extra-doc-args` | empty | Second scoped run; empty skips it. |

@@ -61,8 +61,10 @@ typos
 ```
 
 CI runs the same checks, the attest-build-provenance
-pin-pair guard, the setup-rust pin guard (one value per
-repeated toolchain, cache, installer, and prebuilt-tool pin),
+pin-pair guard, the setup-rust pin guard (one value and
+existence per repeated toolchain, cache, installer, and
+prebuilt-tool pin, script pins against action pins, and the
+lld apt exemption shape),
 the release suites on macOS bash 3.2, plus
 fixture runs of the local
 `lockfile-crates`, `narration-check`, `read-rust-version`,

@@ -603,4 +603,39 @@ if (cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
   fail "generated symlink asset directory accepted"
 fi
 
+# Validate: empty features shares the default generation, the
+# gen default is unset-only, and cache-workspaces reaches the
+# validator (whitespace, or set with cache off, fails).
+gen_fragment=$(CACHE_KEY_FEATURES=gen \
+  python3 "$script_dir/../setup-rust/cache-key.py")
+: > "$tmp/out"
+ACTION_PATH="$script_dir" ASSETS_FEATURES='' \
+  GITHUB_OUTPUT="$tmp/out" GITHUB_ENV="$tmp/env" \
+  bash "$script_dir/validate.sh" > /dev/null 2>&1 \
+  || fail "validate empty features"
+grep -qx 'shared-key=rust-default' "$tmp/out" \
+  || fail "validate empty features fragment: $(cat "$tmp/out")"
+: > "$tmp/out"
+ACTION_PATH="$script_dir" \
+  GITHUB_OUTPUT="$tmp/out" GITHUB_ENV="$tmp/env" \
+  bash "$script_dir/validate.sh" > /dev/null 2>&1 \
+  || fail "validate unset features"
+grep -qx "shared-key=rust-$gen_fragment" "$tmp/out" \
+  || fail "validate unset features fragment: $(cat "$tmp/out")"
+ACTION_PATH="$script_dir" CACHE_WORKSPACES='   ' \
+  bash "$script_dir/validate.sh" > /dev/null 2>&1 \
+  && fail "validate whitespace cache-workspaces accepted"
+ACTION_PATH="$script_dir" CACHE=false \
+  CACHE_WORKSPACES='fixture -> target' \
+  bash "$script_dir/validate.sh" > /dev/null 2>&1 \
+  && fail "validate cache-workspaces with cache off accepted"
+ACTION_PATH="$script_dir" CACHE=false \
+  GITHUB_OUTPUT="$tmp/out" GITHUB_ENV="$tmp/env" \
+  bash "$script_dir/validate.sh" > /dev/null 2>&1 \
+  || fail "validate cache off defaults"
+# shellcheck disable=SC2016
+grep -q 'CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}' \
+  "$script_dir/action.yml" \
+  || fail "cache-workspaces not forwarded to validator"
+
 echo "assets-drift tests passed"

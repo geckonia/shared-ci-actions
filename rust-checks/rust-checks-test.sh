@@ -100,14 +100,57 @@ diff "$tmp/expected" "$tmp/cargo.log" || fail "nextest argv"
 (export TEST_RUNNER=bogus; run test) >/dev/null 2>&1 \
   && fail "bogus test-runner accepted"
 
-# --timings lands in cargo position, before the -- separator.
+# --timings lands in cargo position, before the -- separator,
+# on every leg whose cargo command accepts it; fmt and package
+# reject it and stay without.
 : >"$tmp/cargo.log"
-TIMINGS=true run clippy,check,test >/dev/null 2>&1 || fail "timings run"
+TIMINGS=true EXTRA_CLIPPY_ARGS='-p tool --features gen --locked -- -D warnings' \
+  EXTRA_CHECK_ARGS='-p tool --features gen --locked' \
+  EXTRA_DOC_ARGS='-p tool --no-deps --locked' \
+  GEN_BIN=tool-gen EXTRA_TEST_ARGS='--lib http' \
+  run fmt,clippy,check,doc,test,doctest,bench,package \
+  >/dev/null 2>&1 || fail "timings run"
 printf '%s\n' \
-  "clippy --workspace --all-targets --locked -- -D warnings" \
+  "fmt --all -- --check" \
+  "clippy --workspace --all-targets --locked --timings -- -D warnings" \
+  "clippy -p tool --features gen --locked --timings -- -D warnings" \
   "check --workspace --all-targets --locked --timings" \
-  "test --workspace --all-targets --locked --timings" >"$tmp/expected"
+  "check -p tool --features gen --locked --timings" \
+  "doc --workspace --no-deps --document-private-items --locked --timings" \
+  "doc -p tool --no-deps --locked --timings" \
+  "test --workspace --all-targets --locked --timings" \
+  "test --locked --features gen --timings --bin tool-gen" \
+  "test --locked --lib http --timings" \
+  "test --workspace --doc --locked --timings" \
+  "bench --workspace --locked --no-run --timings" \
+  "package --workspace --locked" >"$tmp/expected"
 diff "$tmp/expected" "$tmp/cargo.log" || fail "timings argv"
+
+# A trailing or leading bare -- is the separator token: timings
+# inserts before it, never duplicates the argument list. A
+# --timings after the separator is a libtest argument and does
+# not stand in for the cargo flag; one already in cargo
+# position is not duplicated.
+: >"$tmp/cargo.log"
+(export TIMINGS=true TEST_ARGS='--workspace --'; run test) \
+  >"$tmp/log" 2>&1 || fail "timings trailing separator run"
+grep -qx 'test --workspace --timings --' "$tmp/cargo.log" \
+  || fail "timings trailing separator argv: $(cat "$tmp/cargo.log")"
+: >"$tmp/cargo.log"
+(export TIMINGS=true TEST_ARGS='--'; run test) \
+  >"$tmp/log" 2>&1 || fail "timings bare separator run"
+grep -qx 'test --timings --' "$tmp/cargo.log" \
+  || fail "timings bare separator argv: $(cat "$tmp/cargo.log")"
+: >"$tmp/cargo.log"
+(export TIMINGS=true TEST_ARGS='--workspace -- --timings'; run test) \
+  >"$tmp/log" 2>&1 || fail "timings libtest argument run"
+grep -qx 'test --workspace --timings -- --timings' "$tmp/cargo.log" \
+  || fail "timings libtest argument argv: $(cat "$tmp/cargo.log")"
+: >"$tmp/cargo.log"
+(export TIMINGS=true TEST_ARGS='--workspace --timings -- --test-threads=1'
+  run test) >"$tmp/log" 2>&1 || fail "timings already present run"
+grep -qx 'test --workspace --timings -- --test-threads=1' "$tmp/cargo.log" \
+  || fail "timings duplicated: $(cat "$tmp/cargo.log")"
 echo "rust-checks nextest/timings tests passed"
 
 # Validate delegates cache defaults and the feature fragment.
@@ -121,4 +164,41 @@ ACTION_PATH="$here" TEST_RUNNER=bogus bash "$here/validate.sh" \
   >/dev/null 2>&1 && fail "validate bogus test-runner accepted"
 ACTION_PATH="$here" ASSETS_PACKAGE=geectl bash "$here/validate.sh" \
   >/dev/null 2>&1 && fail "validate ungated assets accepted"
+
+# Every compiling leg joins the fragment: a gen scope sitting
+# only in one leg fragments as gen, never as the default.
+gen_fragment=$(CACHE_KEY_FEATURES=gen python3 "$here/../setup-rust/cache-key.py")
+for leg in EXTRA_CHECK_ARGS DOC_ARGS EXTRA_DOC_ARGS DOCTEST_ARGS \
+           BENCH_ARGS PACKAGE_ARGS EXTRA_TEST_ARGS; do
+  : >"$tmp/out"
+  env ACTION_PATH="$here" "$leg=--features gen" \
+    GITHUB_OUTPUT="$tmp/out" GITHUB_ENV="$tmp/env" \
+    bash "$here/validate.sh" >/dev/null 2>&1 \
+    || fail "validate $leg leg"
+  grep -qx "shared-key=rust-$gen_fragment" "$tmp/out" \
+    || fail "validate $leg scope not in fragment: $(cat "$tmp/out")"
+done
+# Bench release profile names its scope too.
+: >"$tmp/out"
+ACTION_PATH="$here" BENCH_ARGS='--workspace --release --locked' \
+  GITHUB_OUTPUT="$tmp/out" GITHUB_ENV="$tmp/env" \
+  bash "$here/validate.sh" >/dev/null 2>&1 || fail "validate bench release"
+grep -qx 'shared-key=rust-default' "$tmp/out" \
+  && fail "validate bench release scope not in fragment"
+# Empty assets features builds without --features and shares
+# the default generation; the gen default is unset-only.
+: >"$tmp/out"
+ACTION_PATH="$here" ASSETS_GEN_BIN=tool-gen ASSETS_FEATURES='' \
+  GITHUB_OUTPUT="$tmp/out" GITHUB_ENV="$tmp/env" \
+  bash "$here/validate.sh" >/dev/null 2>&1 \
+  || fail "validate empty assets features"
+grep -qx 'shared-key=rust-default' "$tmp/out" \
+  || fail "validate empty assets features fragment: $(cat "$tmp/out")"
+# The action forwards every leg argument to the validator.
+for var in CLIPPY_ARGS EXTRA_CLIPPY_ARGS CHECK_ARGS EXTRA_CHECK_ARGS \
+           DOC_ARGS EXTRA_DOC_ARGS TEST_ARGS DOCTEST_ARGS BENCH_ARGS \
+           PACKAGE_ARGS EXTRA_TEST_ARGS; do
+  grep -q "^        $var:" "$here/action.yml" \
+    || fail "validate env does not forward $var"
+done
 echo "rust-checks validate tests passed"
