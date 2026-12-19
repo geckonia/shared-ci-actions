@@ -18,11 +18,6 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 100
   - package-ecosystem: "github-actions"
-    directory: "/typos"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 100
-  - package-ecosystem: "github-actions"
     directory: "/lockfile-crates"
     schedule:
       interval: "weekly"
@@ -46,11 +41,6 @@ updates:
       codeql:
         patterns:
           - "github/codeql-action/*"
-  - package-ecosystem: "github-actions"
-    directory: "/dependency-review"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 100
   - package-ecosystem: "github-actions"
     directory: "/debug-rerun"
     schedule:
@@ -103,3 +93,24 @@ updates:
         group-by: dependency-name
         patterns:
           - "actions/github-script"
+  # The typos and dependency-review pins repeat in the lint
+  # action and move with their home actions; the CI pin guard
+  # holds each pin to one value.
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/lint"
+      - "/docker-build"
+      - "/typos"
+      - "/dependency-review"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+    groups:
+      typos:
+        group-by: dependency-name
+        patterns:
+          - "crate-ci/typos"
+      dependency-review:
+        group-by: dependency-name
+        patterns:
+          - "actions/dependency-review-action"

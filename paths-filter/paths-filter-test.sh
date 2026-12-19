@@ -25,20 +25,20 @@ printf 'more\n' >> README.md
 printf 'guide\n' > docs/guide.md
 git add -A; git commit -q -m docs
 out=$(classify)
-printf '%s\n' "$out" | grep -qx 'docs-only=true' || fail "docs diff: $out"
-printf '%s\n' "$out" | grep -qx 'code=false' || fail "docs code: $out"
-printf '%s\n' "$out" | grep -qx 'changed-count=2' || fail "docs count: $out"
+grep -qx 'docs-only=true' <<< \"$out\" || fail "docs diff: $out"
+grep -qx 'code=false' <<< \"$out\" || fail "docs code: $out"
+grep -qx 'changed-count=2' <<< \"$out\" || fail "docs count: $out"
 
 printf 'name: ci\n' > .github/workflows/ci.yml
 git add -A; git commit -q -m workflow
 out=$(classify)
-printf '%s\n' "$out" | grep -qx 'code=true' || fail "workflow is code: $out"
+grep -qx 'code=true' <<< \"$out\" || fail "workflow is code: $out"
 
 git rm -q .github/workflows/ci.yml
 printf 'fn main() { println!("x"); }\n' > src/main.rs
 git add -A; git commit -q -m code
 out=$(classify)
-printf '%s\n' "$out" | grep -qx 'docs-only=false' || fail "code diff: $out"
+grep -qx 'docs-only=false' <<< \"$out\" || fail "code diff: $out"
 
 # A custom pattern set replaces the default set.
 : > "$tmp/out"
