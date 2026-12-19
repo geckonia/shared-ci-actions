@@ -24,6 +24,7 @@ Exit 0 when the command builds, 1 when it recognizably does not,
 
 import fnmatch
 import os
+import shlex
 import re
 import sys
 
@@ -68,6 +69,22 @@ UNKNOWN_STATUS = {
     "cat", "head", "tail", "ls", "grep", "egrep", "fgrep", "find",
     "jq", "wc", "stat", "file", "du", "df", "ps", "kill", "wait",
     "jobs", "fg", "bg", "read", "getopts", "type", "hash",
+}
+# No-op commands whose stdout is known empty. Other no-op
+# commands print a value the check does not know: uname, pwd,
+# date, and their kin resolve to an unknown value, so a branch
+# on their output can run.
+SILENT = {
+    ":", "true", "false", "cd", "export", "readonly", "unset",
+    "shift", "read", "mapfile", "readarray", "wait", "fg", "bg",
+    "kill", "test", "[", "let", "exit", "return", "break",
+    "continue", "getopts", "sleep",
+}
+# Reserved words in command position are a syntax error, not an
+# unrecognized command.
+RESERVED = {
+    "done", "fi", "esac", "then", "else", "do", "elif", "}",
+    "in", "]]", "[[",
 }
 GIT_NO_OP = {
     "status", "log", "diff", "show", "rev-parse", "branch",
@@ -167,6 +184,10 @@ class Lexer:
                 self.tokens.append(Token("newline", "\n"))
                 self.read_heredoc_bodies()
             elif self.text.startswith("((", self.pos):
+                self.read_word()
+            elif self.text.startswith(("<(", ">("), self.pos):
+                # A standalone process substitution is a word:
+                # bash <(cmd), done < <(cmd), make > >(cmd).
                 self.read_word()
             elif char in ";|&()<>":
                 self.read_operator()
@@ -403,7 +424,7 @@ class Checker:
         self.arrays = {}     # name -> list of literal or None
         self.functions = {}  # name -> token slice
         self.aliases = set()
-        self.positional = []
+        self.positional = None  # None: unknown
         self.errexit = False
         self.dead = 0        # >0: parse only, nothing runs
         self.depth = 0
@@ -450,7 +471,7 @@ class Checker:
                                stop_ops):
             token = tokens[index]
             if token.kind == "op" and token.value in (
-                    "&&", "||", "|", ";;", ";&", ";;&", ")", "("):
+                    "&&", "||", "|", ";;", ";&", ";;&", ")"):
                 raise CheckError(f"unexpected {token.value}")
             if dead_rest:
                 self.dead += 1
@@ -483,6 +504,14 @@ class Checker:
                                                 "||", "|"):
                     raise CheckError(
                         f"unexpected {following.value}")
+            elif separator is not None \
+                    and separator.kind != "newline" \
+                    and not self.at_stop(tokens, index,
+                                         stop_words, stop_ops):
+                # Two commands with no separator between them,
+                # as in true (make), are malformed.
+                raise CheckError(
+                    f"unexpected {separator.value}")
             index = self.skip_separators(tokens, index)
         return Result(builds, status, output), index
 
@@ -549,6 +578,8 @@ class Checker:
             return self.parse_subshell(tokens, index)
         if token.kind == "word":
             word = token.value
+            if word in RESERVED:
+                raise CheckError(f"unexpected {word}")
             compound = {
                 "if": self.parse_if,
                 "while": self.parse_while,
@@ -905,16 +936,23 @@ class Checker:
                     or token.value != ")":
                 raise CheckError("expected ) after case pattern")
             index += 1
-            runs = not matched and (
-                subject is None
-                or any(
-                    fnmatch.fnmatchcase(
-                        subject,
-                        self.resolve_word(pattern)[0] or "\0")
-                    for pattern in patterns
-                )
+            resolved_patterns = [
+                self.resolve_word(pattern)[0]
+                for pattern in patterns
+            ] if not self.dead else []
+            known_match = subject is not None and any(
+                pattern is not None
+                and fnmatch.fnmatchcase(subject, pattern)
+                for pattern in resolved_patterns
             )
-            if subject is not None and runs:
+            # An unknown subject or pattern makes the branch
+            # possible; only a known match closes later ones.
+            runs = not matched and (
+                subject is None or known_match
+                or any(pattern is None
+                       for pattern in resolved_patterns)
+            )
+            if known_match:
                 matched = True
             if not runs:
                 self.dead += 1
@@ -1006,7 +1044,9 @@ class Checker:
             raise CheckError("nesting is too deep")
         saved = (dict(self.env),
                  {k: list(v) for k, v in self.arrays.items()},
-                 self.errexit, list(self.positional))
+                 self.errexit,
+                 list(self.positional)
+                 if self.positional is not None else None)
         try:
             tokens = Lexer(script).run()
             result, index = self.parse_list(tokens, 0)
@@ -1163,15 +1203,20 @@ class Checker:
             position = int(name)
             if position == 0:
                 return "bash"
+            if self.positional is None:
+                return None
             if position <= len(self.positional):
                 return self.positional[position - 1]
             return ""
         if name in ("@", "*"):
-            if all(value is not None
-                   for value in self.positional):
+            if self.positional is not None and all(
+                    value is not None
+                    for value in self.positional):
                 return " ".join(self.positional)
             return None
         if name == "#":
+            if self.positional is None:
+                return None
             return str(len(self.positional))
         if name in ("?", "$", "!", "-", "_"):
             return None
@@ -1182,7 +1227,7 @@ class Checker:
         if inner.startswith("#") and NAME.match(inner[1:]):
             value = self.env.get(inner[1:])
             return (str(len(value)) if value is not None
-                    else "0"), False
+                    else None), False
         match = re.match(
             r"^([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!_-])"
             r"(?:\[([^\]]*)\])?(.*)$", inner, re.S)
@@ -1440,10 +1485,15 @@ class Checker:
             return Result(False,
                           None if value is None else value != 0)
         if raw_name.startswith("[["):
-            return Result(False,
-                          self.eval_test(raw_name[2:-2].split()))
+            resolved, sub = self.resolve_args(
+                raw_name[2:-2].split())
+            return Result(sub, self.eval_test(resolved))
         name, name_builds = self.resolve_word(raw_name)
         if name is None:
+            if raw_name.startswith(("<(", ">(")):
+                # The substitution runs; its path is not a
+                # command that builds on its own.
+                return Result(name_builds, None)
             return Result(True, None)
         if name == "" or any(char.isspace() for char in name):
             # An empty or space-bearing name runs no command.
@@ -1484,6 +1534,8 @@ class Checker:
                 "perl", "ruby", "node"):
             return self.classify_interpreter(name, args, stdin,
                                              name_builds)
+        if name == "find":
+            return self.classify_find(args, name_builds)
         if name in NO_OP:
             return self.classify_no_op(name, args, stdin,
                                        name_builds)
@@ -1509,6 +1561,8 @@ class Checker:
         while index < len(args):
             arg = resolved[index]
             if arg is None:
+                if args[index].startswith("<("):
+                    break
                 return Result(True, None)
             if arg == "--":
                 index += 1
@@ -1523,10 +1577,15 @@ class Checker:
                         return Result(True, None)
                     saved = self.errexit
                     self.errexit = errexit or "e" in letters
+                    saved_positional = self.positional
+                    # Words after the script: the first names
+                    # $0, the rest are $1 and on.
+                    self.positional = resolved[index + 3:]
                     try:
                         result = self.eval_script(script)
                     finally:
                         self.errexit = saved
+                        self.positional = saved_positional
                     return Result(builds or result.builds,
                                   result.status, result.output)
                 if "e" in letters:
@@ -1619,14 +1678,8 @@ class Checker:
         builds = builds or sub
         rest = args
         if name == "env":
-            index = self.skip_options(
-                args, resolved, {"u", "unset", "C", "chdir"})
-            while index < len(args) and resolved[index] \
-                    and ASSIGN.match(resolved[index]):
-                index += 1
-            rest = args[index:]
-            if not rest:
-                return Result(builds, True)
+            return self.classify_env(args, resolved, stdin,
+                                     builds)
         elif name == "command":
             if any(arg in ("-v", "-V") for arg in resolved):
                 return Result(builds, None)
@@ -1707,6 +1760,62 @@ class Checker:
         return Result(builds or result.builds, result.status,
                       result.output, result.bare_shell)
 
+    def classify_env(self, args, resolved, stdin, builds):
+        index = 0
+        while index < len(args):
+            arg = resolved[index]
+            if arg is None:
+                return Result(True, None)
+            split = None
+            if arg in ("-S", "--split-string"):
+                if index + 1 >= len(args):
+                    return Result(builds, None)
+                split = resolved[index + 1]
+                index += 2
+            elif arg.startswith("--split-string="):
+                split = arg.split("=", 1)[1]
+                index += 1
+            elif arg.startswith("-") and not arg.startswith("--") \
+                    and "S" in arg[1:]:
+                attached = arg.split("S", 1)[1]
+                if attached:
+                    split = attached
+                    index += 1
+                elif index + 1 < len(args):
+                    split = resolved[index + 1]
+                    index += 2
+                else:
+                    return Result(builds, None)
+            if split is not None:
+                try:
+                    words = shlex.split(split)
+                except ValueError:
+                    return Result(True, None)
+                # The split words are env arguments, ahead of
+                # the words after the -S value.
+                rest = words + args[index:]
+                rest_resolved, sub = self.resolve_args(rest)
+                return self.classify_env(
+                    rest, rest_resolved, stdin, builds or sub)
+            if arg == "--":
+                index += 1
+                break
+            if arg.startswith("-") and arg != "-":
+                index = self.skip_options(
+                    args[index:], resolved[index:],
+                    {"u", "unset", "C", "chdir"}) + index
+                break
+            break
+        while index < len(args) and resolved[index] \
+                and ASSIGN.match(resolved[index]):
+            index += 1
+        rest = args[index:]
+        if not rest:
+            return Result(builds, True)
+        result = self.classify(rest, stdin)
+        return Result(builds or result.builds, result.status,
+                      result.output, result.bare_shell)
+
     def classify_interpreter(self, name, args, stdin, builds):
         resolved, sub = self.resolve_args(args)
         builds = builds or sub
@@ -1735,16 +1844,39 @@ class Checker:
             return Result(builds, True)
         return Result(True, None)
 
+    def classify_find(self, args, builds):
+        resolved, sub = self.resolve_args(args)
+        builds = builds or sub
+        index = 0
+        while index < len(args):
+            arg = resolved[index]
+            if arg == "-delete":
+                # Deleting is not a read-only inspection.
+                return Result(True, None)
+            if arg in ("-exec", "-execdir", "-ok", "-okdir"):
+                command = []
+                index += 1
+                while index < len(args) and resolved[index] \
+                        not in (";", "+"):
+                    command.append(args[index])
+                    index += 1
+                if command:
+                    result = self.classify(command, None)
+                    builds = builds or result.builds
+            index += 1
+        return Result(builds, None)
+
     def classify_no_op(self, name, args, stdin, builds):
         resolved, sub = self.resolve_args(args)
         builds = builds or sub
         status = None if name in UNKNOWN_STATUS else True
-        output = None if name in UNKNOWN_STATUS else ""
+        output = "" if name in SILENT else None
         if name == "false":
             status = False
         elif name == "echo":
             words = [arg for arg in resolved
                      if arg not in ("-n", "-e", "-E")]
+            output = None
             if all(word is not None for word in words):
                 newline = "" if "-n" in resolved else "\n"
                 output = " ".join(words) + newline

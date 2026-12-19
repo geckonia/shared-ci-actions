@@ -8,7 +8,10 @@ Cargo workspace discovery: the same manifest when it holds a
 [workspace] table, the package.workspace root when the package
 names one, or an ancestor workspace root that lists the package
 as a member, by members entry or by a path dependency inside
-the workspace root. An ancestor workspace that does not list
+the workspace root. Exclude entries are literal paths, not
+globs: an entry naming the package or a parent of it excludes
+it, and a glob-shaped entry excludes nothing. An ancestor
+workspace that does not list
 the package is not its workspace, an excluded package keeps
 searching above it, and a ** in a members or exclude pattern
 is the error Cargo reports, not a recursive glob. Both values
@@ -117,7 +120,7 @@ def normalize_pattern(pattern):
 
 
 def pattern_matches(pattern, relative):
-    """Match a members or exclude glob against a relative path.
+    """Match a members glob against a relative path.
 
     A * component matches within one path component, as in Cargo
     members globs. A ** in a pattern is rejected before
@@ -255,16 +258,16 @@ def member_status(root_dir, root_data, member_dir):
             normalize_pattern(pattern) == relative
         ):
             return "member"
-    # An exclude entry naming a parent of the package excludes
-    # the package: the glob under it expands to nothing.
-    prefixes = [
+    # An exclude entry naming the package or a parent of it
+    # excludes the package: the glob under it expands to
+    # nothing. Entries are literal paths, not globs, so a
+    # glob-shaped entry matches no prefix.
+    prefixes = {
         "/".join(relative.split("/")[:index])
         for index in range(1, len(relative.split("/")) + 1)
-    ]
+    }
     excluded = any(
-        pattern_matches(pattern, prefix)
-        for pattern in exclude
-        for prefix in prefixes
+        normalize_pattern(entry) in prefixes for entry in exclude
     )
     if excluded:
         return "excluded"

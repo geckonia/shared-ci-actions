@@ -68,7 +68,8 @@ shared repository has no Cargo project for them to check.
   `dependency-review` config file, an invalid `typos` `isolated`
   value or missing config file, an invalid `assets-drift` generator, package, feature,
   mode, or asset directory, a symlinked, overlapping, or
-  `.git` asset directory, dirty asset directories, an
+  `.git`- or `target`-component asset directory, dirty asset
+  directories, an
   unreadable entry outside the asset directories, an
   `output-dir` overlapping a committed asset directory or
   holding an entry outside the asset directory base names,

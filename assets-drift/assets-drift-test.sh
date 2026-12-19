@@ -521,6 +521,62 @@ for mode in output-dir in-place; do
   fi
 done
 
+# An asset directory with a target component fails before any
+# cargo call in both modes, nested or trailing: the snapshot
+# exempts target directories, so assets under one could change
+# uncompared.
+repo="$tmp/repo-target-assets"
+make_repo "$repo"
+mkdir -p "$repo/crates/target/man" "$repo/crates/man/target"
+for dirs in "crates/target/man" "crates/target" \
+    "crates/man/target" "target"; do
+  for mode in output-dir in-place; do
+    : > "$CARGO_LOG"
+    if (cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+        INPUT_MODE="$mode" INPUT_ASSET_DIRS="$dirs" \
+        bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+      fail "target-component asset-dirs accepted: $dirs ($mode)"
+    fi
+    [ ! -s "$CARGO_LOG" ] \
+      || fail "cargo called for target asset-dirs: $dirs ($mode)"
+  done
+done
+
+# A tracked file under a target directory is source, not build
+# output: the generator changing one fails in both modes, at
+# the top level and nested, even though untracked target output
+# passes above.
+for mode in output-dir in-place; do
+  repo="$tmp/repo-tracked-target-$mode"
+  make_repo "$repo"
+  mkdir -p "$repo/target" "$repo/sub/target"
+  printf 'keep\n' > "$repo/target/keep.txt"
+  printf 'keep\n' > "$repo/sub/target/keep.txt"
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m tracked-target
+  for tracked in target/keep.txt sub/target/keep.txt; do
+    if [ "$mode" = "in-place" ]; then
+      if (cd "$repo" && STUB_INPLACE_PARENT=crates/tool \
+          STUB_EVAL="printf 'changed\\n' > $tracked" \
+          INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+          INPUT_MODE=in-place \
+          INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+          bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+        fail "tracked $tracked change accepted in in-place mode"
+      fi
+    else
+      if (cd "$repo" && \
+          STUB_EVAL="printf 'changed\\n' > $tracked" \
+          INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+          INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+          bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+        fail "tracked $tracked change accepted in output-dir mode"
+      fi
+    fi
+    git -C "$repo" checkout -q -- "$tracked"
+  done
+done
+
 # Overlapping asset directories and spellings naming the working
 # directory itself fail before any cargo call.
 repo="$tmp/repo-overlap-assets"
