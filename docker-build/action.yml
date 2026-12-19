@@ -1,0 +1,91 @@
+---
+name: docker-build
+description: >-
+  Build a container image with buildx and the GitHub Actions
+  layer cache in mode=max, so layers restore across runs
+  instead of recompiling in the image build. The calling job
+  keeps its name, runner, timeout, and registry login.
+author: Tomáš Chvátal
+inputs:
+  context:
+    description: Build context directory.
+    required: false
+    default: .
+  file:
+    description: Dockerfile path. Empty uses <context>/Dockerfile.
+    required: false
+    default: ""
+  tags:
+    description: Image tags, one per line. Required with push.
+    required: false
+    default: ""
+  platforms:
+    description: Target platforms, comma separated. Empty builds for the runner.
+    required: false
+    default: ""
+  push:
+    description: Push the image after building. The caller logs in first.
+    required: false
+    default: "false"
+  build-args:
+    description: Build arguments, one KEY=value per line.
+    required: false
+    default: ""
+  target:
+    description: Build stage to build. Empty builds the final stage.
+    required: false
+    default: ""
+  cache-scope:
+    description: >-
+      Layer cache scope. One scope per image keeps generations
+      apart; jobs building one image share the scope.
+    required: false
+    default: docker
+  provenance:
+    description: Generate a provenance attestation for the image.
+    required: false
+    default: "false"
+outputs:
+  digest:
+    description: Image digest from the build.
+    value: ${{ steps.build.outputs.digest }}
+  imageid:
+    description: Image id from the build.
+    value: ${{ steps.build.outputs.imageid }}
+runs:
+  using: composite
+  steps:
+    - name: Validate docker-build inputs
+      shell: bash
+      env:
+        INPUT_PUSH: ${{ inputs.push }}
+        INPUT_TAGS: ${{ inputs.tags }}
+        INPUT_CACHE_SCOPE: ${{ inputs.cache-scope }}
+        INPUT_PLATFORMS: ${{ inputs.platforms }}
+        INPUT_CONTEXT: ${{ inputs.context }}
+        INPUT_FILE: ${{ inputs.file }}
+        INPUT_PROVENANCE: ${{ inputs.provenance }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
+        bash "$action_path/validate.sh"
+    - name: Set up buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - name: Build image
+      id: build
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.file }}
+        tags: ${{ inputs.tags }}
+        platforms: ${{ inputs.platforms }}
+        push: ${{ inputs.push }}
+        build-args: ${{ inputs.build-args }}
+        target: ${{ inputs.target }}
+        provenance: ${{ inputs.provenance }}
+        sbom: "false"
+        cache-from: type=gha,scope=${{ inputs.cache-scope }}
+        cache-to: type=gha,mode=max,scope=${{ inputs.cache-scope }}
+branding:
+  icon: package
+  color: blue
