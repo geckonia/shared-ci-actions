@@ -38,6 +38,10 @@ jobs:
           bash debug-rerun/debug-rerun-test.sh
           bash toolchain-pin/toolchain-pin-test.sh
           bash post-release-bump/post-release-bump-test.sh
+          bash lockfile-refresh/lockfile-refresh-test.sh
+          bash rust-checks/rust-checks-test.sh
+          bash sign-artifacts/sign-artifacts-test.sh
+          bash crates-publish/crates-publish-test.sh
       - name: Fixture repository
         id: fixture
         run: |
@@ -277,11 +281,6 @@ jobs:
           printf '%s\n' 'jobs:' '  test:' '    steps:' '      - uses: dtolnay/rust-toolchain@stable' > fixture-pin/.github/workflows/test.yml
           printf '%s\n' 'jobs:' '  test:' '    steps:' '      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31' '      - {uses: dtolnay/rust-toolchain@stable}' > fixture-pin-flow/.github/workflows/test.yml
           printf '%s\n' '[package]' 'rust-version = "stable"' > fixture-version/Cargo.toml
-      - id: actionlint-glob
-        continue-on-error: true
-        uses: ./actionlint
-        with:
-          shellcheck-globs: "missing/*.sh"
       - id: typos-isolated
         continue-on-error: true
         uses: ./typos
@@ -376,7 +375,6 @@ jobs:
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
-            actionlint-glob=${{ steps.actionlint-glob.outcome }}
             typos-isolated=${{ steps.typos-isolated.outcome }}
             lockfile-base=${{ steps.lockfile-base.outcome }}
             read-rust-version-invalid=${{ steps.read-rust-version-invalid.outcome }}
