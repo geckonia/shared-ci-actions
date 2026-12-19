@@ -502,6 +502,16 @@ signatures) stay out of `subject-path`.
           subject-path: dist/*.tar.gz
 ```
 
+A registry subject names the image and its digest instead:
+
+```yaml
+      - uses: geckonia/shared-ci-actions/attest-provenance@<full-commit-sha> # v1.4.0
+        with:
+          subject-name: ghcr.io/geckonia/tool
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: "true"
+```
+
 ### `crates-publish`
 
 Publishes crates to crates.io in the named dependency order. A

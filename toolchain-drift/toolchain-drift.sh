@@ -51,8 +51,15 @@ while IFS= read -r tag; do
   # part before a variant suffix (1.96.1-slim, channel 1.96.1
   # or 1.96).
   version=${tag%%-*}
+  # Minor channel (1.96) matches a patch tag (1.96.1); a
+  # four-part tag does not.
+  minor_match=0
+  case "$channel" in
+    *.*.*) ;;
+    *.*) [ "${version%.*}" = "$channel" ] && minor_match=1 ;;
+  esac
   if [ "$tag" != "$channel" ] && [ "$version" != "$channel" ] \
-      && [ "${version%.*}" != "$channel" ]; then
+      && [ "$minor_match" = 0 ]; then
     echo "::error::$dockerfile $image tag $tag drifts from $toolchain_file channel $channel" >&2
     status=1
   fi
