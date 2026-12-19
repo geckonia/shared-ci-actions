@@ -5,12 +5,13 @@ set -euo pipefail
 fail() { echo "::error::$*" >&2; exit 1; }
 [[ ${MUTANTS_VERSION:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version '${MUTANTS_VERSION:-}' is not X.Y.Z"
 [[ ${MUTANTS_SHARD:-} =~ ^[0-9]+$ ]] || fail "shard '${MUTANTS_SHARD:-}' is not a number"
-[[ ${MUTANTS_SHARDS:-} =~ ^[1-9][0-9]*$ ]] || fail "shards '${MUTANTS_SHARDS:-}' is not a positive number"
+[[ ${MUTANTS_SHARDS:-} =~ ^[0-9]+$ ]] || fail "shards '${MUTANTS_SHARDS:-}' is not a positive number"
 shard_num=$(printf '%s' "$MUTANTS_SHARD" | sed 's/^0*//'); shard_num=${shard_num:-0}
 shards_num=$(printf '%s' "$MUTANTS_SHARDS" | sed 's/^0*//'); shards_num=${shards_num:-0}
 [ "${#shard_num}" -le 9 ] && [ "${#shards_num}" -le 9 ] \
   || fail "shard/shards value too large"
 MUTANTS_SHARD=$shard_num; MUTANTS_SHARDS=$shards_num
+[ "$MUTANTS_SHARDS" -gt 0 ] || fail "shards is not a positive number"
 [ "$MUTANTS_SHARD" -lt "$MUTANTS_SHARDS" ] || fail "shard $MUTANTS_SHARD is outside 0-$((MUTANTS_SHARDS - 1))"
 cd "${WORKING_DIRECTORY:-.}"
 cargo install cargo-mutants --locked --version "$MUTANTS_VERSION"

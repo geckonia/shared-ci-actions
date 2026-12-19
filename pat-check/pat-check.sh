@@ -18,7 +18,7 @@ esac
 [[ $token =~ ^[A-Za-z0-9_.-]+$ ]] || fail "secrets.$token_name holds characters a PAT cannot contain"
 repository=${REPOSITORY_INPUT:-${GITHUB_REPOSITORY:-}}
 [ -n "$repository" ] || fail "repository is empty; cannot verify the token"
-[[ $repository =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] || fail "repository '$repository' is not owner/name"
+[[ $repository =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*/\.?[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] || fail "repository '$repository' is not owner/name"
 base=${BASE_INPUT:-${DEFAULT_BRANCH:-}}
 [ -n "$base" ] || fail "base is empty; cannot verify pull-requests write"
 git check-ref-format "refs/heads/$base" 2>/dev/null || fail "base '$base' is not a valid branch name"

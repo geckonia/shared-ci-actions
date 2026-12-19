@@ -42,7 +42,7 @@ bash pin-bump/pin-bump-test.sh
 bash toolchain-drift/toolchain-drift-test.sh
 bash cache-prune/cache-prune-test.sh
 bash mutants/mutants-test.sh
-bash dependabot-automerge/dependabot-automerge-test.sh
+bash dependabot-automerge/dependabot-automerge-test.sh, attest-provenance/attest-provenance-test.sh
 python3 -m unittest discover -s narration-check/tests
 python3 -m unittest discover -s read-rust-version
 python3 narration-check/scripts/check-narration-comments.py --self-test

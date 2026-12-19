@@ -12,7 +12,7 @@ retry_sleep=${PIN_BUMP_RETRY_SLEEP:-10}
 token=${PIN_TOKEN:-}
 token_name=${TOKEN_NAME:-PIN_BUMP_PAT}
 [ -n "${UPSTREAM:-}" ] || fail "upstream is empty"
-[[ $UPSTREAM =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] || fail "upstream '$UPSTREAM' is not owner/name"
+[[ $UPSTREAM =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*/\.?[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] || fail "upstream '$UPSTREAM' is not owner/name"
 [ -n "${CURRENT_COMMAND:-}" ] || fail "current-command is empty"
 [ -n "${UPDATE_COMMAND:-}" ] || fail "update-command is empty"
 branch=${BRANCH:-pin-bump}
@@ -74,9 +74,11 @@ case "$latest_bare" in
     # A prerelease latest never replaces a release pin of the
     # same or newer version.
     newest=$(printf '%s\n%s\n' "${current_bare%%-*}" "${latest_bare%%-*}" | sort -V | tail -1)
+    suffix_newest=$(printf '%s\n%s\n' "${current_bare#*-}" "${latest_bare#*-}" | sort -V | tail -1)
     if [ "$newest" != "${latest_bare%%-*}" ] \
         || { [ "${current_bare%%-*}" = "${latest_bare%%-*}" ] \
-             && [ "$current_bare" = "${current_bare%%-*}" ]; }; then
+             && { [ "$current_bare" = "${current_bare%%-*}" ] \
+                  || [ "$suffix_newest" != "${latest_bare#*-}" ]; }; }; then
       echo "current pin $current is ahead of latest tag $latest; no downgrade."
       out changed false; out pr ""
       exit 0

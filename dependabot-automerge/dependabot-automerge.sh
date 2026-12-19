@@ -14,9 +14,11 @@ disable_auto() {
   local state
   state=$(gh pr view "$PR_NUMBER" --repo "$repo" --json autoMergeRequest -q '.autoMergeRequest != null') \
     || fail "cannot read auto-merge state of PR #$PR_NUMBER"
-  if [ "$state" = "true" ]; then
-    gh pr merge --disable-auto "$PR_NUMBER" --repo "$repo"
-  fi
+  case "$state" in
+    true) gh pr merge --disable-auto "$PR_NUMBER" --repo "$repo" ;;
+    false) ;;
+    *) fail "unexpected auto-merge state '$state' for PR #$PR_NUMBER" ;;
+  esac
 }
 if [ "$MODE" = revoke ]; then
   disable_auto
@@ -30,7 +32,7 @@ ok=$(printf '%s' "${DEPS_JSON:-}" | jq -r --argjson excluded "$excluded_json" '
     and all(.dependencyName | type == "string" and test("\\S"))
     and all(.updateType == "version-update:semver-minor"
          or .updateType == "version-update:semver-patch")
-    and all(.dependencyName as $name | $excluded | index($name) | not)
+    and all((.dependencyName | gsub("^\\s+|\\s+$"; "")) as $name | $excluded | index($name) | not)
   then "true" else "false" end' 2>/dev/null || echo false)
 if [ "$ok" != true ]; then
   echo "dependency policy does not allow auto-merge; leaving manual"
