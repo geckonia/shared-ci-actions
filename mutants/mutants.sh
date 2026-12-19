@@ -13,17 +13,359 @@ shards_num=$(printf '%s' "$MUTANTS_SHARDS" | sed 's/^0*//'); shards_num=${shards
 MUTANTS_SHARD=$shard_num; MUTANTS_SHARDS=$shards_num
 [ "$MUTANTS_SHARDS" -gt 0 ] || fail "shards is not a positive number"
 [ "$MUTANTS_SHARD" -lt "$MUTANTS_SHARDS" ] || fail "shard $MUTANTS_SHARD is outside 0-$((MUTANTS_SHARDS - 1))"
+
+# Arguments split on whitespace by design: flags, not paths. The
+# shard, scope, output directory and project directory are this
+# action's own inputs; naming them in args would desync the list
+# counts and the summary from the run, so they are refused. The
+# remaining scope-selecting arguments also reach --list; run-only
+# ones do not.
+set -f
+# shellcheck disable=SC2206
+arg_tokens=(${MUTANTS_ARGS---no-shuffle})
+run_args=(); list_args=()
+skip_next=0; list_next=0
+for token in ${arg_tokens[@]+"${arg_tokens[@]}"}; do
+  run_args+=("$token")
+  if [ "$skip_next" -eq 1 ]; then skip_next=0; continue; fi
+  if [ "$list_next" -eq 1 ]; then
+    list_args+=("$token"); list_next=0; continue
+  fi
+  case "$token" in
+    --shard|--shard=*|--file|--file=*|--output|--output=*|\
+    --list|--list-files|--dir|--dir=*|--iterate|--check|\
+    --Zmutate-file|--Zmutate-file=*|--completions|--completions=*|\
+    --emit-schema|--emit-schema=*|--help|--version|--)
+      fail "args must not name $token; use the shard/shards/files/working-directory inputs" ;;
+    --config|--features|--re|--regex|--examine-re|--examine-regex|--exclude|\
+    --exclude-re|--exclude-regex|--in-diff|--package|--skip-calls|\
+    --skip-calls-defaults|--manifest-path|--profile|--error)
+      # Scope-selecting flags: the flag and its value reach --list.
+      list_args+=("$token"); list_next=1 ;;
+    --config=*|--features=*|--re=*|--regex=*|--examine-re=*|--examine-regex=*|\
+    --exclude=*|--exclude-re=*|--exclude-regex=*|--in-diff=*|\
+    --package=*|--skip-calls=*|--skip-calls-defaults=*|\
+    --manifest-path=*|--profile=*|--error=*|\
+    --no-config|--no-default-features|--all-features|--workspace)
+      list_args+=("$token") ;;
+    --cap-lints|--copy-target|--copy-vcs|--copy_git|--gitignore|\
+    --level|--baseline|--build-timeout-multiplier|--build-timeout|\
+    --cargo-arg|--jobs|--jobserver|\
+    --jobserver-tasks|--minimum-test-timeout|--timeout|\
+    --timeout-multiplier|--test-tool|\
+    --annotations|--colors|--line-col|--test-package|\
+    --test-workspace)
+      # Run-only flags: their values stay out of --list.
+      skip_next=1 ;;
+    --cap-lints=*|--copy-target=*|--copy-vcs=*|--copy_git=*|\
+    --gitignore=*|--level=*|--baseline=*|\
+    --build-timeout-multiplier=*|--build-timeout=*|--cargo-arg=*|\
+    --jobs=*|--jobserver=*|--jobserver-tasks=*|\
+    --minimum-test-timeout=*|--timeout=*|--timeout-multiplier=*|\
+    --test-tool=*|--annotations=*|\
+    --colors=*|--line-col=*|--test-package=*|--test-workspace=*|\
+    --in-place|--leak-dirs|--no-copy-target|--no-shuffle|--shuffle|--all-logs|\
+    --caught|--json|--no-times|--unviable|--diff)
+      # Run-only booleans and attached values.
+      ;;
+    --*)
+      # The flag table matches the pinned cargo-mutants; an
+      # unknown flag is refused rather than desyncing the list
+      # counts from the run. Bump version and table together.
+      fail "args flag $token is not in the pinned cargo-mutants flag table" ;;
+    -[!-]*)
+      # Combined shorts: booleans v/V, scope values F/e/E/D/p,
+      # run-only values L/C/j/t, refused f/o/d/h. A value short
+      # takes the rest of the token or the next token as its value.
+      rest=${token#-}
+      while [ -n "$rest" ]; do
+        char=${rest%"${rest#?}"}
+        rest=${rest#?}
+        case "$char" in
+          v|V) ;;
+          f|o|d|h)
+            fail "args must not name -$char; use the shard/shards/files/working-directory inputs" ;;
+          F|e|E|D|p)
+            if [ -n "$rest" ]; then
+              list_args+=("-$char$rest")
+            else
+              list_args+=("-$char"); list_next=1
+            fi
+            rest= ;;
+          L|C|j|t)
+            [ -n "$rest" ] || skip_next=1
+            rest= ;;
+          *)
+            fail "args flag -$char is not in the pinned cargo-mutants flag table" ;;
+        esac
+      done ;;
+    *)
+      fail "args token '$token' is not a flag or a flag value" ;;
+  esac
+done
+[ "$skip_next" -eq 0 ] && [ "$list_next" -eq 0 ] \
+  || fail "args ends with a flag missing its value"
+
 cd "${WORKING_DIRECTORY:-.}"
-cargo install cargo-mutants --locked --version "$MUTANTS_VERSION"
-file_args=()
+scope_files=(); scope_canonical=()
 while IFS= read -r path; do
   path=${path#"${path%%[![:space:]]*}"}; path=${path%"${path##*[![:space:]]}"}
   [ -n "$path" ] || continue
   [ -f "$path" ] || fail "scope file $path not found"
-  file_args+=(--file "$path")
+  canonical=$(python3 -c 'import os,sys; st=os.stat(sys.argv[1]); print(st.st_dev, st.st_ino)' "$path" 2>/dev/null) \
+    || canonical=$path
+  duplicate=0
+  for seen in ${scope_canonical[@]+"${scope_canonical[@]}"}; do
+    [ "$seen" = "$canonical" ] && duplicate=1
+  done
+  if [ "$duplicate" -eq 0 ]; then
+    scope_files+=("$path"); scope_canonical+=("$canonical")
+  fi
 done <<<"${MUTANTS_FILES:-}"
-set -f
-# Arguments split on whitespace by design: flags, not paths.
-# shellcheck disable=SC2086
-cargo mutants ${MUTANTS_ARGS---no-shuffle} \
-  --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" "${file_args[@]}"
+file_args=()
+for path in ${scope_files[@]+"${scope_files[@]}"}; do
+  file_args+=(--file "$path")
+done
+
+# Summary text accumulates in a file and flushes in the main
+# shell: a pipeline subshell would lose the write-failure flag.
+summary_tmp=$(mktemp)
+trap 'rm -f "$summary_tmp"' EXIT
+summary_failed=0
+summary() { cat >>"$summary_tmp"; }
+flush_summary() {
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -s "$summary_tmp" ]; then
+    if ! cat "$summary_tmp" >>"$GITHUB_STEP_SUMMARY"; then
+      [ "$summary_failed" -eq 1 ] \
+        || echo "::warning::cannot write the step summary" >&2
+      summary_failed=1
+    fi
+  fi
+  : >"$summary_tmp"
+}
+output_failed=0
+emit_outputs() {
+  [ -n "${GITHUB_OUTPUT:-}" ] || return 0
+  if ! printf '%s\n' "$@" >>"$GITHUB_OUTPUT"; then
+    [ "$output_failed" -eq 1 ] \
+      || echo "::warning::cannot write the action outputs" >&2
+    output_failed=1
+  fi
+}
+md_escape() {
+  local text=$1
+  text=${text//\\/\\\\}
+  text=${text//|/\\|}
+  text=${text//\`/\\\`}
+  printf '%s' "$text"
+}
+count() {
+  if [ -f "mutants.out/$1.txt" ]; then
+    awk 'END { print NR }' "mutants.out/$1.txt" 2>/dev/null || echo -1
+  elif [ -e "mutants.out/$1.txt" ] || [ -L "mutants.out/$1.txt" ]; then
+    echo -1
+  else
+    echo 0
+  fi
+}
+
+install_rc=0
+cargo install cargo-mutants --locked --version "$MUTANTS_VERSION" \
+  || install_rc=$?
+if [ "$install_rc" -ne 0 ]; then
+  echo '- cargo-mutants install failed; the shard did not run.' | summary
+  flush_summary
+  emit_outputs "result=tool-failed" "exit-code=1" \
+    "caught=0" "missed=0" "timeout=0" "unviable=0"
+  echo "::error::cargo-mutants install failed" >&2
+  exit 1
+fi
+
+# --list does not build. It opens the summary so the scope size is
+# visible beside the verdict; a list failure is a tool failure and
+# never borrows the survivor (2) or timeout (3) exit.
+list_failed=0
+if [ "${#scope_files[@]}" -gt 0 ]; then
+  {
+    echo '| file | mutants |'
+    echo '| --- | --- |'
+  } | summary
+  total=0
+  for path in ${scope_files[@]+"${scope_files[@]}"}; do
+    if listing=$(cargo mutants --list ${list_args[@]+"${list_args[@]}"} --file "$path"); then
+      n=$(printf '%s' "$listing" | awk 'END { print NR }')
+      [ -n "$listing" ] || n=0
+      total=$((total + n))
+      echo "| $(md_escape "$path") | $n |" | summary
+    else
+      list_failed=1
+      echo "| $(md_escape "$path") | list failed |" | summary
+    fi
+  done
+  if [ "$list_failed" -eq 0 ]; then
+    { echo "| total | $total |"; echo; } | summary
+  fi
+else
+  if listing=$(cargo mutants --list ${list_args[@]+"${list_args[@]}"}); then
+    total=$(printf '%s' "$listing" | awk 'END { print NR }')
+    [ -n "$listing" ] || total=0
+    { echo "total mutants: $total"; echo; } | summary
+  else
+    list_failed=1
+  fi
+fi
+flush_summary
+if [ "$list_failed" -eq 1 ]; then
+  echo '- cargo-mutants --list failed; the shard did not run.' | summary
+  flush_summary
+  emit_outputs "result=tool-failed" "exit-code=1" \
+    "caught=0" "missed=0" "timeout=0" "unviable=0"
+  echo "::error::cargo-mutants --list failed" >&2
+  exit 1
+fi
+
+# A stale mutants.out must not leak counts into this run.
+stale_removed=1
+if [ -L mutants.out ]; then
+  rm mutants.out || stale_removed=0
+elif [ -d mutants.out ]; then
+  rm -rf mutants.out || stale_removed=0
+elif [ -e mutants.out ]; then
+  rm mutants.out || stale_removed=0
+fi
+if [ "$stale_removed" -eq 0 ]; then
+  echo '- A stale mutants.out could not be removed; the shard did not run.' | summary
+  flush_summary
+  emit_outputs "result=tool-failed" "exit-code=1" \
+    "caught=0" "missed=0" "timeout=0" "unviable=0"
+  echo "::error::cannot remove stale mutants.out" >&2
+  exit 1
+fi
+
+# Keep cargo-mutants' exit code rather than collapsing it: 2 (a
+# mutant survived), 3 (one timed out, verdict unknown), 4 (the
+# tests were already failing, so nothing was tested) and the rest
+# (cargo-mutants broke) are four different things and only the
+# first is a gap in the suite. The summary and the result output
+# read the counts instead of that code, because the code reports
+# a timeout ahead of a survivor and would otherwise bury one
+# behind the other: a timeout is not a survivor, and neither is
+# allowed to hide the other.
+rc=0
+# --output . pins mutants.out here: the default is the workspace
+# root, and CARGO_MUTANTS_OUTPUT or a config output would move
+# the counts away from where this script reads them.
+cargo mutants ${run_args[@]+"${run_args[@]}"} --output . \
+  --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"} || rc=$?
+caught=$(count caught)
+missed=$(count missed)
+timedout=$(count timeout)
+unviable=$(count unviable)
+counts_failed=0
+for value in caught missed timedout unviable; do
+  if [ "${!value}" -lt 0 ]; then
+    counts_failed=1
+    printf -v "$value" '%s' 0
+  fi
+done
+# Counts contradicting a zero exit raise it, timeout ahead of
+# survivor as cargo-mutants itself reports them.
+if [ "$rc" -eq 0 ] && [ "$timedout" -gt 0 ]; then
+  rc=3
+elif [ "$rc" -eq 0 ] && [ "$missed" -gt 0 ]; then
+  rc=2
+fi
+if [ "$rc" -eq 4 ]; then
+  result=baseline-failed
+elif [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && [ "$rc" -ne 3 ]; then
+  # A tool failure outranks partial counts: the run is
+  # incomplete, however many survivors it recorded first.
+  result=tool-failed
+elif { [ "$missed" -gt 0 ] || [ "$rc" -eq 2 ]; } \
+    && { [ "$timedout" -gt 0 ] || [ "$rc" -eq 3 ]; }; then
+  # Exit-code evidence counts beside the outcome files: an
+  # unreadable timeout.txt must not hide a timeout behind a
+  # survivor, or the reverse.
+  result=survivors-and-timeouts
+elif [ "$missed" -gt 0 ] || [ "$rc" -eq 2 ]; then
+  result=survivors
+elif [ "$timedout" -gt 0 ] || [ "$rc" -eq 3 ]; then
+  result=timeouts
+else
+  result=caught
+fi
+
+if [ "${#scope_files[@]}" -gt 0 ]; then
+  scope_label=$(printf '%s ' "${scope_files[@]}")
+  scope_label="\`$(md_escape "${scope_label% }")\`"
+else
+  scope_label=workspace
+fi
+{
+  echo "## $scope_label shard $MUTANTS_SHARD/$MUTANTS_SHARDS (exit $rc)"
+  echo
+  if [ "$rc" -eq 4 ]; then
+    echo '- The unmutated tests failed, so nothing was mutated and this run says nothing about coverage.'
+  elif [ "$result" = tool-failed ]; then
+    echo '- cargo-mutants itself failed; this run says nothing about coverage.'
+  fi
+  if [ "$missed" -gt 0 ]; then
+    echo "- $missed survived: behaviour pinned by no test."
+  fi
+  if [ "$timedout" -gt 0 ]; then
+    echo "- $timedout timed out: neither caught nor survivors. Each one hung, or outran the timeout floor; the verdict stays unknown until somebody reproduces it by hand."
+  fi
+  if [ "$counts_failed" -eq 1 ]; then
+    echo '- An outcome count file was unreadable; the counts below are incomplete.'
+  fi
+  if [ "$result" = caught ] && [ "$counts_failed" -eq 0 ]; then
+    if [ "$caught" -eq 0 ] && [ "$unviable" -eq 0 ]; then
+      echo '- No mutant was tested in this shard.'
+    elif [ "$caught" -eq 0 ]; then
+      echo "- No mutant was tested in this shard: $unviable unviable."
+    elif [ "$unviable" -eq 0 ]; then
+      echo "- Every mutant in this shard was caught ($caught caught)."
+    else
+      echo "- Every tested mutant in this shard was caught ($caught caught, $unviable unviable)."
+    fi
+  fi
+  echo
+  echo '| caught | missed | timeout | unviable |'
+  echo '| --- | --- | --- | --- |'
+  echo "| $caught | $missed | $timedout | $unviable |"
+  for class in missed timeout unviable; do
+    if [ -f "mutants.out/$class.txt" ] && [ -s "mutants.out/$class.txt" ]; then
+      echo
+      echo "### $class"
+      echo '````'
+      cat "mutants.out/$class.txt" 2>/dev/null || echo '(unreadable)'
+      echo
+      echo '````'
+    elif [ -e "mutants.out/$class.txt" ] || [ -L "mutants.out/$class.txt" ]; then
+      if [ ! -f "mutants.out/$class.txt" ]; then
+        echo
+        echo "### $class"
+        echo '(unreadable)'
+      fi
+    fi
+  done
+} | summary
+flush_summary
+# A summary, output or count failure never masks the mutant
+# exit; on a clean run it fails the step instead of passing
+# silently, and the exit-code output names that final exit.
+final_rc=$rc
+if [ "$final_rc" -eq 0 ] && { [ "$summary_failed" -eq 1 ] \
+    || [ "$counts_failed" -eq 1 ]; }; then
+  final_rc=1
+fi
+if [ "$counts_failed" -eq 1 ] && [ "$result" = caught ]; then
+  result=tool-failed
+fi
+emit_outputs "result=$result" "exit-code=$final_rc" \
+  "caught=$caught" "missed=$missed" \
+  "timeout=$timedout" "unviable=$unviable"
+if [ "$final_rc" -eq 0 ] && [ "$output_failed" -eq 1 ]; then
+  exit 1
+fi
+exit "$final_rc"
