@@ -467,7 +467,7 @@ jobs:
           set -euo pipefail
           mkdir -p fixture/src fixture/man fixture/src/bin
           printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
-            'edition = "2021"' '' '[features]' 'gen = []' > fixture/Cargo.toml
+            'edition = "2021"' 'license = "MIT"' '' '[features]' 'gen = []' > fixture/Cargo.toml
           printf '%s\n' 'pub fn answer() -> u32 {' '    42' '}' '' \
             '#[cfg(test)]' 'mod tests {' \
             '    #[test]' \
