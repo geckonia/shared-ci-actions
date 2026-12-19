@@ -49,14 +49,16 @@ case " $supported " in
     exit 2
     ;;
 esac
-# A whitespace-only, comment-only, or no-op-only command builds
-# nothing between init and analyze, the same as no command. The
-# helper beside this script resolves shell separators outside
-# quotes, comments, and heredoc bodies, assignments, wrappers
-# such as env and bash -c, and segments that only print, set
-# shell state, wait, or exit; a command with no segment that
-# builds fails. An unrecognized command counts as building, so a
-# custom build script or tool passes.
+# A whitespace-only, comment-only, or recognizably no-op-only
+# command builds nothing between init and analyze, the same as
+# no command. The helper beside this script is a bounded
+# heuristic, not a shell interpreter: it rejects common no-op
+# spellings through literal assignments and common wrappers
+# such as env and bash -c, and fails closed on malformed input.
+# An unrecognized command, an unlisted tool subcommand or
+# wrapper, and a name that does not resolve from a literal
+# assignment count as building, so a custom build script or
+# tool passes; review owns those shapes.
 script_dir=$(cd "$(dirname "$0")" && pwd)
 if [ "$build_mode" = "manual" ] \
     && ! python3 "$script_dir/check-build-command.py"; then

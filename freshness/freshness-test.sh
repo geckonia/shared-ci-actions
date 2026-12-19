@@ -176,6 +176,20 @@ for cargo_home in 'C:\cargo-home' 'C:/cargo-home'; do
   grep -qx 'windows cargo-audit.exe audit' "$CARGO_LOG" \
     || fail "Windows CARGO_HOME tool not run: $cargo_home"
 done
+# A drive-relative CARGO_HOME resolves under the working
+# directory, not as an absolute path.
+mkdir -p "$tmp/C:cargo-home/bin"
+cat > "$tmp/C:cargo-home/bin/cargo-audit.exe" <<'STUB'
+#!/usr/bin/env bash
+printf 'drive-relative cargo-audit.exe %s\n' "$*" >> "$CARGO_LOG"
+STUB
+chmod +x "$tmp/C:cargo-home/bin/cargo-audit.exe"
+: > "$CARGO_LOG"
+(cd "$tmp" && CARGO_HOME='C:cargo-home' INPUT_CHECKS="audit" \
+  bash "$script_dir/freshness.sh" > /dev/null) \
+  || fail "drive-relative CARGO_HOME rejected"
+grep -qx 'drive-relative cargo-audit.exe audit' "$CARGO_LOG" \
+  || fail "drive-relative CARGO_HOME tool not run"
 rm "$tmp/bin/uname"
 
 echo "freshness tests passed"

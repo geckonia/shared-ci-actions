@@ -475,6 +475,52 @@ for spelling in manlink manlink/ linkdir/man; do
     || fail "symlink target destroyed: $spelling"
 done
 
+# A .git asset directory fails before any cargo call in both
+# modes, at the top level, under it, and nested: in-place
+# removal would destroy repository metadata. The .git
+# directory survives.
+repo="$tmp/repo-git-assets"
+make_repo "$repo"
+mkdir -p "$repo/sub/.git"
+for dirs in ".git" ".git/hooks" "./.git" "sub/.git" \
+    "sub/.git/hooks"; do
+  for mode in output-dir in-place; do
+    : > "$CARGO_LOG"
+    if (cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+        INPUT_MODE="$mode" INPUT_ASSET_DIRS="$dirs" \
+        bash "$script_dir/assets-drift.sh") > /dev/null 2>&1; then
+      fail ".git asset-dirs accepted: $dirs ($mode)"
+    fi
+    [ ! -s "$CARGO_LOG" ] \
+      || fail "cargo called for .git asset-dirs: $dirs ($mode)"
+  done
+done
+[ -d "$repo/.git" ] || fail ".git directory destroyed"
+
+# Cargo target output inside the tree passes in both modes, at
+# the top level and nested: it is build output, not generated
+# assets outside the asset directories.
+for mode in output-dir in-place; do
+  repo="$tmp/repo-nested-target-$mode"
+  outside_repo "$repo"
+  if [ "$mode" = "in-place" ]; then
+    (cd "$repo" && STUB_INPLACE_PARENT=crates/tool \
+      STUB_EVAL='mkdir -p crates/foo/target/debug target; printf "bin\n" > crates/foo/target/debug/tool; printf "bin\n" > target/tool' \
+      INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+      INPUT_MODE=in-place \
+      INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+      bash "$script_dir/assets-drift.sh") \
+      || fail "nested target output rejected in in-place mode"
+  else
+    (cd "$repo" && \
+      STUB_EVAL='mkdir -p crates/foo/target/debug target; printf "bin\n" > crates/foo/target/debug/tool; printf "bin\n" > target/tool' \
+      INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+      INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+      bash "$script_dir/assets-drift.sh") \
+      || fail "nested target output rejected in output-dir mode"
+  fi
+done
+
 # Overlapping asset directories and spellings naming the working
 # directory itself fail before any cargo call.
 repo="$tmp/repo-overlap-assets"

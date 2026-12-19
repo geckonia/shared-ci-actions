@@ -100,7 +100,9 @@ if [ -n "$tool_suffix" ]; then
   cargo_home="${cargo_home//\\//}"
 fi
 case "$cargo_home" in
-  /*|[A-Za-z]:*) ;;
+  /*|[A-Za-z]:/*) ;;
+  # A drive-relative CARGO_HOME is relative to the drive's
+  # working directory, here the working directory itself.
   *) cargo_home="$PWD/$cargo_home" ;;
 esac
 tool_path() {

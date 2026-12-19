@@ -214,13 +214,18 @@ validated against the modes CodeQL supports: `none` for
 `autobuild` or `manual` for `go` and `swift`; any of the three
 for `c-cpp`, `csharp`, and `java-kotlin`. `build-mode: manual`
 requires a non-empty `build-command`, which runs between init
-and analyze; a whitespace-only, comment-only, or no-op-only
-command fails validation. Segments that only print, set shell
-state, wait, or exit are no-ops however they are spelled, through
-assignments and wrappers such as `env`, `timeout`, and `bash -c`
-alike, and a separator inside quotes or a comment starts no
-segment. An unrecognized command counts as building, so a custom
-build script or tool passes.
+and analyze; a whitespace-only, comment-only, or recognizably
+no-op-only command fails validation. The check is a bounded
+heuristic, not a shell interpreter: it rejects common no-op
+spellings (segments that only print, set shell state, wait, or
+exit) through literal assignments and common wrappers such as
+`env`, `timeout`, and `bash -c`, a shell fed a literal no-op,
+and simple conditionals whose taken path is known, and it fails
+closed on malformed input. An unrecognized command, an unlisted
+tool subcommand or wrapper, a name that does not resolve from a
+literal assignment in the command, and non-trivial interpreter
+code count as building, so a custom build script or tool
+passes; review owns those shapes.
 The query suite defaults to `security-and-quality` and replaces
 the config-file queries; prefix `queries` with `+` to add to
 them, or set it empty for the config-file queries or the CodeQL
@@ -292,9 +297,11 @@ working tree outside the asset directories, is output nobody
 committed or compared. A mode-only change, a touch, and a change
 inside a nested `.git` count as changes, and an entry outside
 the asset directories that cannot be read fails the run before
-the generator starts. No component of an asset directory is a
-symlink, and a spelling with dot or empty components (`./man`,
-`man/`) names the same directory as the plain spelling.
+the generator starts. Cargo target output inside the tree, at
+the top level or nested, is build output and exempt. No
+component of an asset directory is a symlink or `.git`, and a
+spelling with dot or empty components (`./man`, `man/`) names
+the same directory as the plain spelling.
 In `in-place` mode the asset directories are removed, the
 generator runs with no argument and rewrites them, and a git
 diff or an untracked or ignored file in them fails; removal

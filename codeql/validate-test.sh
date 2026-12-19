@@ -61,9 +61,10 @@ valid c-cpp manual "" true "true && make -j4"
 valid c-cpp manual "" true "# build
 make -j4"
 # No-op segments with arguments, assignments, wrappers, and
-# print commands build nothing, however they are spelled; a
-# separator inside quotes or a comment is not a segment, and a
-# build segment that cannot run is not a build.
+# print commands build nothing in the common spellings the
+# bounded heuristic lists; a separator inside quotes or a
+# comment is not a segment, and a build segment that cannot run
+# is not a build.
 # The single-quoted command substitutions in the lists are the
 # commands under test, not expansions in this script.
 # shellcheck disable=SC2016
@@ -179,6 +180,63 @@ for command in \
   '$BUILD_CMD' "x=\$BUILD_CMD; \$x" \
   "if [[ -n \$DEBUG ]]; then make; fi" \
   "case \$OS in Linux) make;; *) true;; esac"; do
+  valid c-cpp manual "" true "$command"
+done
+# A shell fed a literal no-op, an array element assigned a
+# no-op, a build after a known failure under errexit, and a
+# special parameter as the command name build nothing.
+# shellcheck disable=SC2016
+for command in \
+  "bash <<< true" "bash -s <<< true" \
+  "source /dev/stdin <<< true" ". /dev/stdin <<< true" \
+  "echo true | bash" "printf %s true | sh" \
+  "cat <<< true | bash" "bash < <(echo true)" \
+  'a[0]=true; ${a[0]}' 'a+=(true); ${a[0]}' \
+  "set -e; false; make" "set -e; test -f /nonexistent; make" \
+  "set -e; grep -q x /dev/null; make" "set -e; ((0)); make" \
+  "set -e; let 0; make" '$0' '$$' '$!' '$RANDOM' '$LINENO' \
+  '$SECONDS' '$PPID' '$UID' '$BASH_VERSION' '${#x}' \
+  '$((1+1))' '$?'; do
+  invalid c-cpp manual "" true "$command"
+done
+# Top-level return, break, and continue error and run the next
+# command, and a namespace wrapper's optional-argument option
+# does not consume the command after it.
+for command in \
+  "return; make" "break; make" "continue; make" \
+  "return 0; make" "break 2; make" "continue 2; make" \
+  "nsenter -t 1 -m make" "nsenter --target 1 --mount make" \
+  "nsenter -u make" "nsenter -i make" "nsenter -n make" \
+  "nsenter -U make" "nsenter -p make" \
+  "unshare --mount-proc make" "echo make | bash" \
+  "bash <<< make" "set -e; true; make" \
+  "set -e; false && true; make"; do
+  valid c-cpp manual "" true "$command"
+done
+# Malformed input fails closed instead of counting as a build:
+# a trailing redirection, an unterminated quote, substitution,
+# heredoc, or compound, and a doubled separator.
+# shellcheck disable=SC2016
+for command in \
+  "true >" "true >>" "true <" "true 2>" "true >&" "true <&" \
+  "true >|" "true <<" "true <<<" "make > /dev/null 2>" \
+  "echo hi >" "'unterminated" '"unterminated' "make (" \
+  "case x in" "f() {" 'echo ${x' "select x in; do" \
+  "true & & make"; do
+  invalid c-cpp manual "" true "$command"
+done
+invalid c-cpp manual "" true "bash <<EOF
+true"
+# Deep nesting and repeated brace expansion fail closed with a
+# named error instead of running until the job timeout.
+deep=$(printf '(%.0s' $(seq 1 200))
+invalid c-cpp manual "" true "${deep}true"
+braces=$(printf '{a,b}%.0s' $(seq 1 30))
+invalid c-cpp manual "" true "$braces"
+# The bound: an unrecognized command and an unlisted tool
+# subcommand count as building. Review owns those shapes.
+for command in \
+  "./true" "frobnicate" "cargo tree" "go list" "docker ps"; do
   valid c-cpp manual "" true "$command"
 done
 invalid c-cpp autobuild "" true "make"

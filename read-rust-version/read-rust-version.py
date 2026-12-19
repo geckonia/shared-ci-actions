@@ -7,9 +7,11 @@ workspace.package.rust-version. A package value of
 Cargo workspace discovery: the same manifest when it holds a
 [workspace] table, the package.workspace root when the package
 names one, or an ancestor workspace root that lists the package
-as a member, by members entry or by path dependency. An ancestor
-workspace that does not list the package is not its workspace,
-and an excluded package keeps searching above it. Both values
+as a member, by members entry or by a path dependency inside
+the workspace root. An ancestor workspace that does not list
+the package is not its workspace, an excluded package keeps
+searching above it, and a ** in a members or exclude pattern
+is the error Cargo reports, not a recursive glob. Both values
 present in one manifest and different is an error: one version is
 the source of truth. The shape is validated because the manifest
 is pull-request-controlled and later steps use the value as a
@@ -118,27 +120,29 @@ def pattern_matches(pattern, relative):
     """Match a members or exclude glob against a relative path.
 
     A * component matches within one path component, as in Cargo
-    members globs; ** matches across components.
+    members globs. A ** in a pattern is rejected before
+    matching: Cargo errors on it instead of matching across
+    components.
     """
     pattern_parts = normalize_pattern(pattern).split("/")
     relative_parts = relative.split("/")
+    if len(pattern_parts) != len(relative_parts):
+        return False
+    return all(
+        fnmatch.fnmatchcase(part, pattern_part)
+        for pattern_part, part in zip(pattern_parts, relative_parts)
+    )
 
-    def match(pattern_index, relative_index):
-        if pattern_index == len(pattern_parts):
-            return relative_index == len(relative_parts)
-        part = pattern_parts[pattern_index]
-        if part == "**":
-            return any(
-                match(pattern_index + 1, skip)
-                for skip in range(relative_index, len(relative_parts) + 1)
+
+def checked_patterns(workspace, key, path):
+    patterns = string_list(workspace, key, path)
+    for pattern in patterns:
+        if "**" in pattern:
+            raise ManifestError(
+                f"invalid workspace.{key} in {path}: {pattern!r} "
+                "(Cargo does not accept ** in a pattern)"
             )
-        if relative_index == len(relative_parts):
-            return False
-        return fnmatch.fnmatchcase(
-            relative_parts[relative_index], part
-        ) and match(pattern_index + 1, relative_index + 1)
-
-    return match(0, 0)
+    return patterns
 
 
 def dependency_tables(data):
@@ -185,8 +189,21 @@ def path_dependency_dirs(directory, data, root_dir, root_data):
                 yield (base / path).resolve()
 
 
+def inside_root(root_dir, directory):
+    relative = os.path.relpath(directory, root_dir)
+    return relative == "." or not relative.startswith(
+        ".." + os.sep
+    )
+
+
 def path_dependency_member(root_dir, root_data, members, member_dir):
-    """A path dependency of a workspace member is a member."""
+    """A path dependency of a workspace member is a member.
+
+    Only inside the workspace root: Cargo does not make a path
+    dependency outside the root a member of the workspace.
+    """
+    if not inside_root(root_dir, member_dir):
+        return False
     queue = []
     if "package" in root_data:
         queue.append((root_dir, root_data))
@@ -212,6 +229,8 @@ def path_dependency_member(root_dir, root_data, members, member_dir):
         for dependency_dir in path_dependency_dirs(
             directory, data, root_dir, root_data
         ):
+            if not inside_root(root_dir, dependency_dir):
+                continue
             if dependency_dir == member_dir:
                 return True
             if dependency_dir not in visited:
@@ -223,8 +242,8 @@ def member_status(root_dir, root_data, member_dir):
     """member, excluded, or unrelated, as Cargo discovery reads it."""
     root_manifest = root_dir / "Cargo.toml"
     workspace = table(root_data, "workspace", root_manifest)
-    members = string_list(workspace, "members", root_manifest)
-    exclude = string_list(workspace, "exclude", root_manifest)
+    members = checked_patterns(workspace, "members", root_manifest)
+    exclude = checked_patterns(workspace, "exclude", root_manifest)
     relative = os.path.relpath(member_dir, root_dir).replace(os.sep, "/")
     if relative == ".":
         return "member"
@@ -236,8 +255,16 @@ def member_status(root_dir, root_data, member_dir):
             normalize_pattern(pattern) == relative
         ):
             return "member"
+    # An exclude entry naming a parent of the package excludes
+    # the package: the glob under it expands to nothing.
+    prefixes = [
+        "/".join(relative.split("/")[:index])
+        for index in range(1, len(relative.split("/")) + 1)
+    ]
     excluded = any(
-        pattern_matches(pattern, relative) for pattern in exclude
+        pattern_matches(pattern, prefix)
+        for pattern in exclude
+        for prefix in prefixes
     )
     if excluded:
         return "excluded"

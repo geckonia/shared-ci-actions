@@ -19,9 +19,14 @@ inputs:
     description: >-
       Build command for build-mode manual, run between CodeQL init
       and analyze. Required with manual, and a comment-only or
-      no-op-only command fails, through assignments and wrappers
-      such as env and bash -c alike; rejected with any other
-      build mode. An unrecognized command counts as building.
+      recognizably no-op-only command fails: the check is a
+      bounded heuristic over common no-op spellings, literal
+      assignments, and common wrappers such as env and bash -c,
+      not a shell interpreter. An unrecognized command, an
+      unlisted tool subcommand or wrapper, and a name that does
+      not resolve from a literal assignment count as building;
+      review owns those shapes. Rejected with any other build
+      mode.
     required: false
     default: ""
   queries:
