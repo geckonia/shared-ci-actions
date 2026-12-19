@@ -47,21 +47,22 @@ inputs:
   max-shards:
     description: >-
       Shard-count cap. A shards value over the cap fails
-      before the run.
+      before the run with result budget-exceeded.
     required: false
     default: "32"
   max-mutants:
     description: >-
-      Mutant-count cap for the shard scope, read from the
-      list counts. A scope over the cap fails before the run
+      Mutant-count cap per shard, read from the shard list
+      count. A shard over the cap fails before the run
       with result budget-exceeded. Empty sets no cap.
     required: false
     default: ""
   budget-minutes:
     description: >-
-      Wall-clock budget for the shard run in minutes. A run
-      over budget stops with result budget-exceeded. Empty
-      sets no budget; the job timeout stays with the caller.
+      Wall-clock budget for the shard run in minutes, needs
+      GNU timeout (coreutils). A run over budget stops with
+      result budget-exceeded. Empty sets no budget; the job
+      timeout stays with the caller.
     required: false
     default: ""
   cache:
@@ -71,11 +72,15 @@ inputs:
     required: false
     default: "true"
   cache-shared-key:
-    description: Cache generation shared across jobs.
+    description: >-
+      Cache generation shared across jobs. Set only with
+      cache true; empty fails with cache true.
     required: false
     default: rust
   cache-workspaces:
-    description: rust-cache workspaces input.
+    description: >-
+      rust-cache workspaces input. Set only with cache
+      true; empty fails with cache true.
     required: false
     default: ". -> target"
   working-directory:
@@ -108,7 +113,8 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Validate mutants inputs
+    - id: validate
+      name: Validate mutants inputs
       shell: bash
       env:
         MUTANTS_VERSION: ${{ inputs.version }}
@@ -121,16 +127,21 @@ runs:
         MUTANTS_MAX_MUTANTS: ${{ inputs.max-mutants }}
         MUTANTS_BUDGET_MINUTES: ${{ inputs.budget-minutes }}
         MUTANTS_CACHE: ${{ inputs.cache }}
+        MUTANTS_CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
+        MUTANTS_CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}
         MUTANTS_VALIDATE_ONLY: "1"
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "$GITHUB_ACTION_PATH/mutants.sh"
-    - name: Install cargo-mutants
+    - id: install
+      name: Install cargo-mutants
+      if: ${{ steps.validate.outputs.scope != 'no-scope' }}
       uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
       with:
         tool: cargo-mutants@${{ inputs.version }}
         fallback: none
-    - name: Cache cargo
-      if: ${{ inputs.cache == 'true' && !startsWith(github.ref, 'refs/tags/') }}
+    - id: cache
+      name: Cache cargo
+      if: ${{ inputs.cache == 'true' && !startsWith(github.ref, 'refs/tags/') && steps.validate.outputs.scope != 'no-scope' }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ${{ inputs.cache-workspaces }}
@@ -140,6 +151,7 @@ runs:
         cache-targets: "true"
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - id: mutants
+      if: ${{ !cancelled() && (steps.validate.outcome == 'success' || steps.validate.outputs.result == 'budget-exceeded') && (steps.install.outcome == 'success' || steps.install.outcome == 'skipped') && (steps.cache.outcome == 'success' || steps.cache.outcome == 'skipped') }}
       shell: bash
       env:
         MUTANTS_VERSION: ${{ inputs.version }}
@@ -152,6 +164,8 @@ runs:
         MUTANTS_MAX_MUTANTS: ${{ inputs.max-mutants }}
         MUTANTS_BUDGET_MINUTES: ${{ inputs.budget-minutes }}
         MUTANTS_CACHE: ${{ inputs.cache }}
+        MUTANTS_CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
+        MUTANTS_CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "$GITHUB_ACTION_PATH/mutants.sh"
 branding:

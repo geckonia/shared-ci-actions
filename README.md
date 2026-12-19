@@ -804,15 +804,20 @@ there, accepting pull-ref entries in the pool.
 
 Installs pinned cargo-mutants as a prebuilt binary and runs
 one shard over the named scope files, or over the Rust files
-changed against `diff-base` (intersected with `files` when
-both name a scope; no changed Rust file in scope is a no-op
-success with result `no-scope`). The cargo cache is on by
-default with the shared generation. Budget caps bound the
-spend: `max-shards` (default 32) caps the shard count,
-`max-mutants` caps the shard scope from the list counts, and
-`budget-minutes` caps the shard wall clock; a run over a cap
-fails with result `budget-exceeded` and that named, before or
-instead of spending without signal. The calling workflow
+changed against `diff-base` in the `working-directory`
+subtree (intersected with `files` when both name a scope; no
+changed Rust file in scope is a no-op success with result
+`no-scope`, and install and cache are skipped). The cargo
+cache is on by default with the shared generation;
+`cache-shared-key` and `cache-workspaces` set with `cache`
+false, or empty with `cache` true, fail validation. Budget
+caps bound the spend: `max-shards` (default 32) caps the
+shard count, `max-mutants` caps the mutants in this shard
+from the shard list count, and `budget-minutes` caps the
+shard wall clock (GNU timeout, TERM at the budget and KILL
+after a grace; the caller job timeout bounds the rest); a run over a cap fails with result
+`budget-exceeded` and that named, before or instead of
+spending without signal. The calling workflow
 keeps schedule, matrix, timeout and artifact upload;
 `templates/mutants.yml` is the scheduled shape with caps and
 a job timeout above the budget. The step summary opens with the
@@ -1262,7 +1267,7 @@ saves it; the MSRV leg restores and never saves.
 | `mutants` | `version` / `shard` / `shards` / `files` / `args` / `working-directory` | `25.3.1` / required / required / empty / `--no-shuffle` / `.` | Shard run. |
 | `mutants` | `diff-base` | empty | Scope to Rust files changed against the base, intersected with `files`. Empty scope is `no-scope` success. |
 | `mutants` | `max-shards` / `max-mutants` / `budget-minutes` | `32` / empty / empty | Budget caps; a run over a cap fails as `budget-exceeded`. |
-| `mutants` | `cache` / `cache-shared-key` | `true` / `rust` | Shared cargo cache generation. |
+| `mutants` | `cache` / `cache-shared-key` / `cache-workspaces` | `true` / `rust` / `. -> target` | Shared cargo cache generation. Cache inputs set with `cache` false fail. |
 | `dependabot-automerge` | `mode` / `token` / `pr-number` / `dependencies-json` / `excluded-dependencies` / `repository` | required / required / required / empty / empty / calling repo | Policy inputs. |
 | `paths-filter` | `base` / `ignore-patterns` / `working-directory` | empty / documentation set / `.` | Diff classification; outputs `docs-only`, `code`, `changed-count`. |
 | `gate` | `results` | required | Needed-job results; `success` and `skipped` pass, `failure` and `cancelled` fail. |

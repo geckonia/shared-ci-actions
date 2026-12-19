@@ -142,7 +142,9 @@ shared repository has no Cargo project for them to check.
   a meta flag, a bare `--`, a positional token, a trailing flag
   missing its value, or a flag outside the pinned
   cargo-mutants flag table, a `mutants` shard count over
-  `max-shards`, an invalid budget cap, an all-zero or
+  `max-shards`, an invalid or oversized budget cap,
+  `budget-minutes` without GNU timeout, cache inputs set with
+  cache off or empty with cache on, an all-zero or
   unresolvable `diff-base`, a missing or wrong-version
   cargo-mutants binary, an
   absolute or `..` or missing manifest, a non-Linux-x86_64

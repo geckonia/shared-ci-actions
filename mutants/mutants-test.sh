@@ -16,6 +16,16 @@ printf 'mutants %s\n' "$*" >>"$CARGO_LOG"
 for arg in "$@"; do
   if [ "$arg" = "--list" ]; then
     if [ "${LIST_RC:-0}" -ne 0 ]; then exit "$LIST_RC"; fi
+    case " $* " in
+      *" --shard "*)
+        if [ "${LIST_SHARD_RC:-0}" -ne 0 ]; then exit "$LIST_SHARD_RC"; fi
+        i=0
+        while [ "$i" -lt "${LIST_SHARD_COUNT:-1}" ]; do
+          echo "shard mutant $i"; i=$((i + 1))
+        done
+        exit 0
+        ;;
+    esac
     case "$*" in
       *"--file src/lib.rs"*) printf 'm1\nm2\nm3\n' ;;
       *"--file src/other.rs"*) printf 'm1\nm2\n' ;;
@@ -58,11 +68,18 @@ run() {
     GITHUB_OUTPUT="${OUTPUT-$tmp/output.txt}" \
     MUTANTS_VERSION=25.3.1 MUTANTS_SHARD="${SHARD-1}" MUTANTS_SHARDS=16 \
     MUTANTS_FILES="${FILES-src/lib.rs}" \
-    MUTANTS_ARGS="${ARGS---no-shuffle}" WORKING_DIRECTORY=. \
+    MUTANTS_ARGS="${ARGS---no-shuffle}" WORKING_DIRECTORY="${WD-.}" \
     MUTANTS_DIFF_BASE="${DIFF_BASE:-}" \
     MUTANTS_MAX_SHARDS="${MAX_SHARDS:-32}" \
     MUTANTS_MAX_MUTANTS="${MAX_MUTANTS:-}" \
     MUTANTS_BUDGET_MINUTES="${BUDGET:-}" \
+    MUTANTS_CACHE="${CACHE-true}" \
+    MUTANTS_CACHE_SHARED_KEY="${CACHE_SHARED_KEY-rust}" \
+    MUTANTS_CACHE_WORKSPACES="${CACHE_WORKSPACES-. -> target}" \
+    MUTANTS_VALIDATE_ONLY="${VALIDATE_ONLY:-}" \
+    LIST_SHARD_COUNT="${LIST_SHARD_COUNT:-1}" \
+    LIST_SHARD_RC="${LIST_SHARD_RC:-0}" \
+    STUB_TIMEOUT_RC="${STUB_TIMEOUT_RC:-124}" \
     STUB_VERSION="${STUB_VERSION:-25.3.1}" LIST_RC="${LIST_RC:-0}" \
     MUTANTS_RC="${MUTANTS_RC:-0}" CAUGHT="${CAUGHT:-2}" \
     MISSED="${MISSED:-0}" TIMEDOUT="${TIMEDOUT:-0}" \
@@ -75,9 +92,11 @@ run() {
 }
 reset_case() {
   : >"$tmp/cargo.log"; : >"$tmp/summary.md"; : >"$tmp/output.txt"
-  rm -rf "$tmp/mutants.out"
+  rm -rf "$tmp/mutants.out" "$tmp/sub/mutants.out"
+  rm -f "$tmp/bin/timeout" "$tmp/bin/date" "$tmp/cargo.log.date-count"
   unset SUMMARY OUTPUT SHARD FILES ARGS DIFF_BASE MAX_SHARDS MAX_MUTANTS BUDGET STUB_VERSION LIST_RC MUTANTS_RC \
-    CAUGHT MISSED TIMEDOUT UNVIABLE MISSED_UNTERMINATED UNREADABLE_CAUGHT UNREADABLE_MISSED CAUGHT_DIR
+    CAUGHT MISSED TIMEDOUT UNVIABLE MISSED_UNTERMINATED UNREADABLE_CAUGHT UNREADABLE_MISSED CAUGHT_DIR \
+    WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES VALIDATE_ONLY LIST_SHARD_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC
 }
 expect_rc() {
   local want=$1; shift
@@ -89,6 +108,8 @@ grep_q() { grep -qF -- "$1" "$2" || { cat "$2"; fail "missing '$1' in $2"; }; }
 # Happy path: per-file list counts, summary, outputs.
 reset_case; expect_rc 0
 grep -qx 'mutants --list --file src/lib.rs' "$tmp/cargo.log" || fail "list run"
+grep -qx 'mutants --list --shard 1/16 --file src/lib.rs' "$tmp/cargo.log" || fail "shard list run"
+grep_q 'shard mutants: 1' "$tmp/summary.md"
 grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/lib.rs' "$tmp/cargo.log" || fail "shard run"
 grep_q '| src/lib.rs | 3 |' "$tmp/summary.md"
 grep_q '| total | 3 |' "$tmp/summary.md"
@@ -157,7 +178,7 @@ grep_q 'workspace shard 1/16 (exit 0)' "$tmp/summary.md"
 # Duplicate scope files count once.
 reset_case; FILES=$'src/lib.rs\nsrc/lib.rs\nsrc/other.rs' expect_rc 0
 grep_q '| total | 5 |' "$tmp/summary.md"
-[ "$(grep -c -- '--file src/lib.rs' "$tmp/cargo.log")" -eq 2 ] \
+[ "$(grep -c -- '--file src/lib.rs' "$tmp/cargo.log")" -eq 3 ] \
   || { cat "$tmp/cargo.log"; fail "duplicate file not deduped"; }
 
 reset_case; FILES=$'src/lib.rs\n./src/lib.rs' expect_rc 0
@@ -232,6 +253,9 @@ reset_case; SUMMARY='' OUTPUT='' MUTANTS_RC=2 MISSED=1 expect_rc 2
 reset_case; SUMMARY="$tmp/no-such-dir/summary.md" MUTANTS_RC=2 MISSED=1 expect_rc 2
 reset_case; SUMMARY="$tmp/no-such-dir/summary.md" expect_rc 1
 
+reset_case; STUB_VERSION=25.3.10 expect_rc 1
+grep_q 'result=tool-failed' "$tmp/output.txt"
+grep -q -- '--list' "$tmp/cargo.log" && fail "list ran after version prefix match"
 reset_case; STUB_VERSION=0.0.0 expect_rc 1
 grep_q 'result=tool-failed' "$tmp/output.txt"
 grep_q 'is not the pin' "$tmp/summary.md"
@@ -290,19 +314,90 @@ grep_q 'result=survivors-and-timeouts' "$tmp/output.txt"
 
 reset_case; SHARD=16 expect_rc 1
 
-# Shard cap fails before the tool runs.
+# Shard cap fails before the tool runs, with the budget result.
 reset_case; MAX_SHARDS=8 expect_rc 1
 [ ! -s "$tmp/cargo.log" ] || fail "shard cap reached the tool"
+grep_q 'result=budget-exceeded' "$tmp/output.txt"
+grep_q 'over the max-shards cap 8' "$tmp/summary.md"
+reset_case; MAX_SHARDS=8 VALIDATE_ONLY=1 expect_rc 1
+grep_q 'result=budget-exceeded' "$tmp/output.txt"
 reset_case; MAX_SHARDS=bogus expect_rc 1
 reset_case; MAX_MUTANTS=bogus expect_rc 1
 reset_case; BUDGET=bogus expect_rc 1
+reset_case; MAX_SHARDS=99999999999999999999999 expect_rc 1
+grep_q 'max-shards' "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "oversized max-shards reached the tool"
+reset_case; MAX_MUTANTS=99999999999999999999999 expect_rc 1
+grep_q 'max-mutants' "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "oversized max-mutants reached the tool"
+reset_case; BUDGET=99999999999999999999999 expect_rc 1
+grep_q 'budget-minutes' "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "oversized budget-minutes reached the tool"
 
-# Mutant cap reads the list total and stops before the run.
-reset_case; MAX_MUTANTS=2 expect_rc 1
+# Cache inputs validate like rust-checks: set with cache off, or
+# empty with cache on, fails before the tool runs.
+reset_case; CACHE=false CACHE_WORKSPACES='sub -> sub/target' expect_rc 1
+grep_q 'cache inputs are set but cache is false' "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "cache inputs reached the tool"
+reset_case; CACHE=false CACHE_SHARED_KEY=other expect_rc 1
+reset_case; CACHE=true CACHE_WORKSPACES='' expect_rc 1
+grep_q 'cache-workspaces is empty' "$tmp/log"
+reset_case; CACHE=true CACHE_SHARED_KEY=' ' expect_rc 1
+grep_q 'cache-shared-key is empty' "$tmp/log"
+reset_case; CACHE=false expect_rc 0
+reset_case; WD='-' expect_rc 1
+
+# Mutant cap reads the shard share, not the scope total: a scope
+# of 3 over 16 shards is under a cap of 2, a shard share of 3 is
+# over it and stops before the run.
+reset_case; MAX_MUTANTS=2 expect_rc 0
+reset_case; LIST_SHARD_COUNT=3 MAX_MUTANTS=2 expect_rc 1
 grep_q 'result=budget-exceeded' "$tmp/output.txt"
-grep_q 'over the max-mutants cap 2' "$tmp/summary.md"
-grep -q -- '--shard' "$tmp/cargo.log" && fail "shard ran over mutant cap"
-reset_case; MAX_MUTANTS=3 expect_rc 0
+grep_q 'Shard holds 3 mutants, over the max-mutants cap 2' "$tmp/summary.md"
+grep -q -- '--output' "$tmp/cargo.log" && fail "shard ran over mutant cap"
+reset_case; LIST_SHARD_RC=2 expect_rc 1
+grep_q 'result=tool-failed' "$tmp/output.txt"
+grep -q -- '--output' "$tmp/cargo.log" && fail "shard ran after shard list failure"
+
+# Budget execution: GNU timeout with a kill-after grace. A natural
+# 124 inside the budget is a tool failure; a 124 or 137 at or past
+# the budget is budget-exceeded.
+reset_case
+cat >"$tmp/bin/timeout" <<'STUB'
+#!/usr/bin/env bash
+printf 'timeout %s\n' "$*" >>"$CARGO_LOG"
+exit "${STUB_TIMEOUT_RC:-124}"
+STUB
+chmod +x "$tmp/bin/timeout"
+BUDGET=1 STUB_TIMEOUT_RC=124 expect_rc 124
+grep_q 'timeout --signal=TERM --kill-after=10s 1m' "$tmp/cargo.log"
+grep_q 'result=tool-failed' "$tmp/output.txt"
+grep -q 'budget-exceeded' "$tmp/output.txt" && fail "natural 124 read as budget"
+cat >"$tmp/bin/date" <<'STUB'
+#!/usr/bin/env bash
+count_file=$CARGO_LOG.date-count
+n=0; [ -f "$count_file" ] && n=$(cat "$count_file")
+n=$((n + 1)); echo "$n" >"$count_file"
+if [ "$n" -eq 1 ]; then echo 1000; else echo 1061; fi
+STUB
+chmod +x "$tmp/bin/date"
+BUDGET=1 STUB_TIMEOUT_RC=124 expect_rc 1
+grep_q 'result=budget-exceeded' "$tmp/output.txt"
+grep_q 'exit-code=1' "$tmp/output.txt"
+grep_q 'over its 1-minute budget' "$tmp/summary.md"
+rm -f "$tmp/cargo.log.date-count"
+BUDGET=1 STUB_TIMEOUT_RC=137 expect_rc 1
+grep_q 'result=budget-exceeded' "$tmp/output.txt"
+reset_case
+cat >"$tmp/bin/timeout" <<'STUB'
+#!/usr/bin/env bash
+printf 'timeout %s\n' "$*" >>"$CARGO_LOG"
+exit "${STUB_TIMEOUT_RC:-124}"
+STUB
+chmod +x "$tmp/bin/timeout"
+BUDGET=1 STUB_TIMEOUT_RC=137 expect_rc 137
+grep_q 'result=tool-failed' "$tmp/output.txt"
+reset_case
 
 # Diff scope: changed Rust files only, intersected with files.
 rm -f "$tmp/src/link.rs"
@@ -325,5 +420,64 @@ grep_q 'No changed Rust file in scope' "$tmp/summary.md"
 grep -q -- '--shard' "$tmp/cargo.log" && fail "no-scope shard ran"
 reset_case; DIFF_BASE=missing-ref expect_rc 1
 reset_case; DIFF_BASE=0000000000000000000000000000000000000000 expect_rc 1
+# An option-shaped base is refused, never passed to git diff.
+reset_case; FILES='' DIFF_BASE="--output=$tmp/pwn" expect_rc 1
+[ ! -e "$tmp/pwn" ] || fail "diff-base option injection wrote a file"
+reset_case; FILES='' DIFF_BASE='HEAD^{tree}' expect_rc 1
+# A non-canonical files spelling still intersects the diff.
+reset_case; FILES='./src/other.rs' DIFF_BASE=$diff_base expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/other.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "non-canonical files intersection"; }
+# Validate-only reports the scope so install and cache can skip
+# an empty diff; no-scope needs no installed binary.
+reset_case; FILES='src/lib.rs' DIFF_BASE=$diff_base VALIDATE_ONLY=1 expect_rc 0
+grep_q 'scope=no-scope' "$tmp/output.txt"
+[ ! -s "$tmp/cargo.log" ] || fail "validate-only reached the tool"
+reset_case; FILES='' DIFF_BASE=$diff_base VALIDATE_ONLY=1 expect_rc 0
+grep_q 'scope=run' "$tmp/output.txt"
+mv "$tmp/cargo-home/bin/cargo-mutants" "$tmp/cargo-mutants-aside"
+reset_case; FILES='src/lib.rs' DIFF_BASE=$diff_base expect_rc 0
+grep_q 'result=no-scope' "$tmp/output.txt"
+mv "$tmp/cargo-mutants-aside" "$tmp/cargo-home/bin/cargo-mutants"
+# A non-ASCII changed path stays in scope, unquoted.
+prev=$(git -C "$tmp" rev-parse HEAD)
+printf 'fn cafe() {}\n' >"$tmp/src/café.rs"
+git -C "$tmp" add src/café.rs
+git -C "$tmp" commit -q -m cafe
+reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
+grep -qF -- '--file src/café.rs' "$tmp/cargo.log" \
+  || { cat "$tmp/cargo.log"; fail "non-ASCII diff path dropped"; }
+# A symlinked changed file dedups against its target in diff scope.
+prev=$(git -C "$tmp" rev-parse HEAD)
+ln -s lib.rs "$tmp/src/link.rs"
+echo 'fn changed() {}' >>"$tmp/src/lib.rs"
+git -C "$tmp" add src/lib.rs src/link.rs
+git -C "$tmp" commit -q -m link
+reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "diff symlink dedup run"; }
+grep -q 'link.rs' "$tmp/cargo.log" && fail "diff symlink scoped twice"
+grep_q '| total | 3 |' "$tmp/summary.md"
+# A non-root working directory scopes to its own subtree, with
+# paths relative to it.
+prev=$(git -C "$tmp" rev-parse HEAD)
+mkdir -p "$tmp/sub/src"
+printf 'fn sub() {}\n' >"$tmp/sub/src/lib.rs"
+echo 'fn outside() {}' >>"$tmp/src/other.rs"
+git -C "$tmp" add sub/src/lib.rs src/other.rs
+git -C "$tmp" commit -q -m sub
+reset_case; WD=sub FILES='' DIFF_BASE=$prev expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "subdir diff scope run"; }
+grep -q 'other.rs' "$tmp/cargo.log" && fail "diff scope escaped working directory"
+reset_case; WD=sub FILES='./src/lib.rs' DIFF_BASE=$prev expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "subdir files intersection"; }
+# A deleted Rust file leaves the scope.
+prev=$(git -C "$tmp" rev-parse HEAD)
+git -C "$tmp" rm -q src/other.rs
+git -C "$tmp" commit -q -m delete
+reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
+grep_q 'result=no-scope' "$tmp/output.txt"
 
 echo "mutants tests passed"
