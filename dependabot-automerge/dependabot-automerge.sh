@@ -11,7 +11,10 @@ case ${MODE:-} in enable|revoke) ;; *) fail "mode must be enable or revoke" ;; e
 repo=${REPOSITORY_INPUT:-${GITHUB_REPOSITORY:-}}
 [ -n "$repo" ] || fail "repository is empty"
 disable_auto() {
-  if [ "$(gh pr view "$PR_NUMBER" --repo "$repo" --json autoMergeRequest -q '.autoMergeRequest != null')" = "true" ]; then
+  local state
+  state=$(gh pr view "$PR_NUMBER" --repo "$repo" --json autoMergeRequest -q '.autoMergeRequest != null') \
+    || fail "cannot read auto-merge state of PR #$PR_NUMBER"
+  if [ "$state" = "true" ]; then
     gh pr merge --disable-auto "$PR_NUMBER" --repo "$repo"
   fi
 }
@@ -24,7 +27,7 @@ excluded_json=$(printf '%s\n' "${EXCLUDED_DEPS:-}" \
   | jq -R . | jq -cs 'map(select(length > 0))')
 ok=$(printf '%s' "${DEPS_JSON:-}" | jq -r --argjson excluded "$excluded_json" '
   . // [] | if length > 0
-    and all(.dependencyName | type == "string" and length > 0)
+    and all(.dependencyName | type == "string" and test("\\S"))
     and all(.updateType == "version-update:semver-minor"
          or .updateType == "version-update:semver-patch")
     and all(.dependencyName as $name | $excluded | index($name) | not)
