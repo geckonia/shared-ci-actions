@@ -12,6 +12,21 @@ set -euo pipefail
 set -f
 
 fail() { echo "::error::$*" >&2; exit 1; }
+case "${TEST_RUNNER:-cargo}" in
+  cargo|nextest) ;;
+  *) fail "invalid test-runner input: ${TEST_RUNNER:-} (want cargo or nextest)" ;;
+esac
+case "${TIMINGS:-false}" in
+  true|false) ;;
+  *) fail "invalid timings input: ${TIMINGS:-}" ;;
+esac
+if [ "${TEST_RUNNER:-cargo}" = nextest ]; then
+  case " ${TEST_ARGS---workspace --all-targets --locked} " in
+    *" -- "*|*" --doc "*)
+      fail "test-args for nextest must not name --doc or libtest arguments after --"
+      ;;
+  esac
+fi
 checks=${CHECKS:-}
 [ -n "$checks" ] || fail "checks is empty"
 case "$checks" in *[!a-z,]*) fail "checks '$checks' is not a comma-separated check list" ;; esac
@@ -112,30 +127,62 @@ for var in FMT_ARGS CLIPPY_ARGS EXTRA_CLIPPY_ARGS CHECK_ARGS EXTRA_CHECK_ARGS \
   fi
 done
 cd "${WORKING_DIRECTORY:-.}"
+timings_args() { # args-string -> args with --timings in cargo position
+  local args=$1
+  if [ "${TIMINGS:-false}" != true ]; then
+    printf '%s' "$args"
+    return 0
+  fi
+  case " $args " in
+    *" --timings "*|*" --timings="*) printf '%s' "$args" ;;
+    *" -- "*)
+      printf '%s --timings -- %s' "${args%% -- *}" "${args#* -- }"
+      ;;
+    *) printf '%s --timings' "$args" ;;
+  esac
+}
 run_check() { # gate subcommand args...
   local gate=$1 name=$2; shift 2
   case "$seen" in *" $gate "*) ;; *) return 0 ;; esac
-  echo "::group::cargo $name $*"
+  local args="$*"
+  case "$gate" in
+    clippy|check|test|bench|package) args=$(timings_args "$args") ;;
+  esac
+  local label="cargo $name $args"
+  if [ "$gate" = test ] && [ "${TEST_RUNNER:-cargo}" = nextest ]; then
+    label="cargo nextest run $args"
+  fi
+  echo "::group::$label"
   # Arguments split on whitespace by design: inputs name cargo
   # flags, never paths with spaces. Globbing is off so a flag
   # value cannot expand to file names.
-  local rc=0
+  local rc=0 start=$SECONDS
   set -f
-  # shellcheck disable=SC2086,SC2048
-  cargo $name $* || rc=$?
+  if [ "$gate" = test ] && [ "${TEST_RUNNER:-cargo}" = nextest ]; then
+    # shellcheck disable=SC2086
+    cargo nextest run $args || rc=$?
+  else
+    # shellcheck disable=SC2086
+    cargo $name $args || rc=$?
+  fi
   echo "::endgroup::"
+  echo "$label took $((SECONDS - start))s"
   return "$rc"
 }
 run_extra() { # gate subcommand args-string
   local gate=$1 name=$2 args=$3
   case "$seen" in *" $gate "*) ;; *) return 0 ;; esac
   [ -n "$args" ] || return 0
+  case "$gate" in
+    clippy|check) args=$(timings_args "$args") ;;
+  esac
   echo "::group::cargo $name $args"
-  local rc=0
+  local rc=0 start=$SECONDS
   set -f
   # shellcheck disable=SC2086
   cargo $name $args || rc=$?
   echo "::endgroup::"
+  echo "cargo $name $args took $((SECONDS - start))s"
   return "$rc"
 }
 # Fixed order, whatever order the input lists.

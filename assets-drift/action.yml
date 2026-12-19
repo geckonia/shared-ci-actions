@@ -5,6 +5,27 @@ description: >-
   the committed assets drifted.
 author: Tomáš Chvátal
 inputs:
+  toolchain:
+    description: >-
+      Toolchain to install and assert: stable, beta, nightly,
+      or a version. Empty leaves toolchain installation to the
+      caller.
+    required: false
+    default: ""
+  components:
+    description: Toolchain components, comma separated.
+    required: false
+    default: ""
+  cache:
+    description: >-
+      Run Swatinem/rust-cache with the shared generation.
+      Tag refs neither restore nor save.
+    required: false
+    default: "true"
+  cache-shared-key:
+    description: Cache generation shared across jobs.
+    required: false
+    default: rust
   gen-bin:
     description: Generator binary name, run with cargo run --locked.
     required: true
@@ -49,9 +70,58 @@ inputs:
     description: Directory holding the Cargo project.
     required: false
     default: .
+outputs:
+  cache-hit:
+    description: rust-cache cache-hit output, empty with cache off.
+    value: ${{ steps.cache.outputs.cache-hit }}
 runs:
   using: composite
   steps:
+    - name: Validate inputs
+      id: validate
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        COMPONENTS: ${{ inputs.components }}
+        CACHE: ${{ inputs.cache }}
+        CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
+        ASSETS_FEATURES: ${{ inputs.features }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/validate.sh"
+    - name: Install Rust toolchain
+      if: ${{ inputs.toolchain != '' }}
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+      with:
+        toolchain: ${{ inputs.toolchain }}
+        components: ${{ inputs.components }}
+    - name: Assert toolchain
+      if: ${{ inputs.toolchain != '' }}
+      working-directory: ${{ inputs.working-directory }}
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        sibling="$action_path/../setup-rust/assert-toolchain.sh"
+        if [ ! -f "$sibling" ]; then
+          echo "setup-rust sibling script not found: $sibling" >&2
+          exit 2
+        fi
+        bash "$sibling"
+    - name: Cache cargo
+      id: cache
+      if: ${{ inputs.cache == 'true' && !startsWith(github.ref, 'refs/tags/') }}
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: ". -> target"
+        prefix-key: v0-rust
+        shared-key: ${{ steps.validate.outputs.shared-key }}
+        cache-on-failure: "true"
+        cache-targets: "true"
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     - name: Regenerate assets and fail on drift
       shell: bash
       working-directory: ${{ inputs.working-directory }}

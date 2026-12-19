@@ -29,9 +29,10 @@ inputs:
   cache:
     description: >-
       Run Swatinem/rust-cache. Tag refs neither restore nor save. Only
-      true or false.
+      true or false. Cache off sets CARGO_INCREMENTAL=0 for the
+      job.
     required: false
-    default: "false"
+    default: "true"
   cache-workspaces:
     description: rust-cache workspaces input.
     required: false
@@ -40,14 +41,22 @@ inputs:
     description: rust-cache prefix-key input. Empty keeps the default.
     required: false
     default: ""
+  cache-shared-key:
+    description: >-
+      Cache generation shared across jobs. The feature and
+      package scope from the check arguments joins the key, so
+      clippy, test, and assets jobs with one scope share a
+      generation and another scope does not collide.
+    required: false
+    default: rust
   cache-on-failure:
     description: rust-cache cache-on-failure input.
     required: false
-    default: "false"
+    default: "true"
   cache-save-if-main:
     description: Save the cache only on refs/heads/main.
     required: false
-    default: "false"
+    default: "true"
   cache-targets:
     description: rust-cache cache-targets input.
     required: false
@@ -131,14 +140,76 @@ inputs:
       character allowlist; shell syntax fails the step.
     required: false
     default: ""
+  sccache:
+    description: >-
+      Install sccache and compile through it with the GitHub
+      Actions cache backend. Sets RUSTC_WRAPPER,
+      SCCACHE_GHA_ENABLED, and CARGO_INCREMENTAL=0 for the job.
+    required: false
+    default: "false"
+  linker:
+    description: >-
+      Linker for Linux legs: none, mold, or lld. A set linker
+      appends -C link-arg=-fuse-ld=<linker> to RUSTFLAGS for
+      the job, which replaces .cargo/config.toml rustflags.
+    required: false
+    default: none
+  test-runner:
+    description: >-
+      Test leg runner: cargo or nextest. nextest installs the
+      pinned cargo-nextest and runs the test leg through it;
+      generator, extra-test, and doctest legs stay cargo test.
+    required: false
+    default: cargo
+  timings:
+    description: >-
+      Pass --timings to the clippy, check, test, bench, and
+      package legs. The report lands in target/cargo-timings.
+    required: false
+    default: "false"
+  assets-gen-bin:
+    description: >-
+      Generator binary for an assets-drift leg after the
+      checks, in this job. Empty skips the leg; the standalone
+      assets-drift action keeps its own job shape.
+    required: false
+    default: ""
+  assets-package:
+    description: Cargo package holding the assets generator binary.
+    required: false
+    default: ""
+  assets-features:
+    description: Cargo features for the assets generator build.
+    required: false
+    default: gen
+  assets-dirs:
+    description: Committed asset directories for the assets leg.
+    required: false
+    default: "man completions"
+  assets-mode:
+    description: Assets leg mode, output-dir or in-place.
+    required: false
+    default: output-dir
+  assets-output-dir:
+    description: Assets leg output directory. Empty uses a fresh directory.
+    required: false
+    default: ""
   working-directory:
     description: Directory holding the Cargo project.
     required: false
     default: "."
+outputs:
+  cache-hit:
+    description: rust-cache cache-hit output, empty with cache off.
+    value: ${{ steps.cache.outputs.cache-hit }}
+  shared-key:
+    description: The final shared cache key.
+    value: ${{ steps.validate.outputs.shared-key }}
 runs:
   using: composite
   steps:
     - name: Validate inputs
+      id: validate
       shell: bash
       env:
         TOOLCHAIN: ${{ inputs.toolchain }}
@@ -149,54 +220,28 @@ runs:
         CACHE_TARGETS: ${{ inputs.cache-targets }}
         CACHE_PREFIX_KEY: ${{ inputs.cache-prefix-key }}
         CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}
+        CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
+        SCCACHE: ${{ inputs.sccache }}
+        LINKER: ${{ inputs.linker }}
+        TEST_RUNNER: ${{ inputs.test-runner }}
+        TIMINGS: ${{ inputs.timings }}
+        ASSETS_GEN_BIN: ${{ inputs.assets-gen-bin }}
+        ASSETS_PACKAGE: ${{ inputs.assets-package }}
+        ASSETS_FEATURES: ${{ inputs.assets-features }}
+        ASSETS_DIRS: ${{ inputs.assets-dirs }}
+        ASSETS_MODE: ${{ inputs.assets-mode }}
+        ASSETS_OUTPUT_DIR: ${{ inputs.assets-output-dir }}
+        CLIPPY_ARGS: ${{ inputs.clippy-args }}
+        EXTRA_CLIPPY_ARGS: ${{ inputs.extra-clippy-args }}
+        CHECK_ARGS: ${{ inputs.check-args }}
+        TEST_ARGS: ${{ inputs.test-args }}
+        GEN_BIN: ${{ inputs.gen-bin }}
+        GEN_PACKAGE: ${{ inputs.gen-package }}
+        GEN_FEATURES: ${{ inputs.gen-features }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
-        set -euo pipefail
-        case "$TOOLCHAIN" in
-          ""|stable|beta|nightly) ;;
-          *)
-            if ! [[ "$TOOLCHAIN" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
-              echo "invalid toolchain input: $TOOLCHAIN" >&2
-              exit 2
-            fi
-            ;;
-        esac
-        if [ -n "$COMPONENTS" ] && [ -z "$TOOLCHAIN" ]; then
-          echo "components is set but toolchain is empty" >&2
-          exit 2
-        fi
-        if [ -n "$COMPONENTS" ] && ! [[ "$COMPONENTS" =~ ^[A-Za-z0-9_-]+(,[[:space:]]*[A-Za-z0-9_-]+)*$ ]]; then
-          echo "invalid components input: $COMPONENTS" >&2
-          exit 2
-        fi
-        for value in "$CACHE" "$CACHE_ON_FAILURE" "$CACHE_SAVE_IF_MAIN" "$CACHE_TARGETS"; do
-          case "$value" in
-            true|false) ;;
-            *)
-              echo "invalid cache boolean input: $value" >&2
-              exit 2
-              ;;
-          esac
-        done
-        if [ "$CACHE" = true ]; then
-          case "$CACHE_WORKSPACES" in
-            *[![:space:]]*) ;;
-            *) echo "cache-workspaces is empty" >&2; exit 2 ;;
-          esac
-          if [ -n "$CACHE_PREFIX_KEY" ]; then
-            case "$CACHE_PREFIX_KEY" in
-              *[![:space:]]*) ;;
-              *) echo "cache-prefix-key is whitespace only" >&2; exit 2 ;;
-            esac
-          fi
-        fi
-        if [ "$CACHE" != true ]; then
-          if [ -n "$CACHE_PREFIX_KEY" ] || [ "$CACHE_ON_FAILURE" = true ] \
-            || [ "$CACHE_SAVE_IF_MAIN" = true ] || [ "$CACHE_TARGETS" != true ] \
-            || [ "$CACHE_WORKSPACES" != ". -> target" ]; then
-            echo "cache inputs are set but cache is false" >&2
-            exit 2
-          fi
-        fi
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        bash "$action_path/validate.sh"
     - name: Install Rust toolchain
       if: ${{ inputs.toolchain != '' }}
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
@@ -205,46 +250,53 @@ runs:
         components: ${{ inputs.components }}
     - name: Assert toolchain
       if: ${{ inputs.toolchain != '' }}
-      # Assert where the legs run: a rust-toolchain.toml in the
-      # working directory pins the toolchain there.
       working-directory: ${{ inputs.working-directory }}
       shell: bash
       env:
         TOOLCHAIN: ${{ inputs.toolchain }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        sibling="$action_path/../setup-rust/assert-toolchain.sh"
+        if [ ! -f "$sibling" ]; then
+          echo "setup-rust sibling script not found: $sibling" >&2
+          exit 2
+        fi
+        bash "$sibling"
+    - name: Install sccache
+      if: ${{ inputs.sccache == 'true' }}
+      uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+      with:
+        tool: sccache@0.22.0
+        fallback: none
+    - name: Install mold
+      if: ${{ inputs.linker == 'mold' }}
+      uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+      with:
+        tool: mold@3.0.0
+        fallback: none
+    - name: Install lld
+      if: ${{ inputs.linker == 'lld' }}
+      shell: bash
       run: |
         set -euo pipefail
-        rustc --version
-        case "$TOOLCHAIN" in
-          stable|beta|nightly)
-            # A caller rust-toolchain.toml can pin an older
-            # channel build past the install step; compare
-            # against the installed channel toolchain itself.
-            actual=$(rustc --version | cut -d' ' -f2)
-            channel=$(rustc "+$TOOLCHAIN" --version | cut -d' ' -f2)
-            if [ "$actual" != "$channel" ]; then
-              echo "rustc $actual, expected $TOOLCHAIN $channel" >&2
-              exit 1
-            fi
-            ;;
-          [0-9]*.[0-9]*)
-            actual=$(rustc --version | cut -d' ' -f2)
-            if ! [[ "$actual" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-              || { [ "$actual" != "$TOOLCHAIN" ] && [[ "$actual" != "$TOOLCHAIN".* ]]; }; then
-              echo "rustc $actual, expected $TOOLCHAIN" >&2
-              exit 1
-            fi
-            ;;
-          *)
-            echo "invalid toolchain input: $TOOLCHAIN" >&2
-            exit 2
-            ;;
-        esac
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq lld
+        ld.lld --version
+    - name: Install cargo-nextest
+      if: ${{ inputs.test-runner == 'nextest' }}
+      uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+      with:
+        tool: cargo-nextest@0.9.154
+        fallback: none
     - name: Cache cargo
+      id: cache
       if: ${{ inputs.cache == 'true' && !startsWith(github.ref, 'refs/tags/') }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ${{ inputs.cache-workspaces }}
         prefix-key: ${{ inputs.cache-prefix-key || 'v0-rust' }}
+        shared-key: ${{ steps.validate.outputs.shared-key }}
         cache-on-failure: ${{ inputs.cache-on-failure }}
         cache-targets: ${{ inputs.cache-targets }}
         save-if: ${{ inputs.cache-save-if-main != 'true' || github.ref == 'refs/heads/main' }}
@@ -267,11 +319,51 @@ runs:
         GEN_PACKAGE: ${{ inputs.gen-package }}
         GEN_FEATURES: ${{ inputs.gen-features }}
         EXTRA_TEST_ARGS: ${{ inputs.extra-test-args }}
+        TEST_RUNNER: ${{ inputs.test-runner }}
+        TIMINGS: ${{ inputs.timings }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
         bash "$action_path/rust-checks.sh"
+    - name: Assets drift
+      if: ${{ inputs.assets-gen-bin != '' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_GEN_BIN: ${{ inputs.assets-gen-bin }}
+        INPUT_PACKAGE: ${{ inputs.assets-package }}
+        INPUT_FEATURES: ${{ inputs.assets-features }}
+        INPUT_ASSET_DIRS: ${{ inputs.assets-dirs }}
+        INPUT_MODE: ${{ inputs.assets-mode }}
+        INPUT_OUTPUT_DIR: ${{ inputs.assets-output-dir }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
+        sibling="$action_path/../assets-drift/assets-drift.sh"
+        if [ ! -f "$sibling" ]; then
+          echo "assets-drift sibling script not found: $sibling" >&2
+          exit 2
+        fi
+        bash "$sibling"
+    - name: Cache and compiler result
+      if: ${{ always() && (inputs.cache == 'true' || inputs.sccache == 'true') }}
+      shell: bash
+      env:
+        CACHE: ${{ inputs.cache }}
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        SHARED_KEY: ${{ steps.validate.outputs.shared-key }}
+        SCCACHE: ${{ inputs.sccache }}
+      run: |
+        if [ "$CACHE" = true ]; then
+          echo "rust-cache shared-key=$SHARED_KEY cache-hit=${CACHE_HIT:-false}"
+        fi
+        if [ "$SCCACHE" = true ] && command -v sccache > /dev/null; then
+          sccache --show-stats || true
+        fi
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ "$CACHE" = true ]; then
+          echo "- rust-cache shared-key \`$SHARED_KEY\`, cache-hit \`${CACHE_HIT:-false}\`" >> "$GITHUB_STEP_SUMMARY"
+        fi
 branding:
   icon: check-circle
   color: green
