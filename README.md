@@ -713,7 +713,7 @@ merge-capable token stays out of the metadata job.
 | `sign-artifacts` | `files` | required | Newline-separated globs. Every glob must match a file. |
 | `sign-artifacts` | `required` | `true` | `false` skips signing when the private key is empty. |
 | `sign-artifacts` | `working-directory` | `.` | Directory holding the artifacts. |
-| `attest-provenance` | `subject-path` | required | Artifacts to attest. |
+| `attest-provenance` | `subject-path` | empty | Artifacts to attest, or subject-name/subject-digest. |
 | `attest-provenance` | `push-to-registry` | `false` | Push the attestation bundle to the registry. |
 | `crates-publish` | `crates` / `version` / `token` | required | Crates in dependency order, bare version, crates.io token. |
 | `crates-publish` | `publish-args` | `--locked` | Extra cargo publish arguments. |

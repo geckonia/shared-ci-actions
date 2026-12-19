@@ -25,22 +25,34 @@ PYEOF
 # FROM lines naming the image, with or without a stage alias or
 # registry prefix; the tag is the part after the final colon,
 # before any digest.
-tags=$(awk -v image="$image" '
+# Join continuation lines so a split FROM still counts.
+joined=$(python3 - "$dockerfile" <<'PYEOF'
+import sys
+text = open(sys.argv[1]).read()
+print(text.replace("\\\n", " "))
+PYEOF
+)
+tags=$(printf '%s\n' "$joined" | awk -v image="$image" '
   tolower($1) == "from" {
     ref = $2
     if (ref ~ /^--/) ref = $3
     sub(/@.*/, "", ref)
     n = split(ref, parts, "/")
     name = parts[n]
-    if (name ~ ("^" image ":")) { sub("^" image ":", "", name); print name }
-  }' "$dockerfile")
+    prefix = image ":"
+    if (substr(name, 1, length(prefix)) == prefix) {
+      print substr(name, length(prefix) + 1)
+    }
+  }')
 [ -n "$tags" ] || fail "no FROM $image:<tag> line in $dockerfile"
 status=0
 while IFS= read -r tag; do
-  # A tag may carry a variant suffix (1.96-slim); the version
-  # part must equal the channel.
+  # The tag equals the channel, or carries it as the version
+  # part before a variant suffix (1.96.1-slim, channel 1.96.1
+  # or 1.96).
   version=${tag%%-*}
-  if [ "$version" != "$channel" ]; then
+  if [ "$tag" != "$channel" ] && [ "$version" != "$channel" ] \
+      && [ "${version%.*}" != "$channel" ]; then
     echo "::error::$dockerfile $image tag $tag drifts from $toolchain_file channel $channel" >&2
     status=1
   fi
