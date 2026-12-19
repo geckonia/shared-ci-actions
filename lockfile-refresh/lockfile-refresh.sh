@@ -77,7 +77,7 @@ case "$rc" in
     ;;
   2)
     git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base"
-    git checkout -qb "$branch" "origin/$base"
+    git checkout -qB "$branch" "origin/$base"
     ;;
   *) fail "git ls-remote failed ($rc)" ;;
 esac

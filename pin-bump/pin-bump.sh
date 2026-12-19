@@ -27,6 +27,9 @@ for pair in "branch $branch" "base $base"; do
   git check-ref-format "refs/heads/$2" 2>/dev/null || fail "$1 '$2' is not a valid branch name"
 done
 [ "$branch" != "$base" ] || fail "branch and base are both '$branch'; the bump would push straight to the base"
+if [ -n "${DEFAULT_BRANCH:-}" ]; then
+  [ "$branch" != "$DEFAULT_BRANCH" ] || fail "branch '$branch' is the default branch; refusing to push the bump to it"
+fi
 case ${AUTO_MERGE:-false} in true|false) ;; *) fail "auto-merge must be true or false" ;; esac
 
 PAT_TOKEN="$token" TOKEN_NAME="$token_name" BASE_INPUT="$base" \
@@ -41,7 +44,7 @@ unset PIN_TOKEN
 latest=$(gh api "repos/$UPSTREAM/tags" --paginate --jq '.[].name' \
   | grep -E "${TAG_PATTERN:-^v[0-9]+\\.[0-9]+\\.[0-9]+$}" | sort -V | tail -1) || true
 [ -n "$latest" ] || fail "could not determine latest tag of $UPSTREAM"
-current=$(bash -c "$CURRENT_COMMAND") || fail "current-command failed"
+current=$(env -u GH_TOKEN bash -c "$CURRENT_COMMAND") || fail "current-command failed"
 current=$(printf '%s' "$current" | tr -d '[:space:]')
 [ -n "$current" ] || fail "could not determine current pin"
 ref_json=$(gh api "repos/$UPSTREAM/git/refs/tags/$latest") || fail "cannot resolve tag $latest"
@@ -61,6 +64,12 @@ if [ "$latest" = "$current" ]; then
   out changed false; out pr ""
   exit 0
 fi
+newest=$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -1)
+if [ "$newest" != "$latest" ]; then
+  echo "current pin $current is ahead of latest tag $latest; no downgrade."
+  out changed false; out pr ""
+  exit 0
+fi
 
 gh auth setup-git --hostname github.com >/dev/null
 git config user.name "github-actions[bot]"
@@ -76,7 +85,7 @@ case "$rc" in
     git checkout -qB "$branch" "origin/$base" ;;
   2)
     git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base"
-    git checkout -qb "$branch" "origin/$base" ;;
+    git checkout -qB "$branch" "origin/$base" ;;
   *) fail "git ls-remote failed ($rc)" ;;
 esac
 

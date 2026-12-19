@@ -15,8 +15,10 @@ case "$token" in
   "") fail "secrets.$token_name is not set. Create a fine-grained PAT with contents:write and pull-requests:write and store it as $token_name." ;;
   *) fail "secrets.$token_name is not a fine-grained PAT (github_pat_)" ;;
 esac
+[[ $token =~ ^[A-Za-z0-9_.-]+$ ]] || fail "secrets.$token_name holds characters a PAT cannot contain"
 repository=${REPOSITORY_INPUT:-${GITHUB_REPOSITORY:-}}
 [ -n "$repository" ] || fail "repository is empty; cannot verify the token"
+case "$repository" in */*/*|*[!A-Za-z0-9_./-]*) fail "repository '$repository' is not owner/name" ;; */*) ;; *) fail "repository '$repository' is not owner/name" ;; esac
 base=${BASE_INPUT:-${DEFAULT_BRANCH:-}}
 [ -n "$base" ] || fail "base is empty; cannot verify pull-requests write"
 git check-ref-format "refs/heads/$base" 2>/dev/null || fail "base '$base' is not a valid branch name"

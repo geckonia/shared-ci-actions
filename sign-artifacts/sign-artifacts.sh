@@ -57,6 +57,7 @@ if ! gpg --batch --list-secret-keys --with-colons | awk -F: -v fpr="$GPG_SIGNING
 fi
 echo "signing with subkey: $GPG_SIGNING_FINGERPRINT"
 sign_args=(--batch --yes --pinentry-mode loopback --detach-sign --armor --local-user "$GPG_SIGNING_FINGERPRINT")
+signed=0
 for f in "${files[@]}"; do
   case "$f" in
     *.asc) echo "skipping signature file $f"; continue ;;
@@ -72,5 +73,7 @@ for f in "${files[@]}"; do
     gpg "${sign_args[@]}" -o "$tmp_sig" -- "$f"
   fi
   mv -- "$tmp_sig" "$f.asc"
+  signed=$((signed + 1))
   echo "signed $f"
 done
+[ "$signed" -gt 0 ] || fail "files named only signature files; nothing was signed"
