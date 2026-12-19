@@ -38,16 +38,6 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 100
   - package-ecosystem: "github-actions"
-    directory: "/freshness"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 100
-  - package-ecosystem: "github-actions"
-    directory: "/rust-checks"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 100
-  - package-ecosystem: "github-actions"
     directory: "/codeql"
     schedule:
       interval: "weekly"
@@ -58,11 +48,6 @@ updates:
           - "github/codeql-action/*"
   - package-ecosystem: "github-actions"
     directory: "/dependency-review"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 100
-  - package-ecosystem: "github-actions"
-    directory: "/assets-drift"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 100
@@ -88,3 +73,29 @@ updates:
         group-by: dependency-name
         patterns:
           - "actions/attest-build-provenance"
+  # The toolchain, cache, and tool installer pins repeat across
+  # these actions and move together; the CI pin guard holds
+  # each pin to one value.
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/setup-rust"
+      - "/rust-checks"
+      - "/assets-drift"
+      - "/freshness"
+      - "/rust-deny"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 100
+    groups:
+      rust-toolchain:
+        group-by: dependency-name
+        patterns:
+          - "dtolnay/rust-toolchain"
+      rust-cache:
+        group-by: dependency-name
+        patterns:
+          - "Swatinem/rust-cache"
+      install-action:
+        group-by: dependency-name
+        patterns:
+          - "taiki-e/install-action"
