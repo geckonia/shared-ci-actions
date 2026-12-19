@@ -62,10 +62,24 @@ jobs:
           bash gate/gate-test.sh
           bash lint/lint-test.sh
           bash docker-build/docker-build-test.sh
+          bash templates/templates-test.sh
+          bash narration-check/narration-test.sh
           bash dependabot-automerge/dependabot-automerge-test.sh
           test "$(grep -c 'actions/attest-build-provenance@' release-publish/action.yml)" = "1"
           test "$(grep -c 'actions/attest-build-provenance@' attest-provenance/action.yml)" = "1"
           test "$(grep -ho 'actions/attest-build-provenance@[^ ]*' release-publish/action.yml attest-provenance/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
+          # Repeated pins are one version: the lint action repeats
+          # the typos, dependency-review, and actionlint pins of
+          # their home actions, and each pair holds one value,
+          # version comment and digest included.
+          test "$(grep -c 'crate-ci/typos@' typos/action.yml)" = "1"
+          test "$(grep -c 'crate-ci/typos@' lint/action.yml)" = "1"
+          test "$(grep -ho 'crate-ci/typos@[^ ]* # v[^ ]*' typos/action.yml lint/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
+          test "$(grep -c 'actions/dependency-review-action@' dependency-review/action.yml)" = "1"
+          test "$(grep -c 'actions/dependency-review-action@' lint/action.yml)" = "1"
+          test "$(grep -ho 'actions/dependency-review-action@[^ ]* # v[^ ]*' dependency-review/action.yml lint/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
+          test "$(grep -ho 'ACTIONLINT_VERSION: [^ ]*' actionlint/action.yml lint/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
+          test "$(grep -ho 'ACTIONLINT_SHA256: [^ ]*' actionlint/action.yml lint/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
           bash attest-provenance/attest-provenance-test.sh
       - name: Cache audit of this repository
         uses: ./cache-audit
@@ -462,6 +476,16 @@ jobs:
         uses: ./paths-filter
         with:
           base: missing-ref
+      - id: paths-filter-option-base
+        continue-on-error: true
+        uses: ./paths-filter
+        with:
+          base: --output=/tmp/paths-filter-pwn
+      - id: docker-empty-push
+        continue-on-error: true
+        uses: ./docker-build
+        with:
+          push: ""
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
@@ -492,6 +516,8 @@ jobs:
             gate-failure=${{ steps.gate-failure.outcome }}
             docker-push-tags=${{ steps.docker-push-tags.outcome }}
             paths-filter-base=${{ steps.paths-filter-base.outcome }}
+            paths-filter-option-base=${{ steps.paths-filter-option-base.outcome }}
+            docker-empty-push=${{ steps.docker-empty-push.outcome }}
         run: |
           set -euo pipefail
           for outcome in $OUTCOMES; do
@@ -599,6 +625,20 @@ jobs:
         with:
           shellcheck-globs: "*/*.sh"
           dependency-review-allow-licenses: '0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, ISC, MIT, Unicode-3.0, Unlicense, Zlib'
+      - name: Fixture subdirectory and root typos config
+        run: |
+          mkdir -p fixture-lint
+          printf '%s\n' '[default]' > lint-fixture-typos.toml
+      # The typos config path resolves at the checkout root even
+      # with a subdirectory working directory, and the stale
+      # dependency-review config of an unselected check does not
+      # fail the job.
+      - uses: ./lint
+        with:
+          checks: typos
+          working-directory: fixture-lint
+          typos-config: lint-fixture-typos.toml
+          dependency-review-config-file: missing.toml
 
   docker-fixture:
     runs-on: ubuntu-latest

@@ -11,7 +11,9 @@ inputs:
     description: >-
       Diff base ref. Empty uses the pull request base SHA,
       then the push before SHA, then origin/main in the
-      checkout. An all-zero base classifies as code.
+      checkout. An all-zero base and an empty diff classify as
+      code; both sides of a rename or copy classify; an
+      option-like or unresolvable base fails.
     required: false
     default: ""
   ignore-patterns:
@@ -29,7 +31,7 @@ inputs:
     default: .
 outputs:
   docs-only:
-    description: "true when every changed file is documentation."
+    description: "true when the diff is non-empty and every changed path is documentation."
     value: ${{ steps.filter.outputs.docs-only }}
   code:
     description: "true when a changed file is not documentation."

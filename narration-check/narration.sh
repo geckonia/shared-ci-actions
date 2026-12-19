@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # Run the narration checker in the scan mode the inputs name.
 # The checker script sits beside this script; the lint action
-# runs this script through its sibling path.
+# runs this script through its sibling path. An explicitly
+# empty scan or self-test fails: the actions forward the raw
+# input value, where empty is not the default. An unset
+# variable takes the action default, for standalone runs.
 set -euo pipefail
-case "${INPUT_SCAN:-both}" in
+scan="${INPUT_SCAN-both}"
+case "$scan" in
   diff|all|both) ;;
   *)
-    echo "invalid scan input: ${INPUT_SCAN:-} (want diff, all, or both)" >&2
+    echo "invalid scan input: $scan (want diff, all, or both)" >&2
     exit 2
     ;;
 esac
-case "${INPUT_SELF_TEST:-true}" in
+self_test="${INPUT_SELF_TEST-true}"
+case "$self_test" in
   true|false) ;;
   *)
-    echo "invalid self-test input: ${INPUT_SELF_TEST:-} (want true or false)" >&2
+    echo "invalid self-test input: $self_test (want true or false)" >&2
     exit 2
     ;;
 esac
@@ -34,13 +39,13 @@ if [ ! -f "$checker" ]; then
   echo "narration checker not found: $checker" >&2
   exit 2
 fi
-if [ "${INPUT_SELF_TEST:-true}" = "true" ]; then
+if [ "$self_test" = "true" ]; then
   python3 "$checker" --self-test
 fi
-if [ "${INPUT_SCAN:-both}" = "all" ] || [ "${INPUT_SCAN:-both}" = "both" ]; then
+if [ "$scan" = "all" ] || [ "$scan" = "both" ]; then
   python3 "$checker" --all ${args[@]+"${args[@]}"}
 fi
-if [ "${INPUT_SCAN:-both}" = "diff" ] || [ "${INPUT_SCAN:-both}" = "both" ]; then
+if [ "$scan" = "diff" ] || [ "$scan" = "both" ]; then
   base="${INPUT_BASE:-}"
   if [ -z "$base" ]; then
     base="${EVENT_BASE_SHA:-}"

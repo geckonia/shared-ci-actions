@@ -1028,8 +1028,13 @@ whole shape with timeout defaults.
 
 Runs actionlint with shellcheck, typos, narration-check, and
 dependency-review in one job instead of one runner per check.
-Every selected check runs; the job fails at the end naming
-each failed check, so one failure does not mask the rest.
+Every selected check runs, after an installer or input
+validator failure too; the job fails at the end naming each
+failed step, installer and validators included, so one
+failure does not mask the rest. The typos and
+dependency-review config paths resolve at the checkout root,
+where their checks run, and validate only when their check is
+selected.
 Dependency review runs on pull request events only and
 reports a skip on other events. The narration scan needs a
 full-history checkout. The standalone `actionlint`, `typos`,
@@ -1050,8 +1055,13 @@ Builds a container image with buildx and the GitHub Actions
 layer cache (`cache-from`/`cache-to: type=gha,mode=max`) under
 one `cache-scope` per image, so layers restore across runs
 instead of recompiling in the image build. The calling job
-keeps registry login; `push: "true"` requires `tags`.
-`templates/docker.yml` is the whole shape.
+keeps registry login; `push: "true"` requires `tags`, and an
+explicitly empty `push`, `provenance`, `cache-scope`, or
+`context` fails instead of taking the default.
+`templates/docker.yml` is the whole shape; its pull request
+trigger is not paths-filtered, so a source change that breaks
+the image build builds on the pull request. The rust template
+legs restore the cargo cache and only main saves it.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/docker-build@<full-commit-sha> # v3.0.0
@@ -1208,8 +1218,8 @@ keeps registry login; `push: "true"` requires `tags`.
 | `lint` | `typos-files` / `typos-config` / `typos-isolated` | empty / empty / `false` | Typos inputs, as the `typos` action. |
 | `lint` | `narration-base` / `narration-scan` / `narration-paths` / `narration-allowlist-file` | empty / `both` / empty / empty | Narration inputs, as the `narration-check` action. |
 | `lint` | `dependency-review-fail-on-severity` / `dependency-review-comment-summary-in-pr` / `dependency-review-allow-licenses` / `dependency-review-allow-dependencies-licenses` / `dependency-review-config-file` | empty | Dependency review inputs, as the `dependency-review` action. Pull request events only. |
-| `lint` | `working-directory` | `.` | Directory holding the checkout to check. |
-| `docker-build` | `context` / `file` / `tags` / `platforms` / `push` / `build-args` / `target` / `cache-scope` / `provenance` | `.` / empty / empty / empty / `false` / empty / empty / `docker` / `false` | Image build with `type=gha,mode=max` layer cache. `push` requires `tags`. |
+| `lint` | `working-directory` | `.` | Directory holding the checkout to check. Applies to actionlint and narration; typos, dependency-review, and their validation run at the checkout root. |
+| `docker-build` | `context` / `file` / `tags` / `platforms` / `push` / `build-args` / `target` / `cache-scope` / `provenance` | `.` / empty / empty / empty / `false` / empty / empty / `docker` / `false` | Image build with `type=gha,mode=max` layer cache. `push` requires `tags`; an explicitly empty `context`, `push`, `cache-scope`, or `provenance` fails. |
 
 ## Permissions
 
