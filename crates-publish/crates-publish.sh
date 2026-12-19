@@ -49,9 +49,13 @@ while IFS= read -r crate; do
   done
   case "$status" in
     200)
-      if [ "$(jq -r '.version.yanked // false' "$resp_file" 2>/dev/null)" = "true" ]; then
-        fail "$crate $VERSION is yanked on crates.io; dependents cannot resolve it"
-      fi
+      yanked=$(jq -r '.version.yanked' "$resp_file" 2>/dev/null) \
+        || fail "crates.io response for $crate $VERSION is unreadable; refusing to publish on unknown state"
+      case "$yanked" in
+        true) fail "$crate $VERSION is yanked on crates.io; dependents cannot resolve it" ;;
+        false) ;;
+        *) fail "crates.io response for $crate $VERSION has no yanked flag; refusing to publish on unknown state" ;;
+      esac
       echo "$crate $VERSION already on crates.io, skipping" ;;
     404)
       echo "publishing $crate $VERSION"

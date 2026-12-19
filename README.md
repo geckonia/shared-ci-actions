@@ -522,7 +522,6 @@ existence check sends no credential.
           token: ${{ steps.auth.outputs.token }}
 ```
 
-
 ### `pat-check`
 
 Verifies a fine-grained PAT authenticates, carries push
@@ -570,11 +569,10 @@ calling workflow keeps the schedule, concurrency,
           token-name: SKILL_TAG_BUMP_PAT
           upstream: openSUSE/openSUSE-packaging-skill
           current-command: grep -oP '^ARG PACKAGING_SKILL_TAG=\K.*' Dockerfile
-          update-command: sed -i "s/$CURRENT/$LATEST/g; s/$OLD_SHA/$SHA/g" Dockerfile
+          update-command: sed -i "s/$CURRENT/$LATEST/g" Dockerfile
           paths: Dockerfile
           branch: skill-tag-bump
 ```
-
 
 ### `toolchain-drift`
 
