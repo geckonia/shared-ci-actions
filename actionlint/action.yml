@@ -2,6 +2,7 @@
 name: actionlint
 description: >-
   Run actionlint and shellcheck over workflow and script files.
+  A glob matching no file is a clean no-op.
   Linux x86_64 runners only: the pinned actionlint tarball is the
   linux_amd64 build.
 author: Tomáš Chvátal
@@ -9,10 +10,9 @@ inputs:
   shellcheck-globs:
     description: >-
       Shell globs naming the scripts shellcheck checks, whole-file,
-      space-separated or one glob per line. Every glob must match
-      at least one file: an emptied directory fails the step
-      instead of passing without checking anything. Empty skips
-      the shellcheck step.
+      space-separated or one glob per line. A glob matching no
+      file is a clean no-op, so a repository with no shell
+      scripts passes. Empty skips the shellcheck step.
     required: false
     default: "scripts/*.sh .github/workflows/*.sh"
   working-directory:
