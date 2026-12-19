@@ -5,7 +5,7 @@
 # the prebuilt binary needs no toolchain. Linux x86_64 only:
 # the pinned artifact is the x86_64 musl build, and another
 # platform fails with that named. Feature selection stays with
-# deny.toml; no --all-features is added.
+# deny.toml; --all-features passes only when the input asks.
 set -euo pipefail
 
 manifest=${INPUT_MANIFEST-Cargo.toml}
