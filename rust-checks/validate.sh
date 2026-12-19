@@ -26,7 +26,7 @@ if [ -z "${ASSETS_GEN_BIN:-}" ]; then
   fi
 fi
 
-action_path=$(printf '%s' "${ACTION_PATH:-.}" | tr '\' '/')
+action_path=$(printf '%s' "${ACTION_PATH:-.}" | tr '\134' '/')
 setup_script="$action_path/../setup-rust/setup-rust.sh"
 cache_key="$action_path/../setup-rust/cache-key.py"
 for sibling in "$setup_script" "$cache_key"; do
@@ -51,5 +51,5 @@ fragment=$(CACHE_KEY_INPUTS="$fragment_inputs" \
 if [ "${CACHE:-true}" = true ]; then
   CACHE_KEY_EXTRA=$fragment bash "$setup_script"
 else
-  CACHE_KEY_EXTRA= bash "$setup_script"
+  CACHE_KEY_EXTRA='' bash "$setup_script"
 fi
