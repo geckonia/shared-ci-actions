@@ -146,7 +146,7 @@ run_check() { # gate subcommand args...
   case "$seen" in *" $gate "*) ;; *) return 0 ;; esac
   local args="$*"
   case "$gate" in
-    clippy|check|test|bench|package) args=$(timings_args "$args") ;;
+    check|test|bench) args=$(timings_args "$args") ;;
   esac
   local label="cargo $name $args"
   if [ "$gate" = test ] && [ "${TEST_RUNNER:-cargo}" = nextest ]; then
@@ -174,7 +174,7 @@ run_extra() { # gate subcommand args-string
   case "$seen" in *" $gate "*) ;; *) return 0 ;; esac
   [ -n "$args" ] || return 0
   case "$gate" in
-    clippy|check) args=$(timings_args "$args") ;;
+    check) args=$(timings_args "$args") ;;
   esac
   echo "::group::cargo $name $args"
   local rc=0 start=$SECONDS

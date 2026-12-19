@@ -43,10 +43,10 @@ inputs:
     default: ""
   cache-shared-key:
     description: >-
-      Cache generation shared across jobs. The feature and
-      package scope from the check arguments joins the key, so
-      clippy, test, and assets jobs with one scope share a
-      generation and another scope does not collide.
+      Cache generation shared across jobs. The feature scope
+      from the check arguments joins the key, so clippy, test,
+      and assets jobs with one scope share a generation and
+      another scope does not collide.
     required: false
     default: rust
   cache-on-failure:
@@ -163,8 +163,7 @@ inputs:
     default: cargo
   timings:
     description: >-
-      Pass --timings to the clippy, check, test, bench, and
-      package legs. The report lands in target/cargo-timings.
+      Pass --timings to the check, test, and bench legs. The report lands in target/cargo-timings.
     required: false
     default: "false"
   assets-gen-bin:
