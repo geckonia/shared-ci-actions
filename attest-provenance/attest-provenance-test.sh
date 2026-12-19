@@ -11,4 +11,5 @@ if run "" "ghcr.io/geckonia/tool" "sha256:nothex" false 2>/dev/null; then echo "
 if run "" "ghcr.io/geckonia/tool" "sha256:0123" false 2>/dev/null; then echo "FAIL: short digest" >&2; exit 1; fi
 if run "" "" "" false 2>/dev/null; then echo "FAIL: no subject" >&2; exit 1; fi
 if run "dist/*.tar.gz" "" "" maybe 2>/dev/null; then echo "FAIL: bad push flag" >&2; exit 1; fi
+if run "dist/*.tar.gz" "" "" "" 2>/dev/null; then echo "FAIL: empty push flag" >&2; exit 1; fi
 echo "attest-provenance tests passed"

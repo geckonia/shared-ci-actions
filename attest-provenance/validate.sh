@@ -2,14 +2,14 @@
 # Validate attest-provenance inputs before the upstream action.
 set -euo pipefail
 fail() { echo "::error::$*" >&2; exit 1; }
-case "${PUSH_TO_REGISTRY:-false}" in
+case "${PUSH_TO_REGISTRY-false}" in
   true|false) ;;
   *) fail "push-to-registry must be true or false" ;;
 esac
 if [ -n "${SUBJECT_PATH:-}" ] && { [ -n "${SUBJECT_NAME:-}" ] || [ -n "${SUBJECT_DIGEST:-}" ]; }; then
   fail "subject-path and subject-name/subject-digest are alternatives"
 fi
-if [ "${PUSH_TO_REGISTRY:-false}" = true ] && [ -z "${SUBJECT_NAME:-}" ]; then
+if [ "${PUSH_TO_REGISTRY-false}" = true ] && [ -z "${SUBJECT_NAME:-}" ]; then
   fail "push-to-registry needs subject-name/subject-digest"
 fi
 if [ -z "${SUBJECT_PATH:-}" ]; then
