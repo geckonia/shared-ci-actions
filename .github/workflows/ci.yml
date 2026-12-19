@@ -40,6 +40,7 @@ jobs:
           bash post-release-bump/post-release-bump-test.sh
           bash lockfile-refresh/lockfile-refresh-test.sh
           bash rust-checks/rust-checks-test.sh
+          bash rust-deny/rust-deny-test.sh
           bash sign-artifacts/sign-artifacts-test.sh
           bash crates-publish/crates-publish-test.sh
           bash pat-check/pat-check-test.sh
@@ -380,6 +381,11 @@ jobs:
           language: c-cpp
           build-mode: manual
           build-command: "env true"
+      - id: rust-deny-manifest
+        continue-on-error: true
+        uses: ./rust-deny
+        with:
+          manifest: missing.toml
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
@@ -398,6 +404,7 @@ jobs:
             toolchain-pin-flow=${{ steps.toolchain-pin-flow.outcome }}
             codeql-whitespace=${{ steps.codeql-whitespace.outcome }}
             codeql-noop=${{ steps.codeql-noop.outcome }}
+            rust-deny-manifest=${{ steps.rust-deny-manifest.outcome }}
         run: |
           set -euo pipefail
           for outcome in $OUTCOMES; do

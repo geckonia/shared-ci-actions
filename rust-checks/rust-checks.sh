@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Run the shared Rust check set in a fixed order. The caller
-# installs the toolchain and cache; per-check argument inputs carry
-# the consuming repository scope and features.
+# Run the shared Rust check set in a fixed order. Toolchain and
+# cache install in the action when the inputs ask; per-check
+# argument inputs carry the consuming repository scope and
+# features. Extra clippy, check, and doc argument inputs run a
+# second scoped pass for a feature-gated generator; gen-bin runs
+# the generator tests; extra-test-args lines run further cargo
+# test argument lists.
 set -euo pipefail
 
 fail() { echo "::error::$*" >&2; exit 1; }
 checks=${CHECKS:-}
 [ -n "$checks" ] || fail "checks is empty"
 case "$checks" in *[!a-z,]*) fail "checks '$checks' is not a comma-separated check list" ;; esac
-case "$checks" in ,*|*,|*,,*) fail "checks '$checks' holds an empty entry" ;; esac
 
 seen=" "
 old_ifs=$IFS; IFS=,
@@ -17,13 +20,41 @@ list=($checks)
 IFS=$old_ifs
 for check in "${list[@]}"; do
   case "$check" in
-    fmt|clippy|test|check|doc|doctest|bench) ;;
+    fmt|clippy|test|check|doc|doctest|bench|package) ;;
     "") fail "checks '$checks' holds an empty entry" ;;
-    *) fail "unknown check '$check' (known: fmt,clippy,test,check,doc,doctest,bench)" ;;
+    *) fail "unknown check '$check' (known: fmt,clippy,test,check,doc,doctest,bench,package)" ;;
   esac
   case "$seen" in *" $check "*) fail "check '$check' is repeated" ;; esac
   seen="$seen$check "
 done
+
+# Generator and extra-test inputs validate before cargo runs, so
+# an invalid name or shell syntax fails instead of narrowing or
+# widening the legs silently.
+for pair in "gen-bin ${GEN_BIN:-}" "gen-package ${GEN_PACKAGE:-}" \
+            "gen-features ${GEN_FEATURES:-gen}"; do
+  # shellcheck disable=SC2086
+  set -- $pair
+  if [ "$#" -gt 2 ]; then
+    fail "$1 names one value"
+  fi
+  if [ "$#" -eq 2 ]; then
+    case "$2" in
+      *[!A-Za-z0-9_./-]*|'') fail "invalid $1 entry: $2" ;;
+    esac
+  fi
+done
+extra_lines=${EXTRA_TEST_ARGS:-}
+if [ -n "$extra_lines" ]; then
+  printf '%s\n' "$extra_lines" | while IFS= read -r line; do
+    case "$line" in
+      *[![:space:]A-Za-z0-9_./:=@%+,-]*)
+        echo "::error::invalid extra-test-args line: $line" >&2
+        exit 1
+        ;;
+    esac
+  done
+fi
 
 cd "${WORKING_DIRECTORY:-.}"
 run_check() { # gate subcommand args...
@@ -31,21 +62,50 @@ run_check() { # gate subcommand args...
   case "$seen" in *" $gate "*) ;; *) return 0 ;; esac
   echo "::group::cargo $name $*"
   # Arguments split on whitespace by design: inputs name cargo
-  # flags, never paths with spaces. Globbing is off so a flag
-  # value cannot expand to file names.
-  local rc=0
-  set -f
+  # flags, never paths with spaces.
   # shellcheck disable=SC2086,SC2048
-  cargo $name $* || rc=$?
-  set +f
+  cargo $name $*
   echo "::endgroup::"
-  return "$rc"
+}
+run_extra() { # gate subcommand args-string
+  local gate=$1 name=$2 args=$3
+  case "$seen" in *" $gate "*) ;; *) return 0 ;; esac
+  [ -n "$args" ] || return 0
+  echo "::group::cargo $name $args"
+  # shellcheck disable=SC2086
+  cargo $name $args
+  echo "::endgroup::"
 }
 # Fixed order, whatever order the input lists.
-run_check fmt fmt "${FMT_ARGS---all -- --check}"
-run_check clippy clippy "${CLIPPY_ARGS---workspace --all-targets --locked -- -D warnings}"
-run_check check check "${CHECK_ARGS---workspace --all-targets --locked}"
-run_check doc doc "${DOC_ARGS---workspace --no-deps --document-private-items --locked}"
-run_check test test "${TEST_ARGS---workspace --all-targets --locked}"
-run_check doctest test "${DOCTEST_ARGS---workspace --doc --locked}"
-run_check bench bench "${BENCH_ARGS---workspace --locked --no-run}"
+run_check fmt fmt "${FMT_ARGS:---all -- --check}"
+run_check clippy clippy "${CLIPPY_ARGS:---workspace --all-targets --locked -- -D warnings}"
+run_extra clippy clippy "${EXTRA_CLIPPY_ARGS:-}"
+run_check check check "${CHECK_ARGS:---workspace --all-targets --locked}"
+run_extra check check "${EXTRA_CHECK_ARGS:-}"
+# Rustdoc warnings are not errors without the escalation.
+RUSTDOCFLAGS="-D warnings" run_check doc doc "${DOC_ARGS:---workspace --no-deps --document-private-items --locked}"
+RUSTDOCFLAGS="-D warnings" run_extra doc doc "${EXTRA_DOC_ARGS:-}"
+run_check test test "${TEST_ARGS:---workspace --all-targets --locked}"
+if [ -n "${GEN_BIN:-}" ]; then
+  gen_pkg=""
+  if [ -n "${GEN_PACKAGE:-}" ]; then
+    gen_pkg="-p $GEN_PACKAGE"
+  fi
+  echo "::group::cargo test --locked $gen_pkg --features ${GEN_FEATURES:-gen} --bin $GEN_BIN"
+  # shellcheck disable=SC2086
+  cargo test --locked $gen_pkg --features "${GEN_FEATURES:-gen}" --bin "$GEN_BIN"
+  echo "::endgroup::"
+fi
+if [ -n "$extra_lines" ]; then
+  printf '%s\n' "$extra_lines" | while IFS= read -r line; do
+    if [ -n "$line" ]; then
+      echo "::group::cargo test --locked $line"
+      # shellcheck disable=SC2086
+      cargo test --locked $line
+      echo "::endgroup::"
+    fi
+  done
+fi
+run_check doctest test "${DOCTEST_ARGS:---workspace --doc --locked}"
+run_check bench bench "${BENCH_ARGS:---workspace --locked --no-run}"
+run_check package package "${PACKAGE_ARGS:---workspace --locked}"

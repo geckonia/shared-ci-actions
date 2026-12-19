@@ -34,3 +34,20 @@ grep -qx 'clippy --features \*' "$tmp/cargo.log" || fail "args glob-expanded"
 FMT_ARGS='' run fmt >/dev/null 2>&1 || fail "empty fmt args"
 grep -qx 'fmt' "$tmp/cargo.log" || fail "empty args resurrected defaults"
 echo "rust-checks tests passed"
+
+# Extra scoped runs, generator tests, extra test lines, package.
+: >"$tmp/cargo.log"
+EXTRA_CLIPPY_ARGS="-p bugwarden --features gen --all-targets --locked -- -D warnings" \
+GEN_BIN=geectl-gen EXTRA_TEST_ARGS="--lib http --features ureq/gzip" \
+  run clippy,test,package >/dev/null 2>&1 || fail "extra legs"
+printf '%s\n' \
+  "clippy --workspace --all-targets --locked -- -D warnings" \
+  "clippy -p bugwarden --features gen --all-targets --locked -- -D warnings" \
+  "test --workspace --all-targets --locked" \
+  "test --locked --features gen --bin geectl-gen" \
+  "test --locked --lib http --features ureq/gzip" \
+  "package --workspace --locked" >"$tmp/expected"
+diff "$tmp/expected" "$tmp/cargo.log" || fail "extra legs argv"
+(export GEN_BIN="a b"; run test) >"$tmp/log" 2>&1 && fail "gen-bin with space accepted"
+(export EXTRA_TEST_ARGS="--lib; rm"; run test) >"$tmp/log" 2>&1 && fail "extra-test shell syntax accepted"
+echo "rust-checks extra-leg tests passed"
