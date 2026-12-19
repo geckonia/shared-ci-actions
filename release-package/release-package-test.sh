@@ -353,4 +353,36 @@ with tarfile.open(sys.argv[1], "r:gz") as tar:
         assert member.uname == "" and member.gname == "", member.name
 ' "$tmp/work/tool-1.2.3-x86_64-unknown-linux-gnu.tar.gz" \
   || fail "tarball ownership not normalized"
+# Folded paths compute once per entry, not per comparison:
+# a python3 shim counts case-folding interpreter launches.
+mkdir -p "$tmp/shim"
+real_python3=$(command -v python3)
+cat >"$tmp/shim/python3" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *casefold*) echo fold >>"\$FOLD_LOG" ;; esac
+exec $real_python3 "\$@"
+EOF
+chmod +x "$tmp/shim/python3"
+many_bins=""; many_files=""
+for i in 1 2 3 4 5 6; do
+  printf 'bin\n' >"$tmp/work/target/x86_64-unknown-linux-gnu/release/tool$i"
+  chmod +x "$tmp/work/target/x86_64-unknown-linux-gnu/release/tool$i"
+  printf 'doc\n' >"$tmp/work/file$i.txt"
+  many_bins="${many_bins}tool$i
+"
+  many_files="${many_files}file$i.txt
+"
+done
+: >"$tmp/folds"
+: >"$GITHUB_OUTPUT"
+env -i PATH="$tmp/shim:$PATH" FOLD_LOG="$tmp/folds" \
+  GITHUB_OUTPUT="$GITHUB_OUTPUT" WORKING_DIRECTORY="$tmp/work" \
+  INPUT_NAME=tool INPUT_VERSION=1.2.3 \
+  INPUT_TARGET=x86_64-unknown-linux-gnu \
+  INPUT_BINARIES="$many_bins" INPUT_FILES="$many_files" \
+  bash "$script_dir/release-package.sh" \
+  || fail "many entries not packaged"
+fold_count=$(awk 'END { print NR }' "$tmp/folds")
+[ "$fold_count" -le 12 ] \
+  || fail "folding launched $fold_count interpreters for 12 entries"
 echo "release-package tests pass"

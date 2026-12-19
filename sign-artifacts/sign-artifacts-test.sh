@@ -250,4 +250,29 @@ printf 'artifact\n' > "$tmp/dist-long/short.tar.gz"
   SIGN_FILES="$(printf 'dist-long/short.tar.gz\ndist-long/%s.tar.gz.asc' "$(printf 'b%.0s' $(seq 1 244))")" \
   WORKING_DIRECTORY=. bash "$here/sign-artifacts.sh") >"$tmp/log" 2>&1 \
   || fail "255-byte signature input not skipped"
+# Folded paths compute once per artifact, not per comparison:
+# a python3 shim counts case-folding interpreter launches.
+mkdir -p "$tmp/shim" "$tmp/dist-many"
+real_python3=$(command -v python3)
+cat >"$tmp/shim/python3" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *casefold*) echo fold >>"\$FOLD_LOG" ;; esac
+exec $real_python3 "\$@"
+EOF
+chmod +x "$tmp/shim/python3"
+many_files=""
+for i in 1 2 3 4 5 6 7 8; do
+  printf 'artifact\n' >"$tmp/dist-many/tool$i.tar.gz"
+  many_files="${many_files}dist-many/tool$i.tar.gz
+"
+done
+: >"$tmp/folds"
+(cd "$tmp" && PATH="$tmp/shim:$PATH" FOLD_LOG="$tmp/folds" \
+  GPG_PRIVATE_KEY="$subkey" GPG_PASSPHRASE=test-pass \
+  GPG_SIGNING_FINGERPRINT="$sub_fpr" SIGN_FILES="$many_files" \
+  WORKING_DIRECTORY=. bash "$here/sign-artifacts.sh") >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "many artifacts not signed"; }
+fold_count=$(awk 'END { print NR }' "$tmp/folds")
+[ "$fold_count" -le 24 ] \
+  || fail "folding launched $fold_count interpreters for 8 artifacts"
 echo "sign-artifacts tests passed"
