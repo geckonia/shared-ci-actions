@@ -99,3 +99,7 @@ updates:
         group-by: dependency-name
         patterns:
           - "taiki-e/install-action"
+      github-script:
+        group-by: dependency-name
+        patterns:
+          - "actions/github-script"
