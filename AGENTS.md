@@ -9,10 +9,11 @@ Composite GitHub Actions shared by the Geckonia repositories:
 `release-checksums/`, `release-publish/`,
 `pat-check/`, `check-version/`, `pin-bump/`,
 `toolchain-drift/`, `cache-prune/`, `cache-audit/`,
-`mutants/`, `setup-rust/`, and `dependabot-automerge/`.
-The `templates/` directory holds workflow templates the
-consuming repository copies in, schedule triggers included.
-Every action is a composite action: the calling
+`mutants/`, `setup-rust/`, `paths-filter/`, `gate/`, `lint/`,
+`docker-build/`, and `dependabot-automerge/`. The `templates/`
+directory holds workflow templates the consuming repository
+copies in, schedule triggers included. Every action is a
+composite action: the calling
 repository keeps its workflow triggers, job names, permissions,
 matrix, and concurrency, so required status checks keep their
 names and a `workflow_run` or schedule trigger stays where GitHub
@@ -53,6 +54,10 @@ bash toolchain-drift/toolchain-drift-test.sh
 bash cache-prune/cache-prune-test.sh
 bash cache-audit/cache-audit-test.sh
 bash mutants/mutants-test.sh
+bash paths-filter/paths-filter-test.sh
+bash gate/gate-test.sh
+bash lint/lint-test.sh
+bash docker-build/docker-build-test.sh
 bash dependabot-automerge/dependabot-automerge-test.sh
 bash attest-provenance/attest-provenance-test.sh
 python3 -m unittest discover -s narration-check/tests
@@ -73,7 +78,7 @@ the release suites on macOS bash 3.2, plus
 fixture runs of the local
 `lockfile-crates`, `narration-check`, `read-rust-version`,
 `codeql`, `dependency-review`, `debug-rerun`, `setup-rust`,
-`rust-checks`, `freshness`, and
+`rust-checks`, `freshness`, `lint`, `docker-build`, and
 `toolchain-pin` actions, and a `negative-fixtures` job whose
 steps must all fail. The `freshness` and `assets-drift`
 scripts run against stub `cargo` binaries in their tests: the

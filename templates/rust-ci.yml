@@ -1,0 +1,120 @@
+# Rust CI template. Copy into .github/workflows/ and replace
+# the pin placeholders with the release SHA. Heavy jobs skip
+# documentation-only changes behind the always-run gate job,
+# which carries the required status check name. Live and
+# end-to-end jobs stay unconditional: they do not consume the
+# paths-filter output.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: filter
+        uses: geckonia/shared-ci-actions/paths-filter@<full-commit-sha> # v3.0.0
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: geckonia/shared-ci-actions/lint@<full-commit-sha> # v3.0.0
+        with:
+          shellcheck-globs: "scripts/*.sh"
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v3.0.0
+        with:
+          toolchain: stable
+          components: clippy,rustfmt
+          checks: fmt,clippy,test,doc
+
+  msrv:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          persist-credentials: false
+      - id: toolchain
+        uses: geckonia/shared-ci-actions/read-rust-version@<full-commit-sha> # v3.0.0
+      - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v3.0.0
+        with:
+          toolchain: ${{ steps.toolchain.outputs.value }}
+          checks: check,test
+
+  rust-macos:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v3.0.0
+        with:
+          toolchain: stable
+          components: clippy,rustfmt
+          checks: clippy,test
+
+  rust-windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v3.0.0
+        with:
+          toolchain: stable
+          components: clippy,rustfmt
+          checks: clippy,test
+
+  # The required status check. A skipped heavy job passes the
+  # gate; a failed or cancelled one fails it.
+  gate:
+    needs: [changes, lint, test, msrv, rust-macos, rust-windows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: geckonia/shared-ci-actions/gate@<full-commit-sha> # v3.0.0
+        with:
+          results: ${{ join(needs.*.result, ',') }}
