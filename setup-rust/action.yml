@@ -160,8 +160,14 @@ runs:
           if ((!url && !results) || !token) {
             core.setFailed('Actions cache environment absent; sccache backend cannot start');
           } else {
-            if (url) core.exportVariable('ACTIONS_CACHE_URL', url);
-            if (results) core.exportVariable('ACTIONS_RESULTS_URL', results);
+            if (results) {
+              // Cache service v2 is the live protocol; the v1
+              // URL answers 400. Select v2 explicitly.
+              core.exportVariable('ACTIONS_RESULTS_URL', results);
+              core.exportVariable('ACTIONS_CACHE_SERVICE_V2', 'true');
+            } else if (url) {
+              core.exportVariable('ACTIONS_CACHE_URL', url);
+            }
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', token);
           }
     - name: Install mold
