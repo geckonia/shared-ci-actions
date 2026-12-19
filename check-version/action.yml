@@ -1,0 +1,46 @@
+---
+name: check-version
+description: >-
+  Derive the release version and assert it matches the Cargo
+  manifest, optionally asserting member manifests inherit the
+  workspace version.
+author: Tomáš Chvátal
+inputs:
+  version:
+    description: >-
+      Version to check, with or without a leading v. Empty
+      derives it from the tag ref.
+    required: false
+    default: ""
+  manifest:
+    description: Cargo manifest holding the package or workspace version.
+    required: false
+    default: Cargo.toml
+  inherit-members:
+    description: >-
+      Newline-separated member manifests that must inherit the
+      workspace version with version.workspace = true.
+    required: false
+    default: ""
+  working-directory:
+    description: Directory holding the checkout.
+    required: false
+    default: "."
+outputs:
+  version:
+    description: Checked bare X.Y.Z version.
+    value: ${{ steps.check.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        VERSION_INPUT: ${{ inputs.version }}
+        MANIFEST: ${{ inputs.manifest }}
+        INHERIT_MEMBERS: ${{ inputs.inherit-members }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/check-version.sh"
+branding:
+  icon: tag
+  color: green

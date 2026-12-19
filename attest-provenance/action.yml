@@ -13,10 +13,34 @@ inputs:
     description: Push the attestation bundle to the registry, true or false.
     required: false
     default: "false"
+outputs:
+  attestation-id:
+    description: Attestation id from the upstream action.
+    value: ${{ steps.attest.outputs.attestation-id }}
+  attestation-url:
+    description: Attestation URL from the upstream action.
+    value: ${{ steps.attest.outputs.attestation-url }}
+  bundle-path:
+    description: Path to the attestation bundle.
+    value: ${{ steps.attest.outputs.bundle-path }}
 runs:
   using: composite
   steps:
-    - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+    - name: Validate inputs
+      shell: bash
+      env:
+        PUSH_TO_REGISTRY: ${{ inputs.push-to-registry }}
+        SUBJECT_PATH: ${{ inputs.subject-path }}
+      run: |
+        case "$PUSH_TO_REGISTRY" in
+          true|false) ;;
+          *) echo "::error::push-to-registry must be true or false" >&2; exit 1 ;;
+        esac
+        if [ -z "$SUBJECT_PATH" ]; then
+          echo "::error::subject-path is empty" >&2; exit 1
+        fi
+    - id: attest
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
       with:
         subject-path: ${{ inputs.subject-path }}
         push-to-registry: ${{ inputs.push-to-registry }}

@@ -1,0 +1,96 @@
+---
+name: pin-bump
+description: >-
+  Bump a pinned upstream tag and open or update the bump PR with
+  a PAT so CI runs on it.
+author: Tomáš Chvátal
+inputs:
+  token:
+    description: Fine-grained PAT with contents and pull-requests write.
+    required: true
+  token-name:
+    description: Secret name named in error messages.
+    required: false
+    default: PIN_BUMP_PAT
+  upstream:
+    description: Upstream repository as owner/name.
+    required: true
+  tag-pattern:
+    description: Extended regex a release tag must match.
+    required: false
+    default: "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+  current-command:
+    description: Command printing the currently pinned tag.
+    required: true
+  update-command:
+    description: >-
+      Command rewriting the pin, run with LATEST, CURRENT, SHA
+      and UPSTREAM in the environment.
+    required: true
+  paths:
+    description: Newline-separated paths the update may change.
+    required: true
+  branch:
+    description: Automation-owned bump branch.
+    required: false
+    default: pin-bump
+  base:
+    description: Bump PR base branch. Empty uses the default branch.
+    required: false
+    default: ""
+  title:
+    description: PR title and commit subject; {latest} and {current} expand.
+    required: false
+    default: ""
+  body:
+    description: PR body; {latest}, {current} and {sha} expand.
+    required: false
+    default: ""
+  auto-merge:
+    description: Enable rebase auto-merge on the bump PR, true or false.
+    required: false
+    default: "false"
+  working-directory:
+    description: Directory holding the checkout.
+    required: false
+    default: "."
+outputs:
+  latest:
+    description: Latest matching upstream tag.
+    value: ${{ steps.bump.outputs.latest }}
+  current:
+    description: Pin before the bump.
+    value: ${{ steps.bump.outputs.current }}
+  sha:
+    description: Commit the latest tag points to.
+    value: ${{ steps.bump.outputs.sha }}
+  changed:
+    description: true when a bump PR was opened or reused.
+    value: ${{ steps.bump.outputs.changed }}
+  pr:
+    description: Bump PR number, empty when the pin is current.
+    value: ${{ steps.bump.outputs.pr }}
+runs:
+  using: composite
+  steps:
+    - id: bump
+      shell: bash
+      env:
+        PIN_TOKEN: ${{ inputs.token }}
+        TOKEN_NAME: ${{ inputs.token-name }}
+        UPSTREAM: ${{ inputs.upstream }}
+        TAG_PATTERN: ${{ inputs.tag-pattern }}
+        CURRENT_COMMAND: ${{ inputs.current-command }}
+        UPDATE_COMMAND: ${{ inputs.update-command }}
+        PIN_PATHS: ${{ inputs.paths }}
+        BRANCH: ${{ inputs.branch }}
+        BASE_INPUT: ${{ inputs.base }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        TITLE: ${{ inputs.title }}
+        BODY: ${{ inputs.body }}
+        AUTO_MERGE: ${{ inputs.auto-merge }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: bash "$GITHUB_ACTION_PATH/pin-bump.sh"
+branding:
+  icon: arrow-up-circle
+  color: orange

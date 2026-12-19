@@ -43,7 +43,7 @@ outputs:
     description: true when Cargo.lock changed and a PR was opened or reused.
     value: ${{ steps.refresh.outputs.changed }}
   pr:
-    description: Refresh PR number or URL, empty when nothing changed.
+    description: Refresh PR number, empty when nothing changed.
     value: ${{ steps.refresh.outputs.pr }}
 runs:
   using: composite

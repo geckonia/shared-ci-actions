@@ -50,7 +50,9 @@ runs:
     - name: actionlint
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      run: '"${RUNNER_TEMP:-/tmp}/actionlint" -color'
+      # Pyflakes integration is off explicitly: what the runner
+      # ships must not change the check set.
+      run: '"${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes='
     - name: shellcheck scripts
       if: inputs.shellcheck-globs != ''
       shell: bash
