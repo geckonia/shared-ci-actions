@@ -21,4 +21,19 @@ for bad in \
     fail "accepted: $bad"
   fi
 done
+
+# An explicitly empty input is a caller typo, not the default:
+# the action forwards the raw value to build-push-action.
+for bad in \
+  "INPUT_CONTEXT=$tmp/context INPUT_PUSH=" \
+  "INPUT_CONTEXT=$tmp/context INPUT_PROVENANCE=" \
+  "INPUT_CONTEXT=$tmp/context INPUT_CACHE_SCOPE=" \
+  "INPUT_CONTEXT= INPUT_FILE=$tmp/context/Dockerfile" \
+  "INPUT_CONTEXT=$tmp/context/Dockerfile INPUT_FILE=$tmp/context/Dockerfile"; do
+  # shellcheck disable=SC2086
+  if env $bad bash "$here/validate.sh" > /dev/null 2>&1; then
+    fail "accepted: $bad"
+  fi
+done
+
 echo "docker-build tests passed"

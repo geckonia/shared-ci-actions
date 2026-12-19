@@ -73,8 +73,9 @@ inputs:
   working-directory:
     description: >-
       Directory holding the checkout to check. Applies to
-      actionlint, narration, and input validation; typos and
-      dependency-review run at the checkout root.
+      actionlint and narration; typos, dependency-review, and
+      their input validation run at the checkout root, where
+      their config paths resolve.
     required: false
     default: .
 runs:
@@ -83,11 +84,41 @@ runs:
     - name: Validate lint inputs
       id: validate
       shell: bash
-      working-directory: ${{ inputs.working-directory }}
       env:
         INPUT_CHECKS: ${{ inputs.checks }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
+        bash "$action_path/validate.sh"
+    # The sibling validators check config paths where their
+    # checks run, at the checkout root, and only for a selected
+    # check: a stale config input for an unselected check is
+    # not this job's failure.
+    - name: Validate typos inputs
+      id: validate-typos
+      if: ${{ always() && steps.validate.outputs.typos == 'true' }}
+      continue-on-error: true
+      shell: bash
+      env:
         INPUT_ISOLATED: ${{ inputs.typos-isolated }}
         INPUT_CONFIG: ${{ inputs.typos-config }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
+        sibling="$action_path/../typos/validate.sh"
+        if [ ! -f "$sibling" ]; then
+          echo "sibling script not found: typos/validate.sh" >&2
+          exit 2
+        fi
+        bash "$sibling"
+    - name: Validate dependency-review inputs
+      id: validate-dependency-review
+      if: ${{ always() && steps.validate.outputs.dependency-review == 'true' }}
+      continue-on-error: true
+      shell: bash
+      env:
         INPUT_FAIL_ON_SEVERITY: ${{ inputs.dependency-review-fail-on-severity }}
         INPUT_COMMENT_SUMMARY_IN_PR: ${{ inputs.dependency-review-comment-summary-in-pr }}
         INPUT_CONFIG_FILE: ${{ inputs.dependency-review-config-file }}
@@ -97,17 +128,16 @@ runs:
       run: |
         set -euo pipefail
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
-        bash "$action_path/validate.sh"
-        for sibling in typos/validate.sh dependency-review/validate.sh; do
-          if [ ! -f "$action_path/../$sibling" ]; then
-            echo "sibling script not found: $sibling" >&2
-            exit 2
-          fi
-        done
-        bash "$action_path/../typos/validate.sh"
-        bash "$action_path/../dependency-review/validate.sh"
+        sibling="$action_path/../dependency-review/validate.sh"
+        if [ ! -f "$sibling" ]; then
+          echo "sibling script not found: dependency-review/validate.sh" >&2
+          exit 2
+        fi
+        bash "$sibling"
     - name: Install actionlint
-      if: ${{ steps.validate.outputs.actionlint == 'true' }}
+      id: install
+      if: ${{ always() && steps.validate.outputs.actionlint == 'true' }}
+      continue-on-error: true
       shell: bash
       env:
         ACTIONLINT_VERSION: 1.7.12
@@ -125,7 +155,7 @@ runs:
         ./actionlint -version
     - name: actionlint
       id: actionlint
-      if: ${{ steps.validate.outputs.actionlint == 'true' }}
+      if: ${{ always() && steps.validate.outputs.actionlint == 'true' }}
       continue-on-error: true
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -134,11 +164,11 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
-        if [ -n "$INPUT_SHELLCHECK_GLOBS" ]; then
-          # actionlint drops a rule whose external tool is
-          # missing and still exits 0.
-          shellcheck --version
-        fi
+        # actionlint drops a rule whose external tool is
+        # missing and still exits 0; its workflow run-script
+        # integration uses shellcheck whether or not the
+        # shellcheck step is selected by globs.
+        shellcheck --version
         "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes=
         if [ -n "$INPUT_SHELLCHECK_GLOBS" ]; then
           action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
@@ -151,7 +181,7 @@ runs:
         fi
     - name: typos
       id: typos
-      if: ${{ steps.validate.outputs.typos == 'true' }}
+      if: ${{ always() && steps.validate.outputs.typos == 'true' }}
       continue-on-error: true
       uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
       with:
@@ -161,7 +191,7 @@ runs:
         write_changes: "false"
     - name: Narration comments
       id: narration
-      if: ${{ steps.validate.outputs.narration == 'true' }}
+      if: ${{ always() && steps.validate.outputs.narration == 'true' }}
       continue-on-error: true
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -182,7 +212,9 @@ runs:
         fi
         bash "$sibling"
     - name: Dependency review skip
-      if: ${{ steps.validate.outputs.dependency-review == 'true' && github.event_name != 'pull_request' }}
+      id: dependency-review-skip
+      if: ${{ always() && steps.validate.outputs.dependency-review == 'true' && github.event_name != 'pull_request' }}
+      continue-on-error: true
       shell: bash
       run: |
         echo "dependency-review runs on pull request events only; skipped on ${{ github.event_name }}"
@@ -191,7 +223,7 @@ runs:
         fi
     - name: Dependency review
       id: dependency-review
-      if: ${{ steps.validate.outputs.dependency-review == 'true' && github.event_name == 'pull_request' }}
+      if: ${{ always() && steps.validate.outputs.dependency-review == 'true' && github.event_name == 'pull_request' }}
       continue-on-error: true
       uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
       with:
@@ -205,23 +237,20 @@ runs:
       shell: bash
       env:
         OUTCOMES: >-
+          validate=${{ steps.validate.outcome }}
+          validate-typos=${{ steps.validate-typos.outcome }}
+          validate-dependency-review=${{ steps.validate-dependency-review.outcome }}
+          install=${{ steps.install.outcome }}
           actionlint=${{ steps.actionlint.outcome }}
           typos=${{ steps.typos.outcome }}
           narration=${{ steps.narration.outcome }}
           dependency-review=${{ steps.dependency-review.outcome }}
+          dependency-review-skip=${{ steps.dependency-review-skip.outcome }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
-        failed=0
-        for outcome in $OUTCOMES; do
-          case "$outcome" in
-            *=success|*=skipped) echo "ok: $outcome" ;;
-            *)
-              echo "lint check failed: $outcome" >&2
-              failed=1
-              ;;
-          esac
-        done
-        exit "$failed"
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
+        bash "$action_path/result.sh"
 branding:
   icon: list
   color: green

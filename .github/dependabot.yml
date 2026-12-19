@@ -3,10 +3,14 @@ updates:
   # GitHub Actions used by the workflows and the composite actions.
   # Each update is its own pull request; grouping hides an update
   # inside a group. The exceptions are pin pairs that are one
-  # version and move together: the codeql init/analyze pair and
-  # the attest-build-provenance pin in release-publish and
-  # attest-provenance, which a CI guard holds identical. Every
-  # directory holding a pin has an entry, so every pin is tracked.
+  # version and move together: the codeql init/analyze pair, the
+  # attest-build-provenance pin in release-publish and
+  # attest-provenance, and the typos and dependency-review pins
+  # repeated in lint. A CI guard holds each repeated pin to one
+  # value, including the hand-moved actionlint version and
+  # digest pair in actionlint and lint, which Dependabot does
+  # not track. Every directory holding a pin has an entry, so
+  # every tracked pin is tracked.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

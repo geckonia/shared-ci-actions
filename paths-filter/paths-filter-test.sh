@@ -55,4 +55,53 @@ grep -qx 'code=true' "$tmp/out" || fail "zero base not code"
 if INPUT_BASE=missing-ref python3 "$here/paths-filter.py" > /dev/null 2>&1; then
   fail "missing base accepted"
 fi
+
+# An empty diff classifies as code: all() of no files must not
+# skip every heavy job.
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE="$(git rev-parse HEAD)" \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 || fail "empty diff"
+grep -qx 'code=true' "$tmp/out" || fail "empty diff not code: $(cat "$tmp/out")"
+grep -qx 'docs-only=false' "$tmp/out" || fail "empty diff docs-only"
+grep -qx 'changed-count=0' "$tmp/out" || fail "empty diff count"
+
+# Both sides of a rename or copy classify: renaming or copying a
+# code file to a documentation name is code, renaming docs to
+# docs stays docs-only.
+mkdir -p "$tmp/repo2/src"
+cd "$tmp/repo2"
+git init -b main -q
+git config user.name Test
+git config user.email test@example.invalid
+printf 'fn main() {}\n' > src/main.rs
+printf 'guide\n' > guide.md
+git add -A; git commit -q -m base
+git mv src/main.rs notes.md
+git commit -q -m rename-code-to-docs
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 || fail "rename classify"
+grep -qx 'code=true' "$tmp/out" || fail "code-to-docs rename not code: $(cat "$tmp/out")"
+git mv guide.md handbook.md
+git commit -q -m rename-docs-to-docs
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 || fail "docs rename classify"
+grep -qx 'docs-only=true' "$tmp/out" || fail "docs-to-docs rename not docs: $(cat "$tmp/out")"
+printf 'fn lib() {}\n' > src/lib.rs
+git add -A; git commit -q -m add-code
+cp src/lib.rs copied.md
+git add -A; git commit -q -m copy-code-to-docs
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 || fail "copy classify"
+grep -qx 'code=true' "$tmp/out" || fail "code-to-docs copy not code: $(cat "$tmp/out")"
+
+# An option-like base fails and writes nothing.
+if INPUT_BASE="--output=$tmp/pwn" python3 "$here/paths-filter.py" > /dev/null 2>&1; then
+  fail "option-like base accepted"
+fi
+[ ! -e "$tmp/pwn" ] || fail "option-like base wrote $tmp/pwn"
+[ ! -e "$tmp/pwn...HEAD" ] || fail "option-like base wrote $tmp/pwn...HEAD"
+
 echo "paths-filter tests passed"
