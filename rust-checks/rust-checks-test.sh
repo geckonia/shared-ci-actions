@@ -57,3 +57,8 @@ run fmt, >"$tmp/log" 2>&1 && fail "trailing comma accepted"
 (export GEN_BIN=geectl-gen; run fmt) >"$tmp/log" 2>&1 && fail "gen-bin without test accepted"
 (export EXTRA_TEST_ARGS="   "; run test) >"$tmp/log" 2>&1 && fail "whitespace extra-test accepted"
 echo "rust-checks gating tests passed"
+
+(export GEN_PACKAGE=geectl; run test) >"$tmp/log" 2>&1 && fail "gen-package without gen-bin accepted"
+(export GEN_FEATURES=zzz; run test) >"$tmp/log" 2>&1 && fail "gen-features without gen-bin accepted"
+(export GEN_BIN=geectl-gen GEN_FEATURES=""; run test) >"$tmp/log" 2>&1 && fail "empty gen-features accepted"
+echo "rust-checks gen gating tests passed"

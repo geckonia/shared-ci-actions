@@ -32,20 +32,28 @@ done
 # Generator and extra-test inputs validate before cargo runs, so
 # an invalid name or shell syntax fails instead of narrowing or
 # widening the legs silently.
-for pair in "gen-bin ${GEN_BIN:-}" "gen-package ${GEN_PACKAGE:-}" \
-            "gen-features ${GEN_FEATURES:-gen}"; do
-  # shellcheck disable=SC2086
-  # shellcheck disable=SC2086
+if [ -z "${GEN_BIN:-}" ] && { [ -n "${GEN_PACKAGE:-}" ] || [ "${GEN_FEATURES:-gen}" != gen ]; }; then
+  fail "gen-package/gen-features are set but gen-bin is empty"
+fi
+if [ -n "${GEN_BIN:-}" ] && [ -z "${GEN_FEATURES-gen}" ]; then
+  fail "gen-features is empty"
+fi
+for pair in "gen-bin ${GEN_BIN:-}" "gen-package ${GEN_PACKAGE:-}"; do
+    # shellcheck disable=SC2086
   set -- $pair
   if [ "$#" -gt 2 ]; then
     fail "$1 names one value"
   fi
   if [ "$#" -eq 2 ]; then
     case "$2" in
-      -*|*/*|*[!A-Za-z0-9_.,+-]*|'') fail "invalid $1 entry: $2" ;;
+      -*|*/*|*..*|*[!A-Za-z0-9_.+-]*|'') fail "invalid $1 entry: $2" ;;
     esac
   fi
 done
+case "${GEN_FEATURES:-gen}" in
+  *[!A-Za-z0-9_.,:/+-]*|,*|*,|*,,*)
+    fail "invalid gen-features entry: ${GEN_FEATURES:-gen}" ;;
+esac
 extra_lines=${EXTRA_TEST_ARGS:-}
 if [ -n "$extra_lines" ]; then
   case "$extra_lines" in *[![:space:]]*) ;; *) fail "extra-test-args is whitespace only" ;; esac
@@ -100,6 +108,11 @@ for pair in "fmt FMT_ARGS" "clippy CLIPPY_ARGS" "check CHECK_ARGS" \
   fi
 done
 
+for var in FMT_ARGS CLIPPY_ARGS EXTRA_CLIPPY_ARGS CHECK_ARGS EXTRA_CHECK_ARGS \
+           DOC_ARGS EXTRA_DOC_ARGS TEST_ARGS DOCTEST_ARGS BENCH_ARGS PACKAGE_ARGS; do
+  eval "value=\${$var:-}"
+  eval "$var=\${value%$'\r'}"
+done
 cd "${WORKING_DIRECTORY:-.}"
 run_check() { # gate subcommand args...
   local gate=$1 name=$2; shift 2

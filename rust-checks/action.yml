@@ -145,21 +145,27 @@ runs:
         CACHE_ON_FAILURE: ${{ inputs.cache-on-failure }}
         CACHE_SAVE_IF_MAIN: ${{ inputs.cache-save-if-main }}
         CACHE_TARGETS: ${{ inputs.cache-targets }}
+        CACHE_PREFIX_KEY: ${{ inputs.cache-prefix-key }}
+        CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}
       run: |
         set -euo pipefail
         case "$TOOLCHAIN" in
-          ""|stable|beta|nightly|[0-9]*.[0-9]*|[0-9]*.[0-9]*.[0-9]*) ;;
+          ""|stable|beta|nightly) ;;
           *)
-            echo "invalid toolchain input: $TOOLCHAIN" >&2
-            exit 2
+            if ! [[ "$TOOLCHAIN" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+              echo "invalid toolchain input: $TOOLCHAIN" >&2
+              exit 2
+            fi
             ;;
         esac
-        case "$COMPONENTS" in
-          *[!A-Za-z0-9_,\ -]*)
-            echo "invalid components input: $COMPONENTS" >&2
-            exit 2
-            ;;
-        esac
+        if [ -n "$COMPONENTS" ] && [ -z "$TOOLCHAIN" ]; then
+          echo "components is set but toolchain is empty" >&2
+          exit 2
+        fi
+        if [ -n "$COMPONENTS" ] && ! [[ "$COMPONENTS" =~ ^[A-Za-z0-9_-]+(,[[:space:]]*[A-Za-z0-9_-]+)*$ ]]; then
+          echo "invalid components input: $COMPONENTS" >&2
+          exit 2
+        fi
         for value in "$CACHE" "$CACHE_ON_FAILURE" "$CACHE_SAVE_IF_MAIN" "$CACHE_TARGETS"; do
           case "$value" in
             true|false) ;;
@@ -169,6 +175,14 @@ runs:
               ;;
           esac
         done
+        if [ "$CACHE" != true ]; then
+          if [ -n "$CACHE_PREFIX_KEY" ] || [ "$CACHE_ON_FAILURE" = true ] \
+            || [ "$CACHE_SAVE_IF_MAIN" = true ] || [ "$CACHE_TARGETS" != true ] \
+            || [ "$CACHE_WORKSPACES" != ". -> target" ]; then
+            echo "cache inputs are set but cache is false" >&2
+            exit 2
+          fi
+        fi
     - name: Install Rust toolchain
       if: ${{ inputs.toolchain != '' }}
       uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
@@ -186,24 +200,19 @@ runs:
         case "$TOOLCHAIN" in
           stable)
             actual=$(rustc --version | cut -d' ' -f2)
-            case "$actual" in
-              [0-9]*.[0-9]*.[0-9]*) ;;
-              *)
-                echo "rustc $actual, expected a stable release" >&2
-                exit 1
-                ;;
-            esac
+            if ! [[ "$actual" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "rustc $actual, expected a stable release" >&2
+              exit 1
+            fi
             ;;
           beta|nightly) rustc --version | grep -q "$TOOLCHAIN" ;;
           [0-9]*.[0-9]*)
             actual=$(rustc --version | cut -d' ' -f2)
-            case "$actual" in
-              "$TOOLCHAIN"|"$TOOLCHAIN".*) ;;
-              *)
-                echo "rustc $actual, expected $TOOLCHAIN" >&2
-                exit 1
-                ;;
-            esac
+            if ! [[ "$actual" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+              || { [ "$actual" != "$TOOLCHAIN" ] && [[ "$actual" != "$TOOLCHAIN".* ]]; }; then
+              echo "rustc $actual, expected $TOOLCHAIN" >&2
+              exit 1
+            fi
             ;;
           *)
             echo "invalid toolchain input: $TOOLCHAIN" >&2
