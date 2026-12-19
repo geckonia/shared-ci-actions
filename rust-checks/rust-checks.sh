@@ -93,25 +93,12 @@ if [ -n "${GEN_BIN:-}" ] || [ -n "$extra_lines" ]; then
     *) fail "gen-bin/extra-test-args need the test check selected" ;;
   esac
 fi
-for pair in "fmt FMT_ARGS" "clippy CLIPPY_ARGS" "check CHECK_ARGS" \
-            "doc DOC_ARGS" "test TEST_ARGS" "doctest DOCTEST_ARGS" \
-            "bench BENCH_ARGS" "package PACKAGE_ARGS"; do
-  # shellcheck disable=SC2086
-  set -- $pair
-  case "$seen" in *" $1 "*) ;; *) continue ;; esac
-  eval "value=\${$2-unset}"
-  if [ "$value" != unset ]; then
-    case "$value" in
-      *[![:space:]]*) ;;
-      *) fail "$2 is empty for the selected $1 check" ;;
-    esac
-  fi
-done
-
 for var in FMT_ARGS CLIPPY_ARGS EXTRA_CLIPPY_ARGS CHECK_ARGS EXTRA_CHECK_ARGS \
            DOC_ARGS EXTRA_DOC_ARGS TEST_ARGS DOCTEST_ARGS BENCH_ARGS PACKAGE_ARGS; do
-  eval "value=\${$var:-}"
-  eval "$var=\${value%$'\r'}"
+  eval "value=\${$var-unset}"
+  if [ "$value" != unset ]; then
+    eval "$var=\${value%$'\r'}"
+  fi
 done
 cd "${WORKING_DIRECTORY:-.}"
 run_check() { # gate subcommand args...
@@ -119,30 +106,39 @@ run_check() { # gate subcommand args...
   case "$seen" in *" $gate "*) ;; *) return 0 ;; esac
   echo "::group::cargo $name $*"
   # Arguments split on whitespace by design: inputs name cargo
-  # flags, never paths with spaces.
+  # flags, never paths with spaces. Globbing is off so a flag
+  # value cannot expand to file names.
+  local rc=0
+  set -f
   # shellcheck disable=SC2086,SC2048
-  cargo $name $*
+  cargo $name $* || rc=$?
+  set +f
   echo "::endgroup::"
+  return "$rc"
 }
 run_extra() { # gate subcommand args-string
   local gate=$1 name=$2 args=$3
   case "$seen" in *" $gate "*) ;; *) return 0 ;; esac
   [ -n "$args" ] || return 0
   echo "::group::cargo $name $args"
+  local rc=0
+  set -f
   # shellcheck disable=SC2086
-  cargo $name $args
+  cargo $name $args || rc=$?
+  set +f
   echo "::endgroup::"
+  return "$rc"
 }
 # Fixed order, whatever order the input lists.
-run_check fmt fmt "${FMT_ARGS:---all -- --check}"
-run_check clippy clippy "${CLIPPY_ARGS:---workspace --all-targets --locked -- -D warnings}"
+run_check fmt fmt "${FMT_ARGS---all -- --check}"
+run_check clippy clippy "${CLIPPY_ARGS---workspace --all-targets --locked -- -D warnings}"
 run_extra clippy clippy "${EXTRA_CLIPPY_ARGS:-}"
-run_check check check "${CHECK_ARGS:---workspace --all-targets --locked}"
+run_check check check "${CHECK_ARGS---workspace --all-targets --locked}"
 run_extra check check "${EXTRA_CHECK_ARGS:-}"
 # Rustdoc warnings are not errors without the escalation.
-RUSTDOCFLAGS="-D warnings" run_check doc doc "${DOC_ARGS:---workspace --no-deps --document-private-items --locked}"
+RUSTDOCFLAGS="-D warnings" run_check doc doc "${DOC_ARGS---workspace --no-deps --document-private-items --locked}"
 RUSTDOCFLAGS="-D warnings" run_extra doc doc "${EXTRA_DOC_ARGS:-}"
-run_check test test "${TEST_ARGS:---workspace --all-targets --locked}"
+run_check test test "${TEST_ARGS---workspace --all-targets --locked}"
 if [ -n "${GEN_BIN:-}" ]; then
   gen_pkg=""
   if [ -n "${GEN_PACKAGE:-}" ]; then
@@ -159,12 +155,13 @@ if [ -n "$extra_lines" ]; then
     case "$line" in *[![:space:]]*) ;; *) continue ;; esac
     if [ -n "$line" ]; then
       echo "::group::cargo test --locked $line"
+      set -f
       # shellcheck disable=SC2086
       cargo test --locked $line
       echo "::endgroup::"
     fi
   done
 fi
-run_check doctest test "${DOCTEST_ARGS:---workspace --doc --locked}"
-run_check bench bench "${BENCH_ARGS:---workspace --locked --no-run}"
-run_check package package "${PACKAGE_ARGS:---workspace --locked}"
+run_check doctest test "${DOCTEST_ARGS---workspace --doc --locked}"
+run_check bench bench "${BENCH_ARGS---workspace --locked --no-run}"
+run_check package package "${PACKAGE_ARGS---workspace --locked}"

@@ -448,21 +448,55 @@ the PAT), the full-history checkout of the default branch with
 ### `rust-checks`
 
 Runs the shared Rust check set in a fixed order — `fmt`,
-`clippy`, `check`, `doc`, `test`, `doctest`, `bench` — for the
-`checks` subset named. The caller checks out the repository and
-installs the toolchain and cache, so the matrix (stable, beta,
-MSRV, macOS, Windows) and job names stay in the calling
-workflow. Per-check argument inputs carry the repository scope
-and features, so a job reproduces its current commands exactly:
-`checks: fmt,clippy,test` with
+`clippy`, `check`, `doc`, `test`, `doctest`, `bench`,
+`package` — for the `checks` subset named. The caller checks
+out the repository and keeps the matrix (stable, beta, MSRV,
+macOS, Windows), job names, timeouts, and repository setup
+steps, so required status checks keep their names exactly: a
+`rust-macos` job stays `rust-macos`, a `test` job stays `test`.
+No reusable workflow is involved, so no check name gains a
+caller prefix. With `toolchain` set, the action installs it
+(pinned dtolnay/rust-toolchain) and asserts it against
+`rustc --version`; with `cache: "true"` it restores the cargo
+cache (pinned Swatinem/rust-cache; tag refs neither restore
+nor save). Both default off, leaving installation to the
+caller. Toolchain, components, and cache booleans validate
+before the installer runs. Pass a `read-rust-version` output
+as `toolchain` for the manifest-derived and MSRV legs; that
+step and any `RUSTUP_TOOLCHAIN` job environment stay in the
+calling workflow. Per-check argument inputs carry the
+repository scope and features, so a job reproduces its current
+commands exactly: `checks: fmt,clippy,test` with
 `clippy-args: --all-targets --features gen --locked -- -D warnings`
-and `test-args: --locked` is the geectl shape. Unknown, empty,
-or repeated checks fail.
+and `test-args: --locked` is the geectl shape. The
+`extra-clippy-args`, `extra-check-args`, and `extra-doc-args`
+inputs run a second scoped pass for a feature-gated generator;
+`gen-bin` runs the generator tests; `extra-test-args` lines run
+further `cargo test` argument lists, validated against a
+character allowlist. Doc runs with `RUSTDOCFLAGS=-D warnings`.
+Unknown, empty, or repeated checks fail, and a set-but-ungated
+extra leg fails instead of silently not running.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v1.4.0
         with:
           checks: fmt,clippy,test
+```
+
+### `rust-deny`
+
+Runs the cargo-deny policy check with the pinned upstream
+prebuilt binary, verified by sha256, on Linux x86_64 runners.
+No toolchain install and no Docker image pull. Feature
+selection stays with `deny.toml`; `--all-features` passes only
+with `all-features: "true"`, for a job that relies on the
+cargo-deny-action default today. `audit: "true"` also installs
+and runs cargo-audit at the pinned version and needs the
+caller toolchain. The calling job keeps its name, so a
+`rust-deny` check stays `rust-deny`.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/rust-deny@<full-commit-sha> # v1.4.0
 ```
 
 ### `sign-artifacts`
@@ -716,7 +750,16 @@ merge-capable token stays out of the metadata job.
 | `lockfile-refresh` | `auto-merge` | `false` | Enable rebase auto-merge on the refresh PR: `true` or `false`. |
 | `lockfile-refresh` | `working-directory` | `.` | Directory holding the checkout. |
 | `rust-checks` | `checks` | `fmt,clippy,test` | Checks to run, fixed order. Unknown, empty, or repeated checks fail. |
-| `rust-checks` | `fmt-args` / `clippy-args` / `check-args` / `doc-args` / `test-args` / `doctest-args` / `bench-args` |  family, see action.yml | Per-check cargo arguments carrying repository scope and features. |
+| `rust-checks` | `toolchain` / `components` | empty / empty | Toolchain to install and assert; empty leaves installation to the caller. |
+| `rust-checks` | `cache` / `cache-workspaces` / `cache-prefix-key` / `cache-on-failure` / `cache-save-if-main` / `cache-targets` | `false` / `. -> target` / empty / `false` / `false` / `true` | rust-cache shape. Tag refs neither restore nor save. |
+| `rust-checks` | `fmt-args` / `clippy-args` / `check-args` / `doc-args` / `test-args` / `doctest-args` / `bench-args` / `package-args` | workspace defaults | Per-check cargo arguments carrying repository scope and features. |
+| `rust-checks` | `extra-clippy-args` / `extra-check-args` / `extra-doc-args` | empty | Second scoped run; empty skips it. |
+| `rust-checks` | `gen-bin` / `gen-package` / `gen-features` | empty / empty / `gen` | Generator-binary test leg; empty `gen-bin` skips it. |
+| `rust-checks` | `extra-test-args` | empty | Extra `cargo test` runs, one validated argument list per line. |
+| `rust-deny` | `manifest` | `Cargo.toml` | Workspace manifest; `deny.toml` auto-discovers beside it. |
+| `rust-deny` | `all-features` | `false` | Pass `--all-features` to cargo-deny check. |
+| `rust-deny` | `audit` | `false` | Also run pinned cargo-audit; needs the caller toolchain. |
+| `rust-deny` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `rust-checks` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `sign-artifacts` | `private-key` / `fingerprint` | required | Signing subkey and its pinned fingerprint. Primary secret material fails. |
 | `sign-artifacts` | `passphrase` | empty | Subkey passphrase. |
@@ -753,7 +796,7 @@ cannot request permissions themselves.
 | `debug-rerun` | `actions: write` |
 | `post-release-bump` | `contents: read`; writes use the PAT input |
 | `lockfile-refresh` | `contents: read`; writes use the PAT input |
-| `rust-checks`, `sign-artifacts`, `crates-publish` | `contents: read` (the checkout) |
+| `rust-checks`, `rust-deny`, `sign-artifacts`, `crates-publish` | `contents: read` (the checkout) |
 | `attest-provenance` | `id-token: write`, `attestations: write` |
 | `pat-check`, `check-version` | `contents: read` |
 | `pin-bump` | `contents: read`; writes use the PAT input |
