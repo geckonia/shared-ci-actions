@@ -4,7 +4,8 @@ Composite GitHub Actions shared by the Geckonia repositories:
 `actionlint/`, `typos/`, `lockfile-crates/`, `narration-check/`,
 `read-rust-version/`, `freshness/`, `codeql/`,
 `dependency-review/`, `assets-drift/`, `debug-rerun/`, `toolchain-pin/`, and
-`post-release-bump/`. Every action is a composite action: the calling
+`post-release-bump/`, `lockfile-refresh/`, `rust-checks/`,
+`sign-artifacts/`, `attest-provenance/`, and `crates-publish/`. Every action is a composite action: the calling
 repository keeps its workflow triggers, job names, permissions,
 matrix, and concurrency, so required status checks keep their
 names and a `workflow_run` or schedule trigger stays where GitHub
@@ -28,6 +29,10 @@ bash assets-drift/assets-drift-test.sh
 bash debug-rerun/debug-rerun-test.sh
 bash toolchain-pin/toolchain-pin-test.sh
 bash post-release-bump/post-release-bump-test.sh
+bash lockfile-refresh/lockfile-refresh-test.sh
+bash rust-checks/rust-checks-test.sh
+bash sign-artifacts/sign-artifacts-test.sh
+bash crates-publish/crates-publish-test.sh
 python3 -m unittest discover -s narration-check/tests
 python3 -m unittest discover -s read-rust-version
 python3 narration-check/scripts/check-narration-comments.py --self-test
@@ -58,8 +63,7 @@ shared repository has no Cargo project for them to check.
   move together.
 - Fail closed: an empty or unresolvable `lockfile-crates` `base`,
   an empty `output` or one naming the Cargo.lock, no Cargo.lock
-  at the base or `HEAD`, and a `shellcheck-globs` entry matching
-  no file exit non-zero. An unknown, empty, or repeated
+  at the base or `HEAD` exit non-zero. An unknown, empty, or repeated
   `freshness` check, `deny-args` outside the cargo-deny check
   categories, an invalid `codeql` language, build mode, upload
   value, or language/build-mode pair, `manual` without a
@@ -86,7 +90,17 @@ shared repository has no Cargo project for them to check.
   `post-release-bump` token, a non-bare released or next version,
   a dirty checkout, a bump changing nothing, and a change outside
   the allowed paths exit non-zero; a pre-release or an
-  already-moved main is a no-op success. Empty `dependency-review`
+  already-moved main is a no-op success. An empty or
+  installation-token `lockfile-refresh` token, a token without
+  push or pull-requests write, a dirty checkout, a reused branch
+  carrying non-lockfile changes, and a refresh changing files
+  besides `Cargo.lock` exit non-zero; an already-fresh lockfile
+  is a no-op success that deletes the reused branch.   An unknown, empty, or repeated `rust-checks` check, a
+  `sign-artifacts` glob matching no file, a fingerprint that is
+  not a usable signing subkey, primary secret material in the
+  import, and a `crates-publish` unknown registry state exit
+  non-zero. Empty
+  `dependency-review`
   severity and comment inputs are valid: they leave the config
   file, or the upstream default, in force. A guarded
   `debug-rerun` run (other conclusion, later attempt, itself) is

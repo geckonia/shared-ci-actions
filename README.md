@@ -13,14 +13,15 @@ status checks keep their names.
 Installs actionlint 1.7.12 by sha256 digest, asserts shellcheck is
 present, runs `actionlint -color`, then shellchecks the scripts the
 `shellcheck-globs` input names (default
-`scripts/*.sh .github/workflows/*.sh`), whole-file. Linux x86_64
-runners only: the pinned tarball is the `linux_amd64` build, and
-another platform fails with that named. Every glob must match at
-least one file: an emptied directory fails the step instead of
-passing without checking anything. Globs are space-separated, or
-one per line to name files with spaces in their names. An empty
-`shellcheck-globs` skips the shellcheck step. Dependabot does not
-track the actionlint pin; it moves by hand with its digest.
+`scripts/*.sh .github/workflows/*.sh`), whole-file. A glob matching
+no file is a clean no-op with a log line, so a repository with no
+shell scripts passes; matched scripts are checked and findings
+fail. Globs are space-separated, or one per line to name files
+with spaces in their names. An empty `shellcheck-globs` skips the
+shellcheck step. Linux x86_64 runners only: the pinned tarball is
+the `linux_amd64` build, and another platform fails with that
+named. Dependabot does not track the actionlint pin; it moves by
+hand with its digest.
 
 ```yaml
       - uses: actions/checkout@<full-commit-sha> # v7.0.1
@@ -411,11 +412,123 @@ reuses the pushed branch and open PR.
             ^packaging/obs/_service$
 ```
 
+
+### `lockfile-refresh`
+
+Refreshes `Cargo.lock` with `cargo update` and opens or updates
+the refresh PR. The token must be a fine-grained PAT with
+`contents:write` and `pull-requests:write`; installation tokens
+and the workflow `GITHUB_TOKEN` are rejected, since their events
+start no workflows and the PR would never run CI. Token liveness
+is probed before any mutation: push permission from the repos
+API, pull-requests write from a create probe whose head cannot
+be a branch, so the probe never creates a PR. The refresh branch
+is automation-owned: an existing branch whose diff against the
+base touches anything but `Cargo.lock` refuses reuse. A run with
+nothing to update deletes the reused branch, which auto-closes
+its PR. The PR body lists the updated crates from the
+`lockfile-crates` parser. The calling workflow keeps the
+schedule, concurrency, permissions (`contents: read`; writes use
+the PAT), the full-history checkout of the default branch with
+`persist-credentials: false`, and the Rust toolchain install.
+
+```yaml
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@<full-commit-sha> # v1
+        with:
+          toolchain: stable
+      - uses: geckonia/shared-ci-actions/lockfile-refresh@<full-commit-sha> # v1.4.0
+        with:
+          token: ${{ secrets.LOCKFILE_REFRESH_PAT }}
+```
+
+
+### `rust-checks`
+
+Runs the shared Rust check set in a fixed order — `fmt`,
+`clippy`, `check`, `doc`, `test`, `doctest`, `bench` — for the
+`checks` subset named. The caller checks out the repository and
+installs the toolchain and cache, so the matrix (stable, beta,
+MSRV, macOS, Windows) and job names stay in the calling
+workflow. Per-check argument inputs carry the repository scope
+and features, so a job reproduces its current commands exactly:
+`checks: fmt,clippy,test` with
+`clippy-args: --all-targets --features gen --locked -- -D warnings`
+and `test-args: --locked` is the geectl shape. Unknown, empty,
+or repeated checks fail.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v1.4.0
+        with:
+          checks: fmt,clippy,test
+```
+
+### `sign-artifacts`
+
+Detached-signs release artifacts with the pinned GPG signing
+subkey: every file the `files` globs name gets an armored `.asc`
+beside it. Signing fails closed: a missing key or fingerprint, a
+glob matching no file, a fingerprint that is not a usable
+signing subkey in the import, and primary secret material in the
+import all fail the step. `required: false` skips signing when
+the private key is empty, for an explicit unsigned opt-in.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/sign-artifacts@<full-commit-sha> # v1.4.0
+        with:
+          private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          passphrase: ${{ secrets.GPG_PASSPHRASE }}
+          fingerprint: ${{ secrets.GPG_SIGNING_FINGERPRINT }}
+          files: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+            dist/SHA256SUMS
+```
+
+### `attest-provenance`
+
+Attests build provenance at the pinned
+`actions/attest-build-provenance` version, so the pin moves in
+one place. The calling job grants `id-token: write` and
+`attestations: write` and names the artifacts built by earlier
+jobs; files generated in the release job itself (checksums,
+signatures) stay out of `subject-path`.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/attest-provenance@<full-commit-sha> # v1.4.0
+        with:
+          subject-path: dist/*.tar.gz
+```
+
+### `crates-publish`
+
+Publishes crates to crates.io in the named dependency order. A
+version already published skips, so a re-run after a partial
+publish completes; only a confirmed 404 publishes, and an
+unknown registry state fails instead of publishing blind. The
+caller supplies the token, from Trusted Publishing
+(`rust-lang/crates-io-auth-action`) or a stored secret; the
+existence check sends no credential.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/crates-publish@<full-commit-sha> # v1.4.0
+        with:
+          crates: |
+            tool-core
+            tool
+          version: ${{ needs.check-version.outputs.version }}
+          token: ${{ steps.auth.outputs.token }}
+```
+
 ## Inputs
 
 | Action | Input | Default | Meaning |
 |---|---|---|---|
-| `actionlint` | `shellcheck-globs` | `scripts/*.sh .github/workflows/*.sh` | Globs for the shellcheck step, space-separated or one per line. Every glob must match a file. Empty skips it. Linux x86_64 runners only. |
+| `actionlint` | `shellcheck-globs` | `scripts/*.sh .github/workflows/*.sh` | Globs for the shellcheck step, space-separated or one per line. A glob matching no file is a clean no-op. Empty skips it. Linux x86_64 runners only. |
 | `actionlint` | `working-directory` | `.` | Directory holding the checkout to check. |
 | `typos` | `files` | empty | Files or patterns to check. Empty checks the tree. |
 | `typos` | `config` | empty | Custom config file. Empty auto-discovers `typos.toml`. |
@@ -478,6 +591,26 @@ reuses the pushed branch and open PR.
 | `post-release-bump` | `title` / `body` | empty | PR title and body. Empty derives both. |
 | `post-release-bump` | `auto-merge` | `true` | Enable rebase auto-merge: `true` or `false`. |
 | `post-release-bump` | `working-directory` | `.` | Directory holding the checkout. |
+| `lockfile-refresh` | `token` | required | Fine-grained PAT with contents and pull-requests write. Installation tokens are rejected. |
+| `lockfile-refresh` | `token-name` | `LOCKFILE_REFRESH_PAT` | Secret name named in error messages. |
+| `lockfile-refresh` | `base` | empty | Refresh PR base branch. Empty uses the repository default branch. |
+| `lockfile-refresh` | `branch` | `lockfile-refresh` | Automation-owned refresh branch. |
+| `lockfile-refresh` | `title` | `chore(deps): refresh Cargo.lock` | PR title and commit subject. |
+| `lockfile-refresh` | `auto-merge` | `false` | Enable rebase auto-merge on the refresh PR: `true` or `false`. |
+| `lockfile-refresh` | `working-directory` | `.` | Directory holding the checkout. |
+| `rust-checks` | `checks` | `fmt,clippy,test` | Checks to run, fixed order. Unknown, empty, or repeated checks fail. |
+| `rust-checks` | `fmt-args` / `clippy-args` / `check-args` / `doc-args` / `test-args` / `doctest-args` / `bench-args` | workspace defaults | Per-check cargo arguments carrying repository scope and features. |
+| `rust-checks` | `working-directory` | `.` | Directory holding the Cargo project. |
+| `sign-artifacts` | `private-key` / `fingerprint` | required | Signing subkey and its pinned fingerprint. Primary secret material fails. |
+| `sign-artifacts` | `passphrase` | empty | Subkey passphrase. |
+| `sign-artifacts` | `files` | required | Newline-separated globs. Every glob must match a file. |
+| `sign-artifacts` | `required` | `true` | `false` skips signing when the private key is empty. |
+| `sign-artifacts` | `working-directory` | `.` | Directory holding the artifacts. |
+| `attest-provenance` | `subject-path` | required | Artifacts to attest. |
+| `attest-provenance` | `push-to-registry` | `false` | Push the attestation bundle to the registry. |
+| `crates-publish` | `crates` / `version` / `token` | required | Crates in dependency order, bare version, crates.io token. |
+| `crates-publish` | `publish-args` | `--locked` | Extra cargo publish arguments. |
+| `crates-publish` | `working-directory` | `.` | Directory holding the Cargo project. |
 
 ## Permissions
 
@@ -491,6 +624,9 @@ cannot request permissions themselves.
 | `dependency-review` | `contents: read`, plus `pull-requests: write` when the summary comment is on; the repository dependency graph must be enabled |
 | `debug-rerun` | `actions: write` |
 | `post-release-bump` | `contents: read`; writes use the PAT input |
+| `lockfile-refresh` | `contents: read`; writes use the PAT input |
+| `rust-checks`, `sign-artifacts`, `crates-publish` | `contents: read` (the checkout) |
+| `attest-provenance` | `id-token: write`, `attestations: write` |
 | `toolchain-pin` | `contents: read` when the token reads a private upstream repository; a public upstream needs no permission |
 
 ## Portability
