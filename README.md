@@ -473,7 +473,7 @@ and `test-args: --locked` is the geectl shape. The
 inputs run a second scoped pass for a feature-gated generator;
 `gen-bin` runs the generator tests; `extra-test-args` lines run
 further `cargo test` argument lists, validated against a
-character allowlist. Doc runs with `RUSTDOCFLAGS=-D warnings`.
+character allowlist. Doc runs with `-D warnings` appended to the caller `RUSTDOCFLAGS`.
 Unknown, empty, or repeated checks fail, and a set-but-ungated
 extra leg fails instead of silently not running.
 
