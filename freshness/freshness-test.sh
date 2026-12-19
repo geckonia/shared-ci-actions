@@ -21,6 +21,10 @@ chmod +x "$tmp/bin/cargo"
 for tool in cargo-machete cargo-outdated cargo-audit cargo-deny; do
   cat > "$tmp/cargo-home/bin/$tool" <<'STUB'
 #!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  echo "$(basename "$0") ${STUB_VERSION:-0.19.0}"
+  exit 0
+fi
 printf '%s%s\n' "$(basename "$0")" "${*:+ $*}" >> "$CARGO_LOG"
 if [ -n "${TOOL_FAIL_ON:-}" ] && [ "$(basename "$0")" = "$TOOL_FAIL_ON" ]; then
   exit 1
@@ -37,16 +41,13 @@ fail() {
   exit 1
 }
 
-# All checks: installs first, then checks in fixed order. The check
-# tools run by binary name, not through cargo.
+# All checks run in fixed order. The prebuilt tools are present
+# as stubs and the pinned cargo-outdated skips its install. The
+# check tools run by binary name, not through cargo.
 : > "$CARGO_LOG"
 INPUT_CHECKS="deny,audit,outdated,machete,lockfile" \
   bash "$script_dir/freshness.sh" > /dev/null
 cat > "$tmp/expected" <<'EOF'
-cargo install cargo-machete@0.10.1 --locked --force
-cargo install cargo-outdated@0.19.0 --locked --force
-cargo install cargo-audit@0.23.0 --locked --force
-cargo install cargo-deny@0.21.0 --locked --force
 cargo metadata --locked --format-version 1
 cargo-machete
 cargo-outdated --exit-code 1
@@ -55,12 +56,10 @@ cargo-deny check
 EOF
 diff "$tmp/expected" "$CARGO_LOG" || fail "all-checks call order"
 
-# A subset installs and runs only its tools.
+# A subset runs only its tools.
 : > "$CARGO_LOG"
 INPUT_CHECKS="lockfile audit deny" bash "$script_dir/freshness.sh" > /dev/null
 cat > "$tmp/expected" <<'EOF'
-cargo install cargo-audit@0.23.0 --locked --force
-cargo install cargo-deny@0.21.0 --locked --force
 cargo metadata --locked --format-version 1
 cargo-audit audit
 cargo-deny check
@@ -72,7 +71,6 @@ diff "$tmp/expected" "$CARGO_LOG" || fail "subset call order"
 INPUT_CHECKS="deny" INPUT_DENY_ARGS="check advisories" \
   bash "$script_dir/freshness.sh" > /dev/null
 cat > "$tmp/expected" <<'EOF'
-cargo install cargo-deny@0.21.0 --locked --force
 cargo-deny check advisories
 EOF
 diff "$tmp/expected" "$CARGO_LOG" || fail "deny-args call order"
@@ -191,5 +189,26 @@ chmod +x "$tmp/C:cargo-home/bin/cargo-audit.exe"
 grep -qx 'drive-relative cargo-audit.exe audit' "$CARGO_LOG" \
   || fail "drive-relative CARGO_HOME tool not run"
 rm "$tmp/bin/uname"
+
+# A stale cargo-outdated installs the pin without --force.
+: > "$CARGO_LOG"
+STUB_VERSION=0.18.0 INPUT_CHECKS="outdated" \
+  bash "$script_dir/freshness.sh" > /dev/null
+grep -qx 'cargo install cargo-outdated@0.19.0 --locked' "$CARGO_LOG" \
+  || fail "stale cargo-outdated not installed: $(cat "$CARGO_LOG")"
+
+# A missing prebuilt tool fails instead of skipping its check.
+mv "$tmp/cargo-home/bin/cargo-audit" "$tmp/cargo-audit.bak"
+if INPUT_CHECKS="audit" bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
+  fail "missing cargo-audit accepted"
+fi
+mv "$tmp/cargo-audit.bak" "$tmp/cargo-home/bin/cargo-audit"
+
+# Validate-only mode names the prebuilt tools to install.
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" FRESHNESS_VALIDATE_ONLY=1 \
+  INPUT_CHECKS="audit,lockfile" bash "$script_dir/freshness.sh" > /dev/null
+grep -qx 'audit=true' "$tmp/out" || fail "validate output audit"
+grep -qx 'deny=false' "$tmp/out" || fail "validate output deny"
 
 echo "freshness tests passed"

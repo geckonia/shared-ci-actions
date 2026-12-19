@@ -60,11 +60,15 @@ fi
   ${deny_args[@]+"${deny_args[@]}"} check
 
 if [ "$audit" = true ]; then
-  # Needs the caller toolchain. Run by installed path, never as
-  # cargo audit: a .cargo/config.toml alias named audit shadows
-  # the external subcommand and replaces the check.
-  cargo install cargo-audit@0.23.0 --locked --force
+  # The action installs the pinned prebuilt binary. Run by
+  # installed path, never as cargo audit: a .cargo/config.toml
+  # alias named audit shadows the external subcommand and
+  # replaces the check.
   audit_bin="${CARGO_HOME:-$HOME/.cargo}/bin/cargo-audit"
+  if [ ! -x "$audit_bin" ]; then
+    echo "cargo-audit is not installed at $audit_bin" >&2
+    exit 2
+  fi
   lock="$(dirname "$manifest")/Cargo.lock"
   "$audit_bin" audit --file "$lock"
 fi

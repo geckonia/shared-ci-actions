@@ -53,16 +53,12 @@ chmod +x "$dir/cargo-deny"
 tar -czf "$out" -C "$stage" "cargo-deny-$version-x86_64-unknown-linux-musl"
 rm -rf "$stage"
 EOF
-cat >"$work/bin/cargo" <<'EOF'
-#!/usr/bin/env bash
-printf 'cargo %s\n' "$*" >>"$DENY_LOG"
-mkdir -p "$CARGO_HOME/bin"
-cat >"$CARGO_HOME/bin/cargo-audit" <<'INNER'
+mkdir -p "$work/cargo-home/bin"
+cat >"$work/cargo-home/bin/cargo-audit" <<'EOF'
 #!/usr/bin/env bash
 printf 'cargo-audit %s\n' "$*" >>"$DENY_LOG"
-INNER
-chmod +x "$CARGO_HOME/bin/cargo-audit"
 EOF
+chmod +x "$work/cargo-home/bin/cargo-audit"
 chmod +x "$work/bin/"*
 : >"$work/Cargo.lock"
 run_deny() {
@@ -79,7 +75,6 @@ check_combo() {
     echo 'cargo-deny --version'
     echo "$3"
     if [ "$4" = yes ]; then
-      echo 'cargo install cargo-audit@0.23.0 --locked --force'
       echo 'cargo-audit audit --file ./Cargo.lock'
     fi
   } >"$work/expected"
@@ -113,7 +108,6 @@ run_deny env INPUT_MANIFEST=sub/Cargo.toml INPUT_ALL_FEATURES=true \
 {
   echo 'cargo-deny --version'
   echo 'cargo-deny --manifest-path sub/Cargo.toml --all-features check'
-  echo 'cargo install cargo-audit@0.23.0 --locked --force'
   echo 'cargo-audit audit --file sub/Cargo.lock'
 } >"$work/expected"
 diff "$work/expected" "$work/deny.log" || fail "subdir manifest argv"
