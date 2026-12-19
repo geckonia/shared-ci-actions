@@ -159,6 +159,18 @@ jobs:
           set -euo pipefail
           printf '%s\n' '- aaa 1.0.0 (removed)' '- ppp 1.0.0 (removed)' '- rrr 1.0.0 (new)' '- mmm 1.0.0 -> 2.0.0' '- sss 1.0.0 (removed)' '- ttt 2.0.0 (new)' '- zzz 3.0.0 (new)' > expected.txt
           diff expected.txt fixture/updated.txt
+      - id: mutants-no-scope
+        uses: ./mutants
+        with:
+          shard: "0"
+          shards: "1"
+          diff-base: HEAD
+          cache: "false"
+          working-directory: fixture
+      - name: Mutants no-scope result
+        env:
+          RESULT: ${{ steps.mutants-no-scope.outputs.result }}
+        run: test "$RESULT" = no-scope
 
   actionlint:
     runs-on: ubuntu-latest
@@ -577,6 +589,7 @@ jobs:
             docker-load-push=${{ steps.docker-load-push.outcome }}
             docker-empty-cache-restore=${{ steps.docker-empty-cache-restore.outcome }}
             mutants-shard-cap=${{ steps.mutants-shard-cap.outcome }}
+          MUTANTS_SHARD_CAP_RESULT: ${{ steps.mutants-shard-cap.outputs.result }}
         run: |
           set -euo pipefail
           for outcome in $OUTCOMES; do
@@ -588,6 +601,7 @@ jobs:
                 ;;
             esac
           done
+          test "$MUTANTS_SHARD_CAP_RESULT" = budget-exceeded
 
   rust-fixture:
     runs-on: ubuntu-latest
