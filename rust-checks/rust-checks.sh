@@ -7,6 +7,9 @@
 # the generator tests; extra-test-args lines run further cargo
 # test argument lists.
 set -euo pipefail
+# No globbing anywhere: argument and feature splits name flags
+# and features, never file names.
+set -f
 
 fail() { echo "::error::$*" >&2; exit 1; }
 checks=${CHECKS:-}
@@ -120,7 +123,6 @@ run_check() { # gate subcommand args...
   set -f
   # shellcheck disable=SC2086,SC2048
   cargo $name $* || rc=$?
-  set +f
   echo "::endgroup::"
   return "$rc"
 }
@@ -133,7 +135,6 @@ run_extra() { # gate subcommand args-string
   set -f
   # shellcheck disable=SC2086
   cargo $name $args || rc=$?
-  set +f
   echo "::endgroup::"
   return "$rc"
 }

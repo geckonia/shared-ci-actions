@@ -79,3 +79,12 @@ grep -qx -- "-D warnings" "$tmp/cargo.log.env" || fail "RUSTDOCFLAGS default"
 (export GEN_BIN=geectl-gen GEN_FEATURES="gen,-x"; run test) >"$tmp/log" 2>&1 && fail "gen-features entry -x accepted"
 (export GEN_BIN=geectl-gen GEN_FEATURES="pkg?/gen,dep:serde"; run test) >/dev/null 2>&1 || fail "gen-features scoped forms rejected"
 echo "rust-checks rustdoc/gen-features tests passed"
+
+# Gen-features split must not glob-expand against the checkout.
+mkdir -p "$tmp/glob/pkg!/gen" "$tmp/glob2"
+touch "$tmp/glob/gen" "$tmp/glob2/alpha" "$tmp/glob2/beta"
+(cd "$tmp/glob2" && export GEN_BIN=geectl-gen GEN_FEATURES='*'; run test) \
+  >"$tmp/log" 2>&1 && fail "gen-features * glob-accepted"
+(cd "$tmp/glob" && export GEN_BIN=geectl-gen GEN_FEATURES='pkg?/gen'; run test) \
+  >/dev/null 2>&1 || fail "gen-features pkg?/gen glob-rejected"
+echo "rust-checks gen-features glob tests passed"

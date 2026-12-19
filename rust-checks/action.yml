@@ -88,7 +88,9 @@ inputs:
     required: false
     default: "--workspace --no-deps --document-private-items --locked"
   extra-doc-args:
-    description: Arguments for a second doc run. Empty skips it.
+    description: >-
+      Arguments for a second doc run, with -D warnings
+      appended to the caller RUSTDOCFLAGS. Empty skips it.
     required: false
     default: ""
   test-args:
@@ -203,6 +205,9 @@ runs:
         components: ${{ inputs.components }}
     - name: Assert toolchain
       if: ${{ inputs.toolchain != '' }}
+      # Assert where the legs run: a rust-toolchain.toml in the
+      # working directory pins the toolchain there.
+      working-directory: ${{ inputs.working-directory }}
       shell: bash
       env:
         TOOLCHAIN: ${{ inputs.toolchain }}
