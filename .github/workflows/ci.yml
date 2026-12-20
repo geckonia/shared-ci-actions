@@ -513,6 +513,11 @@ jobs:
           load: "true"
           push: "true"
           tags: fixture/tool:latest
+      - id: docker-empty-cache-restore
+        continue-on-error: true
+        uses: ./docker-build
+        with:
+          cache-restore: ""
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
@@ -546,6 +551,7 @@ jobs:
             paths-filter-option-base=${{ steps.paths-filter-option-base.outcome }}
             docker-empty-push=${{ steps.docker-empty-push.outcome }}
             docker-load-push=${{ steps.docker-load-push.outcome }}
+            docker-empty-cache-restore=${{ steps.docker-empty-cache-restore.outcome }}
         run: |
           set -euo pipefail
           for outcome in $OUTCOMES; do
@@ -692,6 +698,17 @@ jobs:
       # can inspect (and for a runnable image, run) it.
       - name: Loaded fixture image is in the local daemon
         run: docker image inspect fixture/tool:latest > /dev/null
+      # Restore off builds cold, without cache-from: the tag
+      # shape. The image still loads for smoke steps.
+      - uses: ./docker-build
+        with:
+          context: fixture-image
+          tags: fixture/tool:cold
+          cache-scope: shared-ci-fixture
+          cache-restore: "false"
+          load: "true"
+      - name: Cold fixture image is in the local daemon
+        run: docker image inspect fixture/tool:cold > /dev/null
 
   macos-tests:
     runs-on: macos-latest

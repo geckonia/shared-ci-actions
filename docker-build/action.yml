@@ -62,9 +62,16 @@ inputs:
   cache-write:
     description: >-
       Export layers to the cache after building, true or
-      false. False restores without writing on any ref, for
-      a job that never owns the cache generation. Empty
-      fails.
+      false. False exports nothing on any ref, for a job
+      that never owns the cache generation. Empty fails.
+    required: false
+    default: "true"
+  cache-restore:
+    description: >-
+      Restore layers from the cache before building, true or
+      false. False builds without cache-from, off restored
+      build state, for a tag run re-verifying a release.
+      Empty fails.
     required: false
     default: "true"
   cache-save-if-main:
@@ -96,6 +103,7 @@ runs:
         INPUT_LOAD: ${{ inputs.load }}
         INPUT_CACHE_MODE: ${{ inputs.cache-mode }}
         INPUT_CACHE_WRITE: ${{ inputs.cache-write }}
+        INPUT_CACHE_RESTORE: ${{ inputs.cache-restore }}
         INPUT_TAGS: ${{ inputs.tags }}
         INPUT_CACHE_SCOPE: ${{ inputs.cache-scope }}
         INPUT_CACHE_SAVE_IF_MAIN: ${{ inputs.cache-save-if-main }}
@@ -123,7 +131,7 @@ runs:
         target: ${{ inputs.target }}
         provenance: ${{ inputs.provenance }}
         sbom: "false"
-        cache-from: type=gha,scope=${{ inputs.cache-scope }}
+        cache-from: ${{ inputs.cache-restore == 'true' && format('type=gha,scope={0}', inputs.cache-scope) || '' }}
         # A cache export failure (pool pressure, rate limit)
         # must not fail the build it only speeds up.
         cache-to: ${{ inputs.cache-write == 'true' && (inputs.cache-save-if-main != 'true' || github.ref == 'refs/heads/main') && format('type=gha,mode={0},scope={1},ignore-error=true', inputs.cache-mode, inputs.cache-scope) || '' }}
@@ -134,6 +142,7 @@ runs:
         CACHE_SCOPE: ${{ inputs.cache-scope }}
         CACHE_MODE: ${{ inputs.cache-mode }}
         CACHE_WRITE: ${{ inputs.cache-write }}
+        CACHE_RESTORE: ${{ inputs.cache-restore }}
         CACHE_SAVE_IF_MAIN: ${{ inputs.cache-save-if-main }}
         BUILD_OUTCOME: ${{ steps.build.outcome }}
         REF: ${{ github.ref }}
