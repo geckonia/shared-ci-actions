@@ -258,7 +258,8 @@ jobs:
   # Group order is load-bearing: lint runs first, on the
   # clean checkout, before fixture directories exist for its
   # typos and narration scans to see; the debug-rerun fixture
-  # puts a stub curl on PATH for the rest of the job, so
+  # puts a stub curl on PATH for the rest of the job; the
+  # stub rejects every request but the expected re-run, so
   # every fixture that shells out to curl runs before it, and
   # the read-rust-version fixture exports RUSTUP_TOOLCHAIN
   # for the rest of the job, so it runs last. Each group
@@ -627,8 +628,22 @@ jobs:
       - name: Stub curl
         run: |
           mkdir -p "$RUNNER_TEMP/stub-bin"
+          # The stub accepts only the one expected re-run
+          # request, once; anything else exits non-zero, so a
+          # later fixture cannot silently use it as real curl.
           # shellcheck disable=SC2016
-          printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$RUNNER_TEMP/curl.log"' 'cat > /dev/null' > "$RUNNER_TEMP/stub-bin/curl"
+          printf '%s\n' \
+            '#!/usr/bin/env bash' \
+            'case "$*" in' \
+            '  "--fail --silent --show-error --max-time 60 -K - -X POST -H Accept: application/vnd.github+json -H X-GitHub-Api-Version: 2022-11-28 https://api.github.com/repos/owner/repo/actions/runs/42/rerun-failed-jobs -d {\"enable_debug_logging\":true}") ;;' \
+            '  *) echo "unexpected curl request: $*" >&2; exit 1 ;;' \
+            'esac' \
+            'if [ -s "$RUNNER_TEMP/curl.log" ]; then' \
+            '  echo "unexpected curl request: $*" >&2; exit 1' \
+            'fi' \
+            'printf "%s\n" "$*" >> "$RUNNER_TEMP/curl.log"' \
+            'cat > /dev/null' \
+            > "$RUNNER_TEMP/stub-bin/curl"
           chmod +x "$RUNNER_TEMP/stub-bin/curl"
           echo "$RUNNER_TEMP/stub-bin" >> "$GITHUB_PATH"
       - name: Eligible run re-runs
