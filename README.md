@@ -899,14 +899,19 @@ per repository keeps the single tracking issue.
 ### `dependabot-automerge`
 
 Dependabot auto-merge policy in `enable` and `revoke` modes:
-minor/patch only, `excluded-dependencies` never, human commits
-never, a stale flag cleared when eligibility flips. The calling
-workflow keeps the `pull_request_target` trigger, the
+the PR itself must be Dependabot's own, same-repository,
+open, and not a draft, minor/patch only,
+`excluded-dependencies` never (matched case-insensitively),
+human commits never, the enable bound to the checked head
+commit, and a stale flag cleared when eligibility flips. The
+calling workflow keeps the `pull_request_target` trigger, the
 fetch-metadata job, and per-job permissions so the
-merge-capable token stays out of the metadata job.
+merge-capable token stays out of the metadata job. The enable
+step also guards on the actor:
 
 ```yaml
-      - uses: geckonia/shared-ci-actions/dependabot-automerge@<full-commit-sha> # v2.0.0
+      - if: github.actor == 'dependabot[bot]'
+        uses: geckonia/shared-ci-actions/dependabot-automerge@<full-commit-sha> # v2.0.0
         with:
           mode: enable
           token: ${{ github.token }}
