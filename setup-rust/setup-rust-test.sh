@@ -176,18 +176,37 @@ grep -q 'restore=hit save=restore-only' "$tmp/log" \
   || fail "report restore-only main line"
 CACHE_OUTCOME=skipped SHARED_KEY=rust-default REF=refs/tags/v1.0.0 \
   report >"$tmp/log" 2>&1 || fail "report tag"
-grep -q 'restore=skipped-tag save=none' "$tmp/log" \
+grep -q 'restore=skipped-tag save=none-tag' "$tmp/log" \
   || fail "report tag line"
 CACHE_OUTCOME=skipped SHARED_KEY=rust-default REF=refs/heads/main \
   report >"$tmp/log" 2>&1 || fail "report not-run"
 grep -q 'restore=skipped-not-run save=none' "$tmp/log" \
   || fail "report not-run line"
-CACHE=false SCCACHE=true REF=refs/heads/main report >"$tmp/log" 2>&1 \
+mkdir -p "$tmp/sccache-bin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/sccache-bin/sccache"
+chmod +x "$tmp/sccache-bin/sccache"
+CACHE=false SCCACHE=true REF=refs/heads/main \
+  PATH="$tmp/sccache-bin:$PATH" report >"$tmp/log" 2>&1 \
   || fail "report sccache"
 grep -q 'cache rust shared-key=unknown restore=off save=none' "$tmp/log" \
   || fail "report sccache rust line"
 grep -q 'cache sccache backend=github-actions restore=per-object save=per-object' \
   "$tmp/log" || fail "report sccache line"
+# Without the binary (validation or install failed first)
+# the report must not claim per-object caching happened.
+mkdir -p "$tmp/no-sccache-bin"
+for tool in bash grep printf; do
+  ln -sf "$(command -v "$tool")" "$tmp/no-sccache-bin/$tool"
+done
+CACHE=false SCCACHE=true REF=refs/heads/main \
+  PATH="$tmp/no-sccache-bin" report >"$tmp/log" 2>&1 \
+  || fail "report sccache absent"
+grep -q 'cache sccache backend=github-actions restore=skipped-not-run save=none' \
+  "$tmp/log" || fail "report sccache absent line"
+CACHE_OUTCOME='' SHARED_KEY=rust-default REF=refs/heads/main \
+  report >"$tmp/log" 2>&1 || fail "report empty outcome"
+grep -q 'restore=unknown save=none' "$tmp/log" \
+  || fail "report empty outcome line"
 if CACHE_HIT=yes report >/dev/null 2>&1; then
   fail "report accepted an invalid cache-hit"
 fi
