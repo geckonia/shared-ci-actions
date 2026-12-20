@@ -864,8 +864,9 @@ per-asset checksums, and `SHA256SUMS` included:
 docs-only or code. The default documentation set is Markdown
 and reStructuredText files, `docs/` at any depth, license
 and notice files, and GitHub issue and pull request
-templates; workflow files are code. An all-zero base classifies as code and an
-unresolvable base fails, so a gating mistake runs heavy jobs
+templates; workflow files are code. An all-zero base
+classifies as code and an unresolvable base fails, so a
+gating mistake runs heavy jobs
 instead of skipping them. Heavy jobs gate on the `code`
 output; an always-run `gate` job needs them, aggregates their
 results (`success` and `skipped` pass, `failure` and
@@ -897,8 +898,8 @@ reports a skip on other events. The narration scan needs a
 full-history checkout. The standalone `actionlint`, `typos`,
 `narration-check`, and `dependency-review` actions keep their
 own job shapes for repositories that keep separate required
-checks; the pins repeat in `lint` and the CI pin guard holds
-each pin to one value.
+checks; the pins repeat in `lint` and the CI pin guard checks
+each copy complete and holds the copies to one value.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/lint@<full-commit-sha> # v3.0.0

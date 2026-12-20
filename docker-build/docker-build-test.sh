@@ -74,8 +74,18 @@ for platforms in 'linux/amd64,' ',linux/amd64' \
   fi
 done
 
-# The action forwards every build input and the layer cache.
+# The Build step forwards every build input and the layer
+# cache; a line on another step does not build the image.
 action="$here/action.yml"
+build_block=$(awk '
+  /^    - name:/ {
+    if (found) { printf "%s", block; exit }
+    block = ""; found = 0
+  }
+  { block = block $0 "\n"; if ($0 == "      id: build") found = 1 }
+  END { if (found) printf "%s", block }
+' "$action")
+[ -n "$build_block" ] || fail "missing Build step"
 # shellcheck disable=SC2016
 for line in \
     '        context: ${{ inputs.context }}' \
@@ -86,9 +96,11 @@ for line in \
     '        build-args: ${{ inputs.build-args }}' \
     '        target: ${{ inputs.target }}' \
     '        provenance: ${{ inputs.provenance }}' \
+    '        sbom: "false"' \
     '        cache-from: type=gha,scope=${{ inputs.cache-scope }}' \
     '        cache-to: type=gha,mode=max,scope=${{ inputs.cache-scope }}'; do
-  grep -qxF "$line" "$action" || fail "action does not forward: $line"
+  grep -qxF "$line" <<< "$build_block" \
+    || fail "Build step does not forward: $line"
 done
 
 echo "docker-build tests passed"

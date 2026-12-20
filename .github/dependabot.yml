@@ -6,8 +6,9 @@ updates:
   # version and move together: the codeql init/analyze pair, the
   # attest-build-provenance pin in release-publish and
   # attest-provenance, and the typos and dependency-review pins
-  # repeated in lint. A CI guard holds each repeated pin to one
-  # value, including the hand-moved actionlint version and
+  # repeated in lint. A CI guard checks each copy of every
+  # repeated pin complete and holds the copies to one value,
+  # including the hand-moved actionlint version and
   # digest pair in actionlint and lint, which Dependabot does
   # not track. Every directory holding a pin has an entry, so
   # every tracked pin is tracked.

@@ -66,24 +66,34 @@ jobs:
           # SHA or digest. The lint action repeats the typos,
           # dependency-review, and actionlint pins of their home
           # actions; codeql pins init and analyze together.
-          test "$(grep -cE 'actions/attest-build-provenance@[0-9a-f]{40} # v[^ ]+$' release-publish/action.yml)" = "1"
-          test "$(grep -cE 'actions/attest-build-provenance@[0-9a-f]{40} # v[^ ]+$' attest-provenance/action.yml)" = "1"
-          test "$(grep -hoE 'actions/attest-build-provenance@[0-9a-f]{40} # v[^ ]+$' release-publish/action.yml attest-provenance/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
-          test "$(grep -cE 'crate-ci/typos@[0-9a-f]{40} # v[^ ]+$' typos/action.yml)" = "1"
-          test "$(grep -cE 'crate-ci/typos@[0-9a-f]{40} # v[^ ]+$' lint/action.yml)" = "1"
-          test "$(grep -hoE 'crate-ci/typos@[0-9a-f]{40} # v[^ ]+$' typos/action.yml lint/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
-          test "$(grep -cE 'actions/dependency-review-action@[0-9a-f]{40} # v[^ ]+$' dependency-review/action.yml)" = "1"
-          test "$(grep -cE 'actions/dependency-review-action@[0-9a-f]{40} # v[^ ]+$' lint/action.yml)" = "1"
-          test "$(grep -hoE 'actions/dependency-review-action@[0-9a-f]{40} # v[^ ]+$' dependency-review/action.yml lint/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
-          test "$(grep -cE 'github/codeql-action/init@[0-9a-f]{40} # v[^ ]+$' codeql/action.yml)" = "1"
-          test "$(grep -cE 'github/codeql-action/analyze@[0-9a-f]{40} # v[^ ]+$' codeql/action.yml)" = "1"
-          test "$(grep -hoE 'github/codeql-action/(init|analyze)@[0-9a-f]{40} # v[^ ]+$' codeql/action.yml | sed 's|.*@|@|' | sort -u | wc -l | tr -d ' ')" = "1"
-          test "$(grep -cE 'ACTIONLINT_VERSION: [0-9]+\.[0-9]+\.[0-9]+$' actionlint/action.yml)" = "1"
-          test "$(grep -cE 'ACTIONLINT_VERSION: [0-9]+\.[0-9]+\.[0-9]+$' lint/action.yml)" = "1"
-          test "$(grep -hoE 'ACTIONLINT_VERSION: [0-9]+\.[0-9]+\.[0-9]+$' actionlint/action.yml lint/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
-          test "$(grep -cE 'ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' actionlint/action.yml)" = "1"
-          test "$(grep -cE 'ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' lint/action.yml)" = "1"
-          test "$(grep -hoE 'ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' actionlint/action.yml lint/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/attest-build-provenance@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' release-publish/action.yml)" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/attest-build-provenance@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' attest-provenance/action.yml)" = "1"
+          test "$(grep -hoE '^[[:space:]]*(-[[:space:]]+)?uses: actions/attest-build-provenance@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' release-publish/action.yml attest-provenance/action.yml | sed 's|.*uses: ||' | sort -u | wc -l | tr -d ' ')" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: crate-ci/typos@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' typos/action.yml)" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: crate-ci/typos@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' lint/action.yml)" = "1"
+          test "$(grep -hoE '^[[:space:]]*(-[[:space:]]+)?uses: crate-ci/typos@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' typos/action.yml lint/action.yml | sed 's|.*uses: ||' | sort -u | wc -l | tr -d ' ')" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/dependency-review-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' dependency-review/action.yml)" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/dependency-review-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' lint/action.yml)" = "1"
+          test "$(grep -hoE '^[[:space:]]*(-[[:space:]]+)?uses: actions/dependency-review-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' dependency-review/action.yml lint/action.yml | sed 's|.*uses: ||' | sort -u | wc -l | tr -d ' ')" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: github/codeql-action/init@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' codeql/action.yml)" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: github/codeql-action/analyze@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' codeql/action.yml)" = "1"
+          test "$(grep -hoE '^[[:space:]]*(-[[:space:]]+)?uses: github/codeql-action/(init|analyze)@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' codeql/action.yml | sed 's|.*@|@|' | sort -u | wc -l | tr -d ' ')" = "1"
+          test "$(grep -cE '^[[:space:]]+ACTIONLINT_VERSION: [0-9]+\.[0-9]+\.[0-9]+$' actionlint/action.yml)" = "1"
+          test "$(grep -cE '^[[:space:]]+ACTIONLINT_VERSION: [0-9]+\.[0-9]+\.[0-9]+$' lint/action.yml)" = "1"
+          test "$(grep -hoE '^[[:space:]]+ACTIONLINT_VERSION: [0-9]+\.[0-9]+\.[0-9]+$' actionlint/action.yml lint/action.yml | sed 's|^[[:space:]]*||' | sort -u | wc -l | tr -d ' ')" = "1"
+          test "$(grep -cE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' actionlint/action.yml)" = "1"
+          test "$(grep -cE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' lint/action.yml)" = "1"
+          test "$(grep -hoE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' actionlint/action.yml lint/action.yml | sed 's|^[[:space:]]*||' | sort -u | wc -l | tr -d ' ')" = "1"
+          # No third copy hides in another action, and the
+          # checkout pin repeated through this workflow is one
+          # complete value in every job.
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: crate-ci/typos@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/dependency-review-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/attest-build-provenance@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -hcE '^[[:space:]]+ACTIONLINT_VERSION: [0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -hcE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml)" = "14"
+          test "$(grep -hoE 'actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml | sort -u | wc -l | tr -d ' ')" = "1"
           bash attest-provenance/attest-provenance-test.sh
       - name: Fixture repository
         id: fixture
