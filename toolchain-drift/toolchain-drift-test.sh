@@ -305,6 +305,33 @@ printf '# syntax=docker/dockerfile:1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 && fail "digest syntax directive accepted"
 grep -q directive "$tmp/log" || fail "digest syntax directive unnamed"
+# A FROM instruction token split across a continuation is
+# one token when concatenated: its tag compares like any
+# other stage, drifting or matching.
+printf 'FROM rust:1.96.1 AS build\nFR\\\nOM rust:1.95.0 AS runtime\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "split FROM token drift accepted"
+grep -q drifts "$tmp/log" || fail "split FROM token drift unnamed"
+printf 'FR\\\nOM rust:1.96.1 AS build\n' >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "split FROM token matching"; }
+# A quoted or escaped flag spelling is outside the plain
+# form: shell-word processing strips the quote or backslash,
+# so the plain --from and --mount scans would miss it.
+for form in 'COPY --fro\\m=rust:1.95.0 /x /y' \
+    'COPY --from\\=rust:1.95.0 /x /y' \
+    'RUN --moun\\t=type=bind,from=rust:1.95.0,source=/x,target=/y true' \
+    'RUN --mount\\=type=bind,from=rust:1.95.0,source=/x,target=/y true' \
+    'RUN --mount=type=bind,"from=rust:1.95.0",source=/x,target=/y true' \
+    "RUN --mount=type=bind,'from=rust:1.95.0',source=/x,target=/y true" \
+    'RUN --mount=type=bind,"from"=rust:1.95.0,source=/x,target=/y true' \
+    'RUN --mount=type=bind,fr\\om=rust:1.95.0,source=/x,target=/y true' \
+    'RUN --mount=type=bind,from\\=rust:1.95.0,source=/x,target=/y true'; do
+  printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\n%s\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "escaped flag spelling accepted: $form"
+  grep -q 'flag' "$tmp/log" \
+    || fail "escaped flag spelling unnamed: $form"
+done
 # A plain Dockerfile still passes: a syntax directive, blank
 # and comment lines, a tab-separated CRLF FROM, non-ASCII label
 # text, and a RUN continuation.
