@@ -714,9 +714,11 @@ calling workflow keeps the schedule, concurrency,
 
 Fails when the Dockerfile Rust image tag drifts from the
 `rust-toolchain.toml` channel; a variant suffix (`1.96.1-slim`)
-compares by its version part. An untagged, digest-only, or
-ARG-tag `FROM` naming the image fails: it names no comparable
-tag.
+compares by its version part. An untagged or digest-only
+`FROM` naming the image fails: it names no comparable tag. A
+`FROM` ref containing a build argument fails naming the ref:
+the image it resolves to cannot be checked. A build argument
+in `--platform` names no image and stays allowed.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/toolchain-drift@<full-commit-sha> # v2.0.0

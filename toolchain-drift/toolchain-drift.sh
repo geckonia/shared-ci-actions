@@ -25,8 +25,11 @@ PYEOF
 # FROM lines naming the image, with or without a stage alias or
 # registry prefix; the tag is the part after the final colon,
 # before any digest. A form naming the image without a
-# comparable tag (untagged, digest-only, ARG tag) emits a
-# marker the comparison refuses: it names no toolchain.
+# comparable tag (untagged, digest-only) emits a marker the
+# comparison refuses: it names no toolchain. A ref containing
+# a build argument emits its own marker the same way: the
+# image it resolves to cannot be checked. Only the ref counts;
+# a build argument in --platform names no image.
 # Join continuation lines so a split FROM still counts.
 joined=$(python3 - "$dockerfile" <<'PYEOF'
 import sys
@@ -38,6 +41,7 @@ tags=$(printf '%s\n' "$joined" | awk -v image="$image" '
   tolower($1) == "from" {
     ref = $2
     if (ref ~ /^--/) ref = $3
+    if (ref ~ /\$/) { print "?" ref; next }
     sub(/@.*/, "", ref)
     n = split(ref, parts, "/")
     name = parts[n]
@@ -46,7 +50,7 @@ tags=$(printf '%s\n' "$joined" | awk -v image="$image" '
       print "!" ref
     } else if (substr(name, 1, length(prefix)) == prefix) {
       tag = substr(name, length(prefix) + 1)
-      if (tag ~ /\$/ || tag == "") print "!" ref
+      if (tag == "") print "!" ref
       else print tag
     }
   }')
@@ -56,6 +60,11 @@ while IFS= read -r tag; do
   case "$tag" in
     '!'*)
       echo "::error::$dockerfile ${tag#!} names $image with no comparable tag" >&2
+      status=1
+      continue
+      ;;
+    '?'*)
+      echo "::error::$dockerfile FROM ${tag#?} contains a build argument; the image it names cannot be checked against channel $channel" >&2
       status=1
       continue
       ;;
