@@ -4,7 +4,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-mkdir -p "$tmp/repo/docs" "$tmp/repo/src" "$tmp/repo/.github/workflows"
+mkdir -p "$tmp/repo/docs" "$tmp/repo/crate/docs" "$tmp/repo/src" \
+  "$tmp/repo/.github/workflows"
 cd "$tmp/repo"
 git init -b main -q
 git config user.name Test
@@ -15,6 +16,9 @@ git add -A; git commit -q -m base
 base=$(git rev-parse HEAD)
 
 classify() {
+  # Truncate first: the classifier appends to GITHUB_OUTPUT, so
+  # a stale line from the previous case must not pass this one.
+  : > "$tmp/out"
   GITHUB_OUTPUT="$tmp/out" INPUT_BASE="$base" \
     python3 "$here/paths-filter.py" > "$tmp/log" 2>&1 \
     || { cat "$tmp/log"; fail "classify"; }
@@ -23,11 +27,32 @@ classify() {
 
 printf 'more\n' >> README.md
 printf 'guide\n' > docs/guide.md
+# A nested docs directory is documentation too, by segment:
+# the .txt name matches no other default pattern.
+printf 'guide\n' > crate/docs/guide.txt
 git add -A; git commit -q -m docs
 out=$(classify)
 grep -qx 'docs-only=true' <<< "$out" || fail "docs diff: $out"
 grep -qx 'code=false' <<< "$out" || fail "docs code: $out"
-grep -qx 'changed-count=2' <<< "$out" || fail "docs count: $out"
+grep -qx 'changed-count=3' <<< "$out" || fail "docs count: $out"
+
+# A custom pattern set replaces the default set. The diff
+# above is docs-only under the defaults, so ignoring the
+# override fails here instead of passing on the code diff.
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE="$base" \
+  INPUT_IGNORE_PATTERNS='src/**' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 || fail "custom patterns"
+grep -qx 'docs-only=false' "$tmp/out" || fail "custom set keeps docs code"
+grep -qx 'code=true' "$tmp/out" || fail "custom set code"
+# A recursive custom pattern covers root and nested docs.
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE="$base" \
+  INPUT_IGNORE_PATTERNS="$(printf '**/docs/**\n*.md')" \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 \
+  || fail "recursive custom patterns"
+grep -qx 'docs-only=true' "$tmp/out" \
+  || fail "recursive pattern misses nested docs: $(cat "$tmp/out")"
 
 printf 'name: ci\n' > .github/workflows/ci.yml
 git add -A; git commit -q -m workflow
@@ -40,12 +65,17 @@ git add -A; git commit -q -m code
 out=$(classify)
 grep -qx 'docs-only=false' <<< "$out" || fail "code diff: $out"
 
-# A custom pattern set replaces the default set.
+# A segment merely containing the name is not a docs
+# directory: mydocs and docs2 classify as code.
+mkdir -p crate/mydocs crate/docs2
+printf 'data\n' > crate/mydocs/data.txt
+printf 'data\n' > crate/docs2/data.txt
+git add -A; git commit -q -m not-docs
 : > "$tmp/out"
-GITHUB_OUTPUT="$tmp/out" INPUT_BASE="$base" \
-  INPUT_IGNORE_PATTERNS='src/**' \
-  python3 "$here/paths-filter.py" > /dev/null 2>&1 || fail "custom patterns"
-grep -qx 'docs-only=false' "$tmp/out" || fail "custom set keeps README code"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 || fail "not-docs classify"
+grep -qx 'code=true' "$tmp/out" \
+  || fail "mydocs/docs2 not code: $(cat "$tmp/out")"
 
 # An all-zero base classifies as code; a missing base fails.
 : > "$tmp/out"

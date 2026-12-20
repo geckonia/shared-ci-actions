@@ -21,7 +21,7 @@ import sys
 DEFAULT_PATTERNS = [
     "*.md",
     "*.rst",
-    "docs/**",
+    "**/docs/**",
     "LICENSE",
     "LICENSE-*",
     "COPYING",
@@ -35,16 +35,31 @@ DEFAULT_PATTERNS = [
 
 
 def matches(path: str, pattern: str) -> bool:
-    if pattern.endswith("/**"):
-        prefix = pattern[:-3]
-        return path == prefix or path.startswith(prefix + "/")
-    if pattern.startswith("**/"):
-        return fnmatch.fnmatch(path, pattern[3:]) or fnmatch.fnmatch(
-            path, "*/" + pattern[3:]
-        )
+    # A pattern without a slash matches the file name at any
+    # depth. Otherwise matching is by path segment: a "**"
+    # segment matches zero or more whole segments, and every
+    # other segment matches one segment, so "**/docs/**"
+    # covers a docs directory at the root and nested, and
+    # never a segment that merely contains the name.
     if "/" not in pattern:
-        return fnmatch.fnmatch(path.rsplit("/", 1)[-1], pattern)
-    return fnmatch.fnmatch(path, pattern)
+        return fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern)
+    return _match_segments(path.split("/"), pattern.split("/"))
+
+
+def _match_segments(path: list[str], pattern: list[str]) -> bool:
+    if not pattern:
+        return not path
+    head, rest = pattern[0], pattern[1:]
+    if head == "**":
+        return any(
+            _match_segments(path[index:], rest)
+            for index in range(len(path) + 1)
+        )
+    if not path:
+        return False
+    return fnmatch.fnmatchcase(path[0], head) and _match_segments(
+        path[1:], rest
+    )
 
 
 def emit(docs_only: bool, changed: int) -> None:
