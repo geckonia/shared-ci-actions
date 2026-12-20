@@ -1058,21 +1058,29 @@ restore across runs instead of recompiling in the image
 build. `cache-mode: max` (the default) exports every
 intermediate layer, which is what makes a multi-stage builder
 stage reusable; `min` exports only the final image layers
-and spends less of the shared cache pool. `cache-write:
-"false"` restores without writing, for pull request runs: a
-pull-request-scoped generation is invisible to main and
-evicts the pool. A cache export failure never fails the
-build. `load: "true"` exports the image to the local daemon
-so smoke steps in the calling job can run it; it requires
+and spends less of the shared cache pool. Only `main`
+exports the layer cache (`cache-save-if-main`, default
+true): pull builds restore the scope and do not export, so
+pull-ref entries do not spend the shared cache pool; a job
+that runs only on pull requests sets it false.
+`cache-write: "false"` restores without writing on any ref,
+for a job that never owns the cache generation. A cache
+export failure never fails the build. The step summary
+carries one cache line per build naming the scope, mode,
+restore, export policy, build outcome, and ref; buildx
+reports no cache hit output, so no hit is claimed.
+`load: "true"` exports the image to the local daemon so
+smoke steps in the calling job can run it; it requires
 `tags`, one platform, and `push: "false"`. The calling job
 keeps registry login; `push: "true"` requires `tags`, and an
 explicitly empty `push`, `load`, `provenance`, `cache-scope`,
-`cache-mode`, `cache-write`, or `context` fails instead of
-taking the default.
+`cache-mode`, `cache-write`, `cache-save-if-main`, or
+`context` fails instead of taking the default.
 `templates/docker.yml` is the whole shape; its pull request
 trigger is not paths-filtered, so a source change that breaks
-the image build builds on the pull request. The rust template
-legs restore the cargo cache and only main saves it.
+the image build builds on the pull request. The rust
+template stable legs restore the cargo cache and only main
+saves it; the MSRV leg restores and never saves.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/docker-build@<full-commit-sha> # v3.0.0
@@ -1232,7 +1240,7 @@ legs restore the cargo cache and only main saves it.
 | `lint` | `narration-base` / `narration-scan` / `narration-paths` / `narration-allowlist-file` | empty / `both` / empty / empty | Narration inputs, as the `narration-check` action. |
 | `lint` | `dependency-review-fail-on-severity` / `dependency-review-comment-summary-in-pr` / `dependency-review-allow-licenses` / `dependency-review-allow-dependencies-licenses` / `dependency-review-config-file` | empty | Dependency review inputs, as the `dependency-review` action. Pull request events only. |
 | `lint` | `working-directory` | `.` | Directory holding the checkout to check. Applies to actionlint and narration; typos, dependency-review, and their validation run at the checkout root. |
-| `docker-build` | `context` / `file` / `tags` / `platforms` / `push` / `load` / `build-args` / `target` / `cache-scope` / `cache-mode` / `cache-write` / `provenance` | `.` / empty / empty / empty / `false` / `false` / empty / empty / `docker` / `max` / `true` / `false` | Image build with scoped `type=gha` layer cache. `push` and `load` require `tags` and exclude each other; `load` takes one platform. An explicitly empty `context`, `push`, `load`, `cache-scope`, `cache-mode`, `cache-write`, or `provenance` fails. |
+| `docker-build` | `context` / `file` / `tags` / `platforms` / `push` / `load` / `build-args` / `target` / `cache-scope` / `cache-mode` / `cache-write` / `cache-save-if-main` / `provenance` | `.` / empty / empty / empty / `false` / `false` / empty / empty / `docker` / `max` / `true` / `true` / `false` | Image build with scoped `type=gha` layer cache, exported only from `main` by default. `push` and `load` require `tags` and exclude each other; `load` takes one platform. An explicitly empty `context`, `push`, `load`, `cache-scope`, `cache-mode`, `cache-write`, `cache-save-if-main`, or `provenance` fails. |
 
 ## Permissions
 

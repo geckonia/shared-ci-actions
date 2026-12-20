@@ -62,10 +62,17 @@ inputs:
   cache-write:
     description: >-
       Export layers to the cache after building, true or
-      false. False restores without writing: pull request
-      runs restore the main cache instead of writing a
-      pull-request-scoped generation that no main run can
-      read and that evicts the shared pool. Empty fails.
+      false. False restores without writing on any ref, for
+      a job that never owns the cache generation. Empty
+      fails.
+    required: false
+    default: "true"
+  cache-save-if-main:
+    description: >-
+      Export the layer cache only on refs/heads/main. Pull
+      builds restore the scope and do not export, so pull-ref
+      entries do not spend the shared cache pool. A job that
+      runs only on pull requests sets false. Empty fails.
     required: false
     default: "true"
   provenance:
@@ -91,6 +98,7 @@ runs:
         INPUT_CACHE_WRITE: ${{ inputs.cache-write }}
         INPUT_TAGS: ${{ inputs.tags }}
         INPUT_CACHE_SCOPE: ${{ inputs.cache-scope }}
+        INPUT_CACHE_SAVE_IF_MAIN: ${{ inputs.cache-save-if-main }}
         INPUT_PLATFORMS: ${{ inputs.platforms }}
         INPUT_CONTEXT: ${{ inputs.context }}
         INPUT_FILE: ${{ inputs.file }}
@@ -118,7 +126,21 @@ runs:
         cache-from: type=gha,scope=${{ inputs.cache-scope }}
         # A cache export failure (pool pressure, rate limit)
         # must not fail the build it only speeds up.
-        cache-to: ${{ inputs.cache-write == 'true' && format('type=gha,mode={0},scope={1},ignore-error=true', inputs.cache-mode, inputs.cache-scope) || '' }}
+        cache-to: ${{ inputs.cache-write == 'true' && (inputs.cache-save-if-main != 'true' || github.ref == 'refs/heads/main') && format('type=gha,mode={0},scope={1},ignore-error=true', inputs.cache-mode, inputs.cache-scope) || '' }}
+    - name: Cache result
+      if: ${{ always() }}
+      shell: bash
+      env:
+        CACHE_SCOPE: ${{ inputs.cache-scope }}
+        CACHE_MODE: ${{ inputs.cache-mode }}
+        CACHE_WRITE: ${{ inputs.cache-write }}
+        CACHE_SAVE_IF_MAIN: ${{ inputs.cache-save-if-main }}
+        BUILD_OUTCOME: ${{ steps.build.outcome }}
+        REF: ${{ github.ref }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\\' '/')
+        bash "$action_path/cache-report.sh"
 branding:
   icon: package
   color: blue
