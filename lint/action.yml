@@ -6,7 +6,8 @@ description: >-
   job fails at the end naming each failed check. The calling
   job keeps its name, so the required status check is the lint
   job. Dependency review runs on pull request events only and
-  reports a skip on other events.
+  reports a skip on other events. The actionlint install needs
+  a Linux x86_64 runner; other platforms fail that check.
 author: Tomáš Chvátal
 inputs:
   checks:
@@ -216,8 +217,10 @@ runs:
       if: ${{ always() && steps.validate.outputs.dependency-review == 'true' && github.event_name != 'pull_request' }}
       continue-on-error: true
       shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
       run: |
-        echo "dependency-review runs on pull request events only; skipped on ${{ github.event_name }}"
+        echo "dependency-review runs on pull request events only; skipped on $EVENT_NAME"
         if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
           echo "- dependency-review skipped: not a pull request event" >> "$GITHUB_STEP_SUMMARY"
         fi
