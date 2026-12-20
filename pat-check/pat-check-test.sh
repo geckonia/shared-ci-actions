@@ -27,4 +27,12 @@ TOKEN='' run >"$tmp/log" 2>&1 && fail "empty accepted"
 grep -q 'secrets.BUMP_PAT is not set' "$tmp/log" || fail "names secret"
 FAKE_PUSH=false run >"$tmp/log" 2>&1 && fail "no-push accepted"
 FAKE_PR_CODE=403 run >"$tmp/log" 2>&1 && fail "no-pr-write accepted"
+# An inherited API override must not redirect the token probe.
+: >"$tmp/curl.log"
+PAT_CHECK_API=https://example.invalid run >"$tmp/log" 2>&1 \
+  && fail "API override accepted"
+grep -q 'PAT_CHECK_API' "$tmp/log" || fail "API override unnamed"
+[ ! -s "$tmp/curl.log" ] || fail "API override reached curl"
+grep -qF 'PAT_CHECK_API: "https://api.github.com"' "$here/action.yml" \
+  || fail "action does not pin the API against inherited job env"
 echo "pat-check tests passed"

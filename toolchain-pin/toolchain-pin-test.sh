@@ -409,4 +409,9 @@ if PYTHONPATH="$tmp/no-yaml" INPUT_FILES="workflows/test.yml" \
   fail "missing PyYAML accepted"
 fi
 
+# The action pins the test clock hook empty against an inherited
+# job environment moving "now".
+grep -qF 'TOOLCHAIN_PIN_NOW_EPOCH: ""' "$script_dir/action.yml" \
+  || fail "action does not pin the clock hook against inherited job env"
+
 echo "toolchain-pin tests passed"

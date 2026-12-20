@@ -329,6 +329,10 @@ sort_scope() {
     unset LC_ALL
   fi
 }
+case "${MUTANTS_VALIDATE_ONLY:-}" in
+  ""|0|1) ;;
+  *) fail "invalid MUTANTS_VALIDATE_ONLY value (want 0 or 1)" ;;
+esac
 [[ ${MUTANTS_VERSION:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version '${MUTANTS_VERSION:-}' is not X.Y.Z"
 [[ ${MUTANTS_SHARD:-} =~ ^[0-9]+$ ]] || fail "shard '${MUTANTS_SHARD:-}' is not a number"
 [[ ${MUTANTS_SHARDS:-} =~ ^[0-9]+$ ]] || fail "shards '${MUTANTS_SHARDS:-}' is not a positive number"

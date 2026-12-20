@@ -23,6 +23,11 @@ base=${BASE_INPUT:-${DEFAULT_BRANCH:-}}
 [ -n "$base" ] || fail "base is empty; cannot verify pull-requests write"
 git check-ref-format "refs/heads/$base" 2>/dev/null || fail "base '$base' is not a valid branch name"
 api=${PAT_CHECK_API:-https://api.github.com}
+# The token probe goes to the GitHub API only: an inherited
+# override would send the PAT to another host and could answer
+# the scope probes itself.
+[ "$api" = "https://api.github.com" ] \
+  || fail "PAT_CHECK_API is not https://api.github.com"
 retry_sleep=${PAT_CHECK_RETRY_SLEEP:-10}
 resp_file=$(mktemp); trap 'rm -f "$resp_file"' EXIT
 probe() { # url [data] -> sets code, body in $resp_file

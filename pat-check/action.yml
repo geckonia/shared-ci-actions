@@ -31,6 +31,7 @@ runs:
         REPOSITORY_INPUT: ${{ inputs.repository }}
         BASE_INPUT: ${{ inputs.base }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        PAT_CHECK_API: "https://api.github.com"
       run: bash "$GITHUB_ACTION_PATH/pat-check.sh"
 branding:
   icon: key

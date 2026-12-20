@@ -66,6 +66,7 @@ runs:
       env:
         INPUT_CHECKS: ${{ inputs.checks }}
         INPUT_DENY_ARGS: ${{ inputs.deny-args }}
+        FRESHNESS_VALIDATE_ONLY: "0"
         ACTION_PATH: ${{ github.action_path }}
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
