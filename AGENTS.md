@@ -54,6 +54,7 @@ bash toolchain-drift/toolchain-drift-test.sh
 bash cache-prune/cache-prune-test.sh
 bash cache-audit/cache-audit-test.sh
 bash mutants/mutants-test.sh
+bash mutants/report-test.sh
 bash paths-filter/paths-filter-test.sh
 bash gate/gate-test.sh
 bash lint/lint-test.sh
@@ -144,8 +145,11 @@ shared repository has no Cargo project for them to check.
   missing its value, or a flag outside the pinned
   cargo-mutants flag table, a `mutants` shard count over
   `max-shards`, an invalid or oversized budget cap,
-  `budget-minutes` without GNU timeout, an empty `mutants`
-  cache boolean, cache inputs set with cache off or empty
+  `budget-minutes` without GNU timeout, an empty mutants
+  report event, a malformed mutants report repository, run
+  URL, attempt, job result or expected-shard count, missing
+  or malformed shard count files in a mutants report, an
+  empty `mutants` cache boolean, cache inputs set with cache off or empty
   with cache on, an all-zero or
   unresolvable `diff-base`, a missing or wrong-version
   cargo-mutants binary, an

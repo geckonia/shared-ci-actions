@@ -63,6 +63,7 @@ jobs:
           bash cache-prune/cache-prune-test.sh
           bash cache-audit/cache-audit-test.sh
           bash mutants/mutants-test.sh
+          bash mutants/report-test.sh
           bash paths-filter/paths-filter-test.sh
           bash gate/gate-test.sh
           bash lint/lint-test.sh

@@ -6,8 +6,8 @@ description: >-
   list counts and the verdict to the step summary. Shard,
   mutant-count, and time budgets cap the run; a run over
   budget fails with that named instead of spending without
-  signal. The calling workflow keeps schedule, matrix, timeout
-  and artifact upload. The exit code keeps cargo-mutants'
+  signal. The calling workflow keeps schedule, matrix and
+  timeout. The exit code keeps cargo-mutants'
   distinction: 2 a mutant survived, 3 one timed out, 4 the
   unmutated tests failed.
 author: Tomáš Chvátal
