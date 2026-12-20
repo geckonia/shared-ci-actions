@@ -24,8 +24,12 @@ inputs:
     required: true
   files:
     description: >-
-      Newline-separated files in scope, one --file each. Empty
-      mutates the whole workspace.
+      Newline-separated files in scope, one --file each. Lines
+      are trimmed; a padded line is refused when a whitespace
+      variant of the trimmed name exists. A file at or under
+      top-level .git, target or mutants.out with no name
+      outside them is refused. Empty mutates the whole
+      workspace.
     required: false
     default: ""
   args:
@@ -41,7 +45,10 @@ inputs:
       Diff base ref scoping the run to changed Rust files.
       With files set, the scope is the intersection. A diff
       with no changed Rust file in scope is a no-op success
-      with result no-scope. Empty uses the files scope alone.
+      with result no-scope. A changed file at or under
+      top-level .git, target or mutants.out with no name
+      outside them is refused. Empty uses the files scope
+      alone.
     required: false
     default: ""
   max-shards:
@@ -94,22 +101,22 @@ outputs:
       baseline-failed, tool-failed, no-scope or
       budget-exceeded, read from the outcome
       counts so a timeout never hides a survivor.
-    value: ${{ steps.mutants.outputs.result || steps.validate.outputs.result || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && 'tool-failed') || '' }}
+    value: ${{ steps.mutants.outputs.result || steps.validate.outputs.result || ((steps.validate.outcome == 'failure' || steps.install.outcome == 'failure' || steps.cache.outcome == 'failure' || steps.mutants.outcome == 'failure') && 'tool-failed') || '' }}
   exit-code:
     description: The shard exit code.
-    value: ${{ steps.mutants.outputs.exit-code || steps.validate.outputs.exit-code || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && '1') || '' }}
+    value: ${{ steps.mutants.outputs.exit-code || steps.validate.outputs.exit-code || ((steps.validate.outcome == 'failure' || steps.install.outcome == 'failure' || steps.cache.outcome == 'failure' || steps.mutants.outcome == 'failure') && '1') || '' }}
   caught:
     description: Mutants caught.
-    value: ${{ steps.mutants.outputs.caught || steps.validate.outputs.caught || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && '0') || '' }}
+    value: ${{ steps.mutants.outputs.caught || steps.validate.outputs.caught || ((steps.validate.outcome == 'failure' || steps.install.outcome == 'failure' || steps.cache.outcome == 'failure' || steps.mutants.outcome == 'failure') && '0') || '' }}
   missed:
     description: Mutants that survived.
-    value: ${{ steps.mutants.outputs.missed || steps.validate.outputs.missed || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && '0') || '' }}
+    value: ${{ steps.mutants.outputs.missed || steps.validate.outputs.missed || ((steps.validate.outcome == 'failure' || steps.install.outcome == 'failure' || steps.cache.outcome == 'failure' || steps.mutants.outcome == 'failure') && '0') || '' }}
   timeout:
     description: Mutants that timed out.
-    value: ${{ steps.mutants.outputs.timeout || steps.validate.outputs.timeout || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && '0') || '' }}
+    value: ${{ steps.mutants.outputs.timeout || steps.validate.outputs.timeout || ((steps.validate.outcome == 'failure' || steps.install.outcome == 'failure' || steps.cache.outcome == 'failure' || steps.mutants.outcome == 'failure') && '0') || '' }}
   unviable:
     description: Mutants that did not build.
-    value: ${{ steps.mutants.outputs.unviable || steps.validate.outputs.unviable || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && '0') || '' }}
+    value: ${{ steps.mutants.outputs.unviable || steps.validate.outputs.unviable || ((steps.validate.outcome == 'failure' || steps.install.outcome == 'failure' || steps.cache.outcome == 'failure' || steps.mutants.outcome == 'failure') && '0') || '' }}
 runs:
   using: composite
   steps:
@@ -150,6 +157,10 @@ runs:
         cache-on-failure: "true"
         cache-targets: "true"
         save-if: ${{ github.ref == 'refs/heads/main' }}
+    - name: Report install or cache failure
+      if: ${{ !cancelled() && (steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') }}
+      shell: bash
+      run: echo '- cargo-mutants install or cache failed; the shard did not run.' >>"$GITHUB_STEP_SUMMARY"
     - id: mutants
       if: ${{ !cancelled() && steps.validate.outcome == 'success' && (steps.install.outcome == 'success' || steps.install.outcome == 'skipped') && (steps.cache.outcome == 'success' || steps.cache.outcome == 'skipped') }}
       shell: bash
@@ -166,6 +177,7 @@ runs:
         MUTANTS_CACHE: ${{ inputs.cache }}
         MUTANTS_CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
         MUTANTS_CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}
+        MUTANTS_VALIDATE_ONLY: "0"
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "$GITHUB_ACTION_PATH/mutants.sh"
 branding:

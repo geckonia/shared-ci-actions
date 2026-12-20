@@ -19,6 +19,11 @@ jobs:
     permissions:
       contents: read
       actions: read
+    # Inherited job env must not turn the mutants run step
+    # into a second validate step: the no-scope fixture
+    # below produces its result with validate-only set here.
+    env:
+      MUTANTS_VALIDATE_ONLY: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
