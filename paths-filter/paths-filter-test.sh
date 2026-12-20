@@ -134,4 +134,27 @@ fi
 [ ! -e "$tmp/pwn" ] || fail "option-like base wrote $tmp/pwn"
 [ ! -e "$tmp/pwn...HEAD" ] || fail "option-like base wrote $tmp/pwn...HEAD"
 
+
+# A mixed diff is code: one documentation file does not carry a
+# source change past the gate, and an unlisted extension is
+# code, never documentation by default.
+printf 'more\n' >> handbook.md
+printf 'fn other() {}\n' > src/other.rs
+git add -A; git commit -q -m mixed
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 \
+  || fail "mixed classify"
+out=$(cat "$tmp/out")
+grep -qx 'docs-only=false' <<< "$out" || fail "mixed diff: $out"
+grep -qx 'code=true' <<< "$out" || fail "mixed code: $out"
+printf 'data\n' > notes.xyz
+git add -A; git commit -q -m unknown
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 \
+  || fail "unknown classify"
+grep -qx 'code=true' "$tmp/out" \
+  || fail "unknown path not code: $(cat "$tmp/out")"
+
 echo "paths-filter tests passed"
