@@ -168,9 +168,13 @@ runs:
         # actionlint drops a rule whose external tool is
         # missing and still exits 0; its workflow run-script
         # integration uses shellcheck whether or not the
-        # shellcheck step is selected by globs.
+        # shellcheck step is selected by globs. The pinned
+        # actionlint schema has no concurrency queue key;
+        # GitHub accepts queue: max with cancel-in-progress:
+        # false. Ignore that exact diagnostic only; every
+        # other unexpected key still fails.
         shellcheck --version
-        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes=
+        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes= -ignore 'unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'
         if [ -n "$INPUT_SHELLCHECK_GLOBS" ]; then
           action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')
           sibling="$action_path/../actionlint/shellcheck.sh"
