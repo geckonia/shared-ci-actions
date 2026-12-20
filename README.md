@@ -1018,7 +1018,15 @@ so a documentation-only change leaves no required check
 pending. Live and end-to-end jobs stay unconditional and do
 not consume the paths-filter output. The checkout needs full
 history for the diff base. `templates/rust-ci.yml` is the
-whole shape with timeout defaults.
+whole shape with timeout defaults. `templates/codeql.yml` is
+the CodeQL shape: the rust scan skips a documentation-only
+pull request behind a gate job carrying the required check
+name, the actions scan runs on every event so code scanning
+still reports its CodeQL check, and push and weekly runs scan
+both languages. Its concurrency cancels superseded pull
+request runs only; push and scheduled runs never cancel.
+Adoption keeps the repository query suite and schedule and
+sets each gate job name to the exact required context.
 
 ```yaml
       - id: filter

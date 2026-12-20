@@ -66,14 +66,14 @@ grep -qx '          cache-save-if-main: "true"' <<< "$block" \
 # template gates heavy jobs on the paths-filter output, and
 # a source change that breaks the image build builds on the
 # pull request. paths and paths-ignore both filter.
-for template in rust-ci.yml docker.yml; do
+for template in rust-ci.yml docker.yml codeql.yml; do
   if grep -Eq '^    paths(-ignore)?[[:space:]]*:' "$here/$template"; then
     fail "$template trigger is paths-filtered"
   fi
 done
 # Every shared-ci pin in a template names the same release: the
 # template pins one release SHA for every action.
-for template in rust-ci.yml docker.yml; do
+for template in rust-ci.yml docker.yml codeql.yml; do
   versions=$(grep -o 'shared-ci-actions/[^@]*@<full-commit-sha> # v[0-9.]*' \
     "$here/$template" | grep -o 'v[0-9.]*$' | sort -u)
   test "$versions" = "v3.0.0" \
@@ -250,7 +250,7 @@ template_inputs() {
     in_with && !/^          / { in_with = 0 }
   ' "$1"
 }
-for template in rust-ci.yml docker.yml; do
+for template in rust-ci.yml docker.yml codeql.yml; do
   inputs=$(template_inputs "$here/$template")
   [ -n "$inputs" ] || fail "$template passes no action inputs"
   while read -r action key; do
@@ -259,4 +259,71 @@ for template in rust-ci.yml docker.yml; do
   done <<< "$inputs"
 done
 
+# The codeql template gates only the rust scan, only on a
+# documentation-only pull request: the scan condition is the
+# exact fail-closed form (a non-pull-request event, or any
+# classification other than an explicit code=false, scans; the
+# status function is !cancelled(), so a cancelled superseded
+# run does not start the scan), the
+# actions scan has no condition, and each gate job carries one
+# required check name over its own scan result.
+block=$(job_block scan-rust "$here/codeql.yml")
+[ -n "$block" ] || fail "codeql template has no scan-rust job"
+grep -qxF "      !cancelled() && (github.event_name != 'pull_request' ||" \
+  <<< "$block" || fail "codeql scan-rust condition event side"
+grep -qxF "      needs.changes.outputs.code != 'false')" \
+  <<< "$block" || fail "codeql scan-rust condition code side"
+grep -qx '    needs: changes' <<< "$block" \
+  || fail "codeql scan-rust does not need changes"
+block=$(job_block scan-actions "$here/codeql.yml")
+[ -n "$block" ] || fail "codeql template has no scan-actions job"
+if grep -qE '^    (if|needs):' <<< "$block"; then
+  fail "codeql scan-actions is gated"
+fi
+gate_check() {
+  block=$(job_block "$1" "$here/codeql.yml")
+  [ -n "$block" ] || fail "codeql template has no $1 job"
+  grep -qxF "    name: $2" <<< "$block" \
+    || fail "codeql $1 name is not the required context"
+  grep -qx "    needs: $3" <<< "$block" \
+    || fail "codeql $1 does not need $3"
+  grep -qxF '    if: always()' <<< "$block" \
+    || fail "codeql $1 is not always-run"
+  grep -qxF "          results: \${{ needs.$3.result }}" <<< "$block" \
+    || fail "codeql $1 does not gate on $3 result"
+}
+gate_check gate-rust 'Analyze (rust, none)' scan-rust
+gate_check gate-actions 'Analyze (actions, none)' scan-actions
+# Push to main and the weekly schedule stay: dropping either
+# trigger to save minutes fails here. The pull request trigger
+# carries no branch or path filter.
+grep -qx '  pull_request:' "$here/codeql.yml" \
+  || fail "codeql template pull request trigger"
+grep -qx '    branches: \[main\]' "$here/codeql.yml" \
+  || fail "codeql template push trigger"
+grep -qx '  schedule:' "$here/codeql.yml" \
+  || fail "codeql template schedule trigger"
+grep -qE '^    - cron: ' "$here/codeql.yml" \
+  || fail "codeql template weekly cron"
+# Cancellation is pull-request-only and push/scheduled runs get
+# a per-run group, so they never cancel or queue behind a run.
+grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" \
+  "$here/codeql.yml" || fail "codeql template cancel condition"
+grep -qxF "    github.event_name == 'pull_request' && 'pr' || github.run_id }}" \
+  "$here/codeql.yml" || fail "codeql template concurrency group"
+# The query suite is named on both scans and results upload:
+# a downgraded suite or a suppressed upload fails here.
+test "$(grep -c '          queries: security-and-quality' \
+  "$here/codeql.yml")" = "2" || fail "codeql template query suites"
+if grep -q 'upload:' "$here/codeql.yml"; then
+  fail "codeql template sets upload"
+fi
+test "$(grep -c 'shared-ci-actions/paths-filter@<full-commit-sha> # v3.0.0' \
+  "$here/codeql.yml")" = "1" || fail "codeql template paths-filter pin"
+test "$(grep -c 'shared-ci-actions/codeql@<full-commit-sha> # v3.0.0' \
+  "$here/codeql.yml")" = "2" || fail "codeql template codeql pins"
+test "$(grep -c 'shared-ci-actions/gate@<full-commit-sha> # v3.0.0' \
+  "$here/codeql.yml")" = "2" || fail "codeql template gate pins"
+test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' \
+  "$here/codeql.yml")" = "3" || fail "codeql template checkout pins"
 echo "templates tests passed"
