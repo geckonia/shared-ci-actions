@@ -13,13 +13,28 @@ job_block() {
     in_job { print }
   ' "$2"
 }
+# The cache inputs sit on the rust-checks step itself, not
+# on another step of the job.
+step_block() {
+  awk -v job="  $1:" -v needle="$2" '
+    $0 == job { in_job = 1; next }
+    in_job && /^  [a-z]/ { exit }
+    in_job && /^      - / {
+      if (found) { printf "%s", block; exit }
+      block = ""; found = 0
+    }
+    in_job { block = block $0 "\n"; if (index($0, needle)) found = 1 }
+    END { if (found) printf "%s", block }
+  ' "$3"
+}
 for job in test msrv rust-macos rust-windows; do
-  block=$(job_block "$job" "$here/rust-ci.yml")
-  [ -n "$block" ] || fail "rust template has no $job job"
+  block=$(step_block "$job" 'shared-ci-actions/rust-checks@' \
+    "$here/rust-ci.yml")
+  [ -n "$block" ] || fail "rust template $job has no rust-checks step"
   grep -qx '          cache: "true"' <<< "$block" \
-    || fail "rust template $job does not set cache"
+    || fail "rust template $job rust-checks step does not set cache"
   grep -qx '          cache-save-if-main: "true"' <<< "$block" \
-    || fail "rust template $job does not set cache-save-if-main"
+    || fail "rust template $job rust-checks step does not set cache-save-if-main"
 done
 for job in changes lint gate; do
   block=$(job_block "$job" "$here/rust-ci.yml")
@@ -37,7 +52,7 @@ grep -qx '          cache-scope: tool' <<< "$block" \
 # a source change that breaks the image build builds on the
 # pull request. paths and paths-ignore both filter.
 for template in rust-ci.yml docker.yml; do
-  if grep -Eq '^    paths(-ignore)?:' "$here/$template"; then
+  if grep -Eq '^    paths(-ignore)?[[:space:]]*:' "$here/$template"; then
     fail "$template trigger is paths-filtered"
   fi
 done
@@ -51,16 +66,20 @@ for template in rust-ci.yml docker.yml; do
 done
 # Each named pin is present: one version across the template
 # still passes when a pin line disappears.
-test "$(grep -c 'shared-ci-actions/paths-filter@' "$here/rust-ci.yml")" = "1" \
+test "$(grep -c 'shared-ci-actions/paths-filter@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "1" \
   || fail "rust template paths-filter pin"
-test "$(grep -c 'shared-ci-actions/lint@' "$here/rust-ci.yml")" = "1" \
+test "$(grep -c 'shared-ci-actions/lint@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "1" \
   || fail "rust template lint pin"
-test "$(grep -c 'shared-ci-actions/rust-checks@' "$here/rust-ci.yml")" = "4" \
+test "$(grep -c 'shared-ci-actions/rust-checks@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "4" \
   || fail "rust template rust-checks pins"
-test "$(grep -c 'shared-ci-actions/read-rust-version@' "$here/rust-ci.yml")" = "1" \
+test "$(grep -c 'shared-ci-actions/read-rust-version@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "1" \
   || fail "rust template read-rust-version pin"
-test "$(grep -c 'shared-ci-actions/gate@' "$here/rust-ci.yml")" = "1" \
+test "$(grep -c 'shared-ci-actions/gate@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "1" \
   || fail "rust template gate pin"
-test "$(grep -c 'shared-ci-actions/docker-build@' "$here/docker.yml")" = "1" \
+test "$(grep -c 'shared-ci-actions/docker-build@<full-commit-sha> # v3.0.0' "$here/docker.yml")" = "1" \
   || fail "docker template docker-build pin"
+test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' "$here/rust-ci.yml")" = "6" \
+  || fail "rust template checkout pins"
+test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' "$here/docker.yml")" = "1" \
+  || fail "docker template checkout pin"
 echo "templates tests passed"
