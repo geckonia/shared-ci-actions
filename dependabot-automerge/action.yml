@@ -2,9 +2,10 @@
 name: dependabot-automerge
 description: >-
   Enable or revoke rebase auto-merge on a Dependabot PR by
-  policy: minor/patch only, excluded dependencies never, human
-  commits never. The calling workflow keeps triggers and the
-  fetch-metadata job.
+  policy: the PR is Dependabot's own, same-repository, open,
+  and not a draft, minor/patch only, excluded dependencies
+  never, human commits never, bound to the checked head. The
+  calling workflow keeps triggers and the fetch-metadata job.
 author: Tomáš Chvátal
 inputs:
   mode:
