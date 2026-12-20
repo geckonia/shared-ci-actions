@@ -2,11 +2,44 @@
 # One cargo-mutants shard. Shard membership is fixed by index
 # before any shuffle, so the run is diffable week to week.
 set -euo pipefail
-fail() { echo "::error::$*" >&2; exit 1; }
+# One emitter for result and counts on every exit path: a
+# failure that emitted nothing would leave the action outputs
+# empty and borrow no verdict at all. The exit trap is armed
+# before the first mktemp, so an unhandled set -e exit (mktemp,
+# cd, a summary pipeline or flush) still emits tool-failed; an
+# already emitted result takes precedence and is never repeated.
+output_failed=0
+result_emitted=0
+summary_tmp=; norm_tmp=; diff_tmp=
+emit_outputs() {
+  [ -n "${GITHUB_OUTPUT:-}" ] || return 0
+  if ! printf '%s\n' "$@" >>"$GITHUB_OUTPUT"; then
+    [ "$output_failed" -eq 1 ] \
+      || echo "::warning::cannot write the action outputs" >&2
+    output_failed=1
+  fi
+}
+emit_result() {
+  emit_outputs "result=$1" "exit-code=$2" \
+    "caught=$3" "missed=$4" "timeout=$5" "unviable=$6"
+  result_emitted=1
+}
+# shellcheck disable=SC2329 # invoked by the EXIT trap below
+on_exit() {
+  local rc=$?
+  trap - EXIT
+  if [ "$rc" -ne 0 ] && [ "$result_emitted" -eq 0 ]; then
+    emit_result tool-failed "$rc" 0 0 0 0
+  fi
+  [ -z "$summary_tmp" ] || rm -f "$summary_tmp" || true
+  [ -z "$norm_tmp" ] || rm -f "$norm_tmp" || true
+  [ -z "$diff_tmp" ] || rm -f "$diff_tmp" || true
+  exit "$rc"
+}
+trap on_exit EXIT
 # Summary text accumulates in a file and flushes in the main
 # shell: a pipeline subshell would lose the write-failure flag.
 summary_tmp=$(mktemp)
-trap 'rm -f "$summary_tmp"' EXIT
 summary_failed=0
 summary() { cat >>"$summary_tmp"; }
 flush_summary() {
@@ -17,22 +50,22 @@ flush_summary() {
       summary_failed=1
     fi
   fi
-  : >"$summary_tmp"
+  : >"$summary_tmp" 2>/dev/null || summary_failed=1
 }
-output_failed=0
-emit_outputs() {
-  [ -n "${GITHUB_OUTPUT:-}" ] || return 0
-  if ! printf '%s\n' "$@" >>"$GITHUB_OUTPUT"; then
-    [ "$output_failed" -eq 1 ] \
-      || echo "::warning::cannot write the action outputs" >&2
-    output_failed=1
-  fi
+fail() {
+  echo "::error::$*" >&2
+  [ "$result_emitted" -eq 1 ] || emit_result tool-failed 1 0 0 0 0
+  echo "- $*" | summary
+  flush_summary
+  exit 1
 }
 md_escape() {
   local text=$1
   text=${text//\\/\\\\}
   text=${text//|/\\|}
   text=${text//\`/\\\`}
+  text=${text//$'\r'/}
+  text=${text//$'\n'/<br>}
   printf '%s' "$text"
 }
 count() {
@@ -63,6 +96,18 @@ canonical_of() {
   fi
   return 1
 }
+link_count_of() {
+  local count
+  count=$(stat -c '%h' -- "$1" 2>/dev/null) || count=
+  if [[ $count =~ ^[0-9]+$ ]]; then
+    printf '%s' "$count"; return 0
+  fi
+  count=$(stat -f '%l' -- "$1" 2>/dev/null) || count=
+  if [[ $count =~ ^[0-9]+$ ]]; then
+    printf '%s' "$count"; return 0
+  fi
+  return 1
+}
 # --file is a glob, so a scope path is escaped to match only
 # itself: metacharacters in bracket classes, a literal backslash
 # doubled off Windows where it is a separator.
@@ -88,42 +133,201 @@ glob_escape() {
     esac
   done
 }
-normalised_path() {
-  normalised=$1
-  while [ "${normalised#./}" != "$normalised" ]; do
-    normalised=${normalised#./}
+# Lines in files are trimmed, so a padded line is ambiguous
+# when a whitespace variant of the trimmed name exists: the
+# exact typed spelling, a one-sided variant, or any other
+# leading/trailing whitespace run. The typed and one-sided
+# spellings are checked by name; other runs are found by glob
+# scan and kept only when they differ from the trimmed name
+# by whitespace alone.
+bash_glob_escape() {
+  local path=$1 i char
+  bash_glob_escaped=
+  for ((i = 0; i < ${#path}; i++)); do
+    char=${path:i:1}
+    case "$char" in
+      [A-Za-z0-9/._-]) bash_glob_escaped+=$char ;;
+      *) bash_glob_escaped+="\\$char" ;;
+    esac
   done
 }
-# Dedup dedup_files/dedup_canonical in place by inode. A symlink
-# alias never takes the slot of its target, whichever sorts or is
-# named first: cargo-mutants lists no mutants for the alias.
-# Distinct hardlink names are both real names and both stay, so
-# the module spelling is in scope whichever one it is.
-dedup_scope() {
-  local kept_files=() kept_canonical=() i j path canonical duplicate
-  local kept_normalised
-  for ((i = 0; i < ${#dedup_files[@]}; i++)); do
-    path=${dedup_files[i]}; canonical=${dedup_canonical[i]}; duplicate=0
-    for ((j = 0; j < ${#kept_files[@]}; j++)); do
-      [ "${kept_canonical[j]}" = "$canonical" ] || continue
-      if [ -L "${kept_files[j]}" ] && [ ! -L "$path" ]; then
-        kept_files[j]=$path; duplicate=1; break
-      elif [ -L "${kept_files[j]}" ] || [ -L "$path" ]; then
-        duplicate=1; break
-      else
-        normalised_path "${kept_files[j]}"; kept_normalised=$normalised
-        normalised_path "$path"
-        if [ "$kept_normalised" = "$normalised" ]; then
-          duplicate=1; break
+whitespace_variant_exists() {
+  local path=$1 raw=$2 lead trail candidate pattern
+  lead=${raw%%[![:space:]]*}
+  trail=${raw##*[![:space:]]}
+  for candidate in "$raw" "$lead$path" "$path$trail"; do
+    if [ "$candidate" != "$path" ] \
+        && { [ -e "$candidate" ] || [ -L "$candidate" ]; }; then
+      return 0
+    fi
+  done
+  bash_glob_escape "$path"
+  for pattern in "[[:space:]]*$bash_glob_escaped" \
+      "${bash_glob_escaped}[[:space:]]*" \
+      "[[:space:]]*${bash_glob_escaped}[[:space:]]*"; do
+    while IFS= read -r candidate; do
+      if [ "$candidate" != "$path" ] \
+          && [[ $candidate =~ ^[[:space:]]*"$path"[[:space:]]*$ ]]; then
+        return 0
+      fi
+    done < <(compgen -G "$pattern" 2>/dev/null || true)
+  done
+  return 1
+}
+# The one scope normaliser, run at scope construction for both
+# the files and the diff scope: identity is the inode, the
+# spelling is the working-directory-relative real path
+# cargo-mutants matches --file against. Outside the working
+# directory and non-regular files fail closed. A hardlinked
+# file scopes every tree name of its inode, any extension,
+# sorted: the module spelling is one of them, whichever name
+# was named, so no accepted spelling can scope only an alias.
+# Only top-level .git, target and mutants.out are pruned, and
+# names at or under them are not module names, whatever the
+# link count: mutants.out is removed as stale output before
+# the run, and .git and target hold no source to mutate.
+# Naming one scopes the remaining names, and none remaining
+# fails closed. A walk that cannot be complete (an unreadable
+# directory or entry) fails closed, as does a hardlinked file
+# without python3 to walk with. Sets norm_identity and
+# norm_names; returns 2 outside, 3 non-regular, 4 not found,
+# 5 hardlink names not listable completely, 6 no name outside
+# the pruned top-level directories, 1 no identity available.
+norm_tmp=$(mktemp) || fail "cannot create a temporary file; the shard did not run"
+normalise_scope_path() {
+  local path=$1 rc=0 field first=1
+  norm_identity=; norm_names=()
+  python3 - "$path" >"$norm_tmp" 2>/dev/null <<'PYEOF' || rc=$?
+import os, stat, sys
+wd = os.path.realpath(os.getcwd())
+try:
+    st = os.stat(sys.argv[1])
+except OSError:
+    sys.exit(4)
+if not stat.S_ISREG(st.st_mode):
+    sys.exit(3)
+real = os.path.realpath(sys.argv[1])
+rel = os.path.relpath(real, wd)
+if rel == "." or rel.startswith(".." + os.sep) or os.path.isabs(rel):
+    sys.exit(2)
+names = {rel}
+pruned = (".git", "target", "mutants.out")
+if st.st_nlink > 1:
+    incomplete = []
+    for root, dirs, files in os.walk(wd, onerror=incomplete.append):
+        if root == wd:
+            dirs[:] = [d for d in dirs if d not in pruned]
+        for name in files:
+            fpath = os.path.join(root, name)
+            try:
+                fst = os.lstat(fpath)
+            except OSError:
+                incomplete.append(fpath)
+                continue
+            if not stat.S_ISREG(fst.st_mode):
+                continue
+            if (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino):
+                continue
+            names.add(os.path.relpath(fpath, wd))
+    if incomplete:
+        sys.exit(5)
+names = {n for n in names if n.split(os.sep)[0] not in pruned}
+if not names:
+    sys.exit(6)
+out = ["%d %d" % (st.st_dev, st.st_ino)]
+out += sorted(n.replace(os.sep, "/") for n in names)
+sys.stdout.write("\0".join(out) + "\0")
+PYEOF
+  case "$rc" in
+    0)
+      while IFS= read -r -d '' field; do
+        if [ "$first" -eq 1 ]; then
+          norm_identity=$field; first=0
+        else
+          norm_names+=("$field")
         fi
+      done <"$norm_tmp"
+      [ -n "$norm_identity" ] && [ "${#norm_names[@]}" -gt 0 ]
+      return
+      ;;
+    2|3|4|5|6) return "$rc" ;;
+  esac
+  # No python3: stat identity plus physical-directory spelling.
+  # A hardlinked file fails closed: without the walk, naming
+  # one name would scope only that alias. A plain name at or
+  # under a pruned top-level directory fails closed the same
+  # way as with python3.
+  [ -e "$path" ] || [ -L "$path" ] || return 4
+  [ -f "$path" ] || return 3
+  norm_identity=$(canonical_of "$path") || return 1
+  local dir base dir_abs candidate target hops=0 wd_abs links
+  links=$(link_count_of "$path") || return 1
+  [ "$links" -le 1 ] || return 5
+  while [ -L "$path" ] && [ "$hops" -lt 40 ]; do
+    dir=$(dirname -- "$path")
+    dir_abs=$(cd -- "$dir" 2>/dev/null && pwd -P) || return 1
+    target=$(readlink -- "$path") || return 1
+    case "$target" in
+      /*|[A-Za-z]:/*|[A-Za-z]:\\*) path=$target ;;
+      *) path="$dir_abs/$target" ;;
+    esac
+    hops=$((hops + 1))
+  done
+  dir=$(dirname -- "$path"); base=$(basename -- "$path")
+  dir_abs=$(cd -- "$dir" 2>/dev/null && pwd -P) || return 1
+  candidate="$dir_abs/$base"
+  wd_abs=$(pwd -P)
+  case "$candidate" in
+    "$wd_abs"/*) norm_names=("${candidate#"$wd_abs"/}") ;;
+    *) return 2 ;;
+  esac
+  case "${norm_names[0]%%/*}" in
+    .git|target|mutants.out) return 6 ;;
+  esac
+}
+# Dedup scope entries on (identity, canonical name): symlink
+# and spelling aliases collapse to the one canonical name,
+# distinct hardlink names of an inode both stay.
+dedup_scope() {
+  local kept_files=() kept_canonical=() i j duplicate
+  for ((i = 0; i < ${#dedup_files[@]}; i++)); do
+    duplicate=0
+    for ((j = 0; j < ${#kept_files[@]}; j++)); do
+      if [ "${kept_canonical[j]}" = "${dedup_canonical[i]}" ] \
+          && [ "${kept_files[j]}" = "${dedup_files[i]}" ]; then
+        duplicate=1; break
       fi
     done
     if [ "$duplicate" -eq 0 ]; then
-      kept_files+=("$path"); kept_canonical+=("$canonical")
+      kept_files+=("${dedup_files[i]}")
+      kept_canonical+=("${dedup_canonical[i]}")
     fi
   done
   dedup_files=(${kept_files[@]+"${kept_files[@]}"})
   dedup_canonical=(${kept_canonical[@]+"${kept_canonical[@]}"})
+}
+# Canonical scope order is the byte order of the canonical
+# name, identity carried with it, sorted once after scope
+# construction and intersection: input order and spelling
+# cannot change the argv for one scope set.
+sort_scope() {
+  local i j name identity old_lc_all=${LC_ALL-}
+  LC_ALL=C
+  for ((i = 1; i < ${#scope_files[@]}; i++)); do
+    name=${scope_files[i]}; identity=${scope_canonical[i]}
+    j=$((i - 1))
+    while [ "$j" -ge 0 ] && [[ ${scope_files[j]} > "$name" ]]; do
+      scope_files[j + 1]=${scope_files[j]}
+      scope_canonical[j + 1]=${scope_canonical[j]}
+      j=$((j - 1))
+    done
+    scope_files[j + 1]=$name; scope_canonical[j + 1]=$identity
+  done
+  if [ -n "$old_lc_all" ]; then
+    LC_ALL=$old_lc_all
+  else
+    unset LC_ALL
+  fi
 }
 [[ ${MUTANTS_VERSION:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version '${MUTANTS_VERSION:-}' is not X.Y.Z"
 [[ ${MUTANTS_SHARD:-} =~ ^[0-9]+$ ]] || fail "shard '${MUTANTS_SHARD:-}' is not a number"
@@ -143,11 +347,8 @@ max_shards=${MUTANTS_MAX_SHARDS-32}
 [[ $max_shards =~ ^[1-9][0-9]*$ ]] || fail "max-shards '$max_shards' is not a positive number"
 [ "${#max_shards}" -le 9 ] || fail "max-shards '$max_shards' is too large"
 if [ "$MUTANTS_SHARDS" -gt "$max_shards" ]; then
-  echo "- Shards $MUTANTS_SHARDS is over the max-shards cap $max_shards; the shard did not run." | summary
-  flush_summary
-  emit_outputs "result=budget-exceeded" "exit-code=1" \
-    "caught=0" "missed=0" "timeout=0" "unviable=0"
-  fail "shards $MUTANTS_SHARDS is over the max-shards cap $max_shards"
+  emit_result budget-exceeded 1 0 0 0 0
+  fail "shards $MUTANTS_SHARDS is over the max-shards cap $max_shards; the shard did not run"
 fi
 max_mutants=${MUTANTS_MAX_MUTANTS:-}
 if [ -n "$max_mutants" ]; then
@@ -283,15 +484,34 @@ case "$working_directory" in
   /*|[A-Za-z]:/*|[A-Za-z]:\\*) ;;
   *) working_directory="./$working_directory" ;;
 esac
-cd -- "$working_directory"
+cd -- "$working_directory" \
+  || fail "cannot enter working directory $working_directory; the shard did not run"
 scope_files=(); scope_canonical=()
-while IFS= read -r path; do
-  path=${path#"${path%%[![:space:]]*}"}; path=${path%"${path##*[![:space:]]}"}
+while IFS= read -r raw_path; do
+  path=${raw_path#"${raw_path%%[![:space:]]*}"}
+  path=${path%"${path##*[![:space:]]}"}
   [ -n "$path" ] || continue
-  [ -f "$path" ] || fail "scope file $path not found"
-  canonical=$(canonical_of "$path") \
-    || fail "cannot identify scope file $path: no python3 or stat inode identity"
-  scope_files+=("$path"); scope_canonical+=("$canonical")
+  # Lines are trimmed, so a name with leading or trailing
+  # whitespace cannot be named: when a whitespace variant of
+  # the trimmed name exists, the padded line would silently
+  # scope a different file.
+  if [ "$raw_path" != "$path" ] \
+      && whitespace_variant_exists "$path" "$raw_path"; then
+    fail "scope file '$raw_path' has leading or trailing whitespace; such a name cannot be named in files"
+  fi
+  rc=0; normalise_scope_path "$path" || rc=$?
+  case "$rc" in
+    0) ;;
+    2) fail "scope file $path is outside the working directory" ;;
+    3) fail "scope file $path is not a regular file" ;;
+    4) fail "scope file $path not found" ;;
+    5) fail "scope file $path is hardlinked and its tree names cannot be listed completely; the shard did not run" ;;
+    6) fail "scope file $path is at or under top-level .git, target or mutants.out and has no name outside them; the shard did not run" ;;
+    *) fail "cannot identify scope file $path: no python3 or stat inode identity" ;;
+  esac
+  for name in "${norm_names[@]}"; do
+    scope_files+=("$name"); scope_canonical+=("$norm_identity")
+  done
 done <<<"${MUTANTS_FILES:-}"
 dedup_files=(${scope_files[@]+"${scope_files[@]}"})
 dedup_canonical=(${scope_canonical[@]+"${scope_canonical[@]}"})
@@ -319,7 +539,7 @@ if [ -n "$diff_base" ]; then
     || fail "diff-base needs a git checkout"
   prefix=$(git rev-parse --show-prefix 2>/dev/null) \
     || fail "diff-base needs a git checkout"
-  diff_tmp=$(mktemp)
+  diff_tmp=$(mktemp) || fail "cannot create a temporary file; the shard did not run"
   if ! git -c color.ui=never diff --no-color --no-renames \
       --name-only -z --end-of-options "$base_commit...HEAD" \
       -- '*.rs' >"$diff_tmp" 2>/dev/null; then
@@ -333,37 +553,18 @@ if [ -n "$diff_base" ]; then
       *) continue ;;
     esac
     [ -n "$rel" ] && [ -f "$repo_root/$path" ] || continue
-    canonical=$(canonical_of "$repo_root/$path") \
-      || fail "cannot identify changed file $path: no python3 or stat inode identity"
-    candidate=$rel
-    if [ "${#scope_files[@]}" -gt 0 ]; then
-      in_scope=0; named=
-      for ((i = 0; i < ${#scope_files[@]}; i++)); do
-        if [ "${scope_canonical[i]}" = "$canonical" ]; then
-          in_scope=1; named=${scope_files[i]}
-          [ -L "$named" ] || break
-        fi
-      done
-      [ "$in_scope" -eq 1 ] || continue
-      # The intersection spelling prefers the non-symlink name,
-      # then the files-named one, when that name is a plain
-      # tree-relative path; an absolute or .. spelling keeps the
-      # diff-relative name cargo-mutants matches against.
-      case "$named" in
-        /*|../*|*/../*|*/..|*//*) ;;
-        *)
-          if [ -L "$rel" ] && [ ! -L "$named" ]; then
-            candidate=$named
-          elif [ ! -L "$rel" ] && [ -L "$named" ]; then
-            candidate=$rel
-          else
-            candidate=$named
-          fi
-          ;;
-      esac
-      normalised_path "$candidate"; candidate=$normalised
-    fi
-    diff_files+=("$candidate"); diff_canonical+=("$canonical")
+    rc=0; normalise_scope_path "$repo_root/$path" || rc=$?
+    case "$rc" in
+      0) ;;
+      2) fail "changed file $path is outside the working directory" ;;
+      3) continue ;;
+      5) fail "changed file $path is hardlinked and its tree names cannot be listed completely; the shard did not run" ;;
+      6) fail "changed file $path is at or under top-level .git, target or mutants.out and has no name outside them; the shard did not run" ;;
+      *) fail "cannot identify changed file $path: no python3 or stat inode identity" ;;
+    esac
+    for name in "${norm_names[@]}"; do
+      diff_files+=("$name"); diff_canonical+=("$norm_identity")
+    done
   done <"$diff_tmp"
   rm -f "$diff_tmp"
   dedup_files=(${diff_files[@]+"${diff_files[@]}"})
@@ -371,9 +572,27 @@ if [ -n "$diff_base" ]; then
   dedup_scope
   diff_files=(${dedup_files[@]+"${dedup_files[@]}"})
   diff_canonical=(${dedup_canonical[@]+"${dedup_canonical[@]}"})
+  if [ "${#scope_files[@]}" -gt 0 ]; then
+    # Intersection on identity: the diff scope's canonical
+    # names win, so every files spelling of a changed inode
+    # yields identical argv.
+    kept_files=(); kept_canonical=()
+    for ((i = 0; i < ${#diff_files[@]}; i++)); do
+      for ((j = 0; j < ${#scope_files[@]}; j++)); do
+        if [ "${scope_canonical[j]}" = "${diff_canonical[i]}" ]; then
+          kept_files+=("${diff_files[i]}")
+          kept_canonical+=("${diff_canonical[i]}")
+          break
+        fi
+      done
+    done
+    diff_files=(${kept_files[@]+"${kept_files[@]}"})
+    diff_canonical=(${kept_canonical[@]+"${kept_canonical[@]}"})
+  fi
   scope_files=(${diff_files[@]+"${diff_files[@]}"})
   scope_canonical=(${diff_canonical[@]+"${diff_canonical[@]}"})
 fi
+sort_scope
 # Attached --file=<glob> form: a scope path starting with '-'
 # is a value, never flags.
 file_args=()
@@ -390,6 +609,7 @@ if [ "${MUTANTS_VALIDATE_ONLY:-}" = 1 ]; then
   else
     emit_outputs "scope=run"
   fi
+  [ "$output_failed" -eq 0 ] || exit 1
   exit 0
 fi
 
@@ -405,9 +625,11 @@ if [ -n "$diff_base" ] && [ "${#scope_files[@]}" -eq 0 ]; then
     echo '- No changed Rust file in scope; nothing was mutated.'
   } | summary
   flush_summary
-  emit_outputs "result=no-scope" "exit-code=0" \
-    "caught=0" "missed=0" "timeout=0" "unviable=0"
-  exit 0
+  no_scope_rc=0
+  [ "$summary_failed" -eq 0 ] || no_scope_rc=1
+  emit_result no-scope "$no_scope_rc" 0 0 0 0
+  [ "$output_failed" -eq 0 ] || exit 1
+  exit "$no_scope_rc"
 fi
 
 # The action installs the pinned prebuilt binary. Run it by
@@ -419,12 +641,7 @@ if [ "$on_windows" -eq 1 ]; then
   mutants_bin="$mutants_bin.exe"
 fi
 if [ ! -x "$mutants_bin" ]; then
-  echo '- cargo-mutants is not installed; the shard did not run.' | summary
-  flush_summary
-  emit_outputs "result=tool-failed" "exit-code=1" \
-    "caught=0" "missed=0" "timeout=0" "unviable=0"
-  echo "::error::cargo-mutants is not installed at $mutants_bin" >&2
-  exit 1
+  fail "cargo-mutants is not installed at $mutants_bin; the shard did not run"
 fi
 installed_version=$("$mutants_bin" --version 2>/dev/null || true)
 version_name=; version_value=
@@ -432,12 +649,7 @@ read -r version_name version_value _ <<<"${installed_version%%$'\n'*}"
 case "$version_name $version_value" in
   "cargo-mutants $MUTANTS_VERSION") ;;
   *)
-    echo "- cargo-mutants version '$installed_version' is not the pin $MUTANTS_VERSION; the shard did not run." | summary
-    flush_summary
-    emit_outputs "result=tool-failed" "exit-code=1" \
-      "caught=0" "missed=0" "timeout=0" "unviable=0"
-    echo "::error::cargo-mutants version '$installed_version' is not $MUTANTS_VERSION" >&2
-    exit 1
+    fail "cargo-mutants version '$installed_version' is not the pin $MUTANTS_VERSION; the shard did not run"
     ;;
 esac
 
@@ -490,21 +702,12 @@ if [ "$list_failed" -eq 0 ]; then
 fi
 flush_summary
 if [ "$list_failed" -eq 1 ]; then
-  echo '- cargo-mutants --list failed; the shard did not run.' | summary
-  flush_summary
-  emit_outputs "result=tool-failed" "exit-code=1" \
-    "caught=0" "missed=0" "timeout=0" "unviable=0"
-  echo "::error::cargo-mutants --list failed" >&2
-  exit 1
+  fail "cargo-mutants --list failed; the shard did not run"
 fi
 
 if [ -n "$max_mutants" ] && [ "$shard_total" -gt "$max_mutants" ]; then
-  echo "- Shard holds $shard_total mutants, over the max-mutants cap $max_mutants; the shard did not run." | summary
-  flush_summary
-  emit_outputs "result=budget-exceeded" "exit-code=1" \
-    "caught=0" "missed=0" "timeout=0" "unviable=0"
-  echo "::error::shard holds $shard_total mutants, over the max-mutants cap $max_mutants" >&2
-  exit 1
+  emit_result budget-exceeded 1 0 0 0 0
+  fail "Shard holds $shard_total mutants, over the max-mutants cap $max_mutants; the shard did not run"
 fi
 
 # A stale mutants.out must not leak counts into this run.
@@ -517,12 +720,7 @@ elif [ -e mutants.out ]; then
   rm mutants.out || stale_removed=0
 fi
 if [ "$stale_removed" -eq 0 ]; then
-  echo '- A stale mutants.out could not be removed; the shard did not run.' | summary
-  flush_summary
-  emit_outputs "result=tool-failed" "exit-code=1" \
-    "caught=0" "missed=0" "timeout=0" "unviable=0"
-  echo "::error::cannot remove stale mutants.out" >&2
-  exit 1
+  fail "A stale mutants.out could not be removed; the shard did not run"
 fi
 
 # Keep cargo-mutants' exit code rather than collapsing it: 2 (a
@@ -670,9 +868,8 @@ fi
 if [ "$counts_failed" -eq 1 ] && [ "$result" = caught ]; then
   result=tool-failed
 fi
-emit_outputs "result=$result" "exit-code=$final_rc" \
-  "caught=$caught" "missed=$missed" \
-  "timeout=$timedout" "unviable=$unviable"
+emit_result "$result" "$final_rc" \
+  "$caught" "$missed" "$timedout" "$unviable"
 if [ "$final_rc" -eq 0 ] && [ "$output_failed" -eq 1 ]; then
   exit 1
 fi

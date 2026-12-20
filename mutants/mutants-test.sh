@@ -77,6 +77,7 @@ run() {
     MUTANTS_CACHE_SHARED_KEY="${CACHE_SHARED_KEY-rust}" \
     MUTANTS_CACHE_WORKSPACES="${CACHE_WORKSPACES-. -> target}" \
     MUTANTS_VALIDATE_ONLY="${VALIDATE_ONLY:-}" \
+    TMPDIR="${TMPDIR_OVERRIDE:-/tmp}" \
     LIST_SHARD_COUNT="${LIST_SHARD_COUNT:-1}" \
     LIST_SHARD_RC="${LIST_SHARD_RC:-0}" \
     STUB_TIMEOUT_RC="${STUB_TIMEOUT_RC:-124}" \
@@ -93,10 +94,10 @@ run() {
 reset_case() {
   : >"$tmp/cargo.log"; : >"$tmp/summary.md"; : >"$tmp/output.txt"
   rm -rf "$tmp/mutants.out" "$tmp/sub/mutants.out"
-  rm -f "$tmp/bin/timeout" "$tmp/bin/date" "$tmp/bin/python3" "$tmp/bin/stat" "$tmp/cargo.log.date-count"
+  rm -f "$tmp/bin/timeout" "$tmp/bin/date" "$tmp/bin/python3" "$tmp/bin/stat" "$tmp/bin/mktemp" "$tmp/cargo.log.date-count"
   unset SUMMARY OUTPUT SHARD FILES ARGS DIFF_BASE MAX_SHARDS MAX_MUTANTS BUDGET STUB_VERSION LIST_RC MUTANTS_RC \
     CAUGHT MISSED TIMEDOUT UNVIABLE MISSED_UNTERMINATED UNREADABLE_CAUGHT UNREADABLE_MISSED CAUGHT_DIR \
-    WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES VALIDATE_ONLY LIST_SHARD_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC
+    WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES VALIDATE_ONLY LIST_SHARD_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC TMPDIR_OVERRIDE
 }
 expect_rc() {
   local want=$1; shift
@@ -126,6 +127,8 @@ grep_q 'unviable=1' "$tmp/output.txt"
 # Survivors: exit 2 preserved, named in summary and outputs.
 reset_case; MUTANTS_RC=2 MISSED=2 expect_rc 2
 grep_q '2 survived: behaviour pinned by no test.' "$tmp/summary.md"
+[ "$(grep -c '^result=' "$tmp/output.txt")" -eq 1 ] \
+  || fail "exit trap repeated an emitted result"
 grep_q '### missed' "$tmp/summary.md"
 grep_q 'missed mutant 2' "$tmp/summary.md"
 grep_q 'result=survivors' "$tmp/output.txt"
@@ -204,6 +207,217 @@ grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/aaa-hard.rs --
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "hardlink names both scoped"; }
 rm -f "$tmp/src/aaa-hard.rs"
 
+# Scope spelling matrix: every accepted spelling of one file
+# canonicalises to the working-directory-relative name, and
+# outside or non-regular scope fails closed with outputs.
+ln -s src "$tmp/linkdir"
+ln -s lib.rs "$tmp/src/alias.rs"
+for spelling in src/lib.rs ./src/lib.rs src/./lib.rs src//lib.rs \
+    src/../src/lib.rs "$tmp/src/lib.rs" linkdir/lib.rs src/alias.rs; do
+  reset_case; FILES=$spelling expect_rc 0
+  grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs" \
+    "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "spelling $spelling not canonical"; }
+done
+printf "fn outside() {}\n" >"$tmp-outside.rs"
+ln -s "../../$(basename "$tmp")-outside.rs" "$tmp/src/outside-link.rs"
+mkfifo "$tmp/src/pipe.rs"
+for spelling in "../$(basename "$tmp")-outside.rs" "$tmp-outside.rs" \
+    src/outside-link.rs src src/pipe.rs; do
+  reset_case; FILES=$spelling expect_rc 1
+  grep_q "result=tool-failed" "$tmp/output.txt"
+  grep_q "exit-code=1" "$tmp/output.txt"
+  [ ! -s "$tmp/cargo.log" ] || fail "outside/non-regular scope $spelling ran"
+done
+rm -rf "$tmp/linkdir" "$tmp/src/alias.rs" "$tmp/src/outside-link.rs" \
+  "$tmp/src/pipe.rs" "$tmp-outside.rs"
+# A hardlink alias alone scopes every tree name of the inode:
+# the module spelling is one of them, whichever was named.
+ln "$tmp/src/other.rs" "$tmp/src/aaa-hard.rs"
+for spelling in src/aaa-hard.rs src/other.rs; do
+  reset_case; FILES=$spelling expect_rc 0
+  grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/aaa-hard.rs --file=src/other.rs" \
+    "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "hardlink $spelling names"; }
+done
+rm -f "$tmp/src/aaa-hard.rs"
+# Hardlink names are every tree name: nested .git/target/
+# mutants.out and non-.rs names count, whichever name is named.
+mkdir -p "$tmp/src/target" "$tmp/src/mutants.out" "$tmp/src/.git"
+ln "$tmp/src/other.rs" "$tmp/src/target/mod.rs"
+ln "$tmp/src/other.rs" "$tmp/src/mutants.out/mod.rs"
+ln "$tmp/src/other.rs" "$tmp/src/.git/mod.rs"
+ln "$tmp/src/other.rs" "$tmp/src/MOD.RS"
+ln "$tmp/src/other.rs" "$tmp/src/mod.txt"
+for spelling in src/other.rs src/target/mod.rs src/mod.txt; do
+  reset_case; FILES=$spelling expect_rc 0
+  grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/.git/mod.rs --file=src/MOD.RS --file=src/mod.txt --file=src/mutants.out/mod.rs --file=src/other.rs --file=src/target/mod.rs" \
+    "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "hardlink tree names $spelling"; }
+done
+rm -rf "$tmp/src/target" "$tmp/src/mutants.out" "$tmp/src/.git" \
+  "$tmp/src/MOD.RS" "$tmp/src/mod.txt"
+# Top-level .git/target names are not module names: naming one
+# scopes the same remaining names as naming the module file,
+# and a hardlink with only pruned names fails closed.
+mkdir -p "$tmp/target" "$tmp/.git"
+ln "$tmp/src/other.rs" "$tmp/target/mod.rs"
+ln "$tmp/src/other.rs" "$tmp/.git/mod.rs"
+for spelling in src/other.rs target/mod.rs .git/mod.rs; do
+  reset_case; FILES=$spelling expect_rc 0
+  grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/other.rs" \
+    "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "pruned hardlink name $spelling"; }
+done
+rm -rf "$tmp/target" "$tmp/.git"
+mkdir -p "$tmp/target"
+echo 'fn a() {}' >"$tmp/target/a.rs"
+ln "$tmp/target/a.rs" "$tmp/target/b.rs"
+reset_case; FILES=target/a.rs expect_rc 1
+grep_q "result=tool-failed" "$tmp/output.txt"
+[ ! -s "$tmp/cargo.log" ] || fail "only-pruned hardlink ran"
+rm -rf "$tmp/target"
+# A plain (single-link) name at or under a pruned top-level
+# directory fails closed the same way, in validate scope too:
+# mutants.out is removed as stale output before the run, and
+# .git/target hold no source to mutate. Nested names, a
+# surviving hardlink name and a symlink out of mutants.out
+# still scope.
+mkdir -p "$tmp/src/mutants.out"
+echo 'fn a() {}' >"$tmp/src/mutants.out/mod.rs"
+ln -s ../mutants.out/mod.rs "$tmp/src/pruned-link.rs"
+for spelling in mutants.out/mod.rs mutants.out/caught.txt \
+    target/mod.rs .git/mod.rs ./mutants.out/mod.rs \
+    "$tmp/mutants.out/mod.rs" src/pruned-link.rs; do
+  reset_case
+  mkdir -p "$tmp/mutants.out" "$tmp/target" "$tmp/.git"
+  echo 'fn a() {}' >"$tmp/mutants.out/mod.rs"
+  echo 'fn a() {}' >"$tmp/mutants.out/caught.txt"
+  echo 'fn a() {}' >"$tmp/target/mod.rs"
+  echo 'fn a() {}' >"$tmp/.git/mod.rs"
+  FILES=$spelling expect_rc 1
+  grep_q "result=tool-failed" "$tmp/output.txt"
+  grep_q "no name outside them" "$tmp/log"
+  [ ! -s "$tmp/cargo.log" ] || fail "plain pruned scope $spelling ran"
+done
+reset_case
+mkdir -p "$tmp/mutants.out"; echo 'fn a() {}' >"$tmp/mutants.out/mod.rs"
+FILES=mutants.out/mod.rs VALIDATE_ONLY=1 expect_rc 1
+grep_q "result=tool-failed" "$tmp/output.txt"
+grep -q 'scope=' "$tmp/output.txt" \
+  && fail "validate-only pruned scope emitted a scope"
+[ ! -s "$tmp/cargo.log" ] || fail "validate-only pruned scope ran"
+reset_case; echo 'fn a() {}' >"$tmp/mutants.out"
+FILES=mutants.out expect_rc 1
+grep_q "no name outside them" "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "plain mutants.out file ran"
+rm -f "$tmp/mutants.out"
+reset_case; FILES=src/mutants.out/mod.rs expect_rc 0
+grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/mutants.out/mod.rs" \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "nested mutants.out scope"; }
+ln "$tmp/src/other.rs" "$tmp/target/hard.rs"
+reset_case; FILES=target/hard.rs expect_rc 0
+grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/other.rs" \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "pruned hardlink survivor scope"; }
+reset_case
+mkdir -p "$tmp/mutants.out"; ln -s ../src/lib.rs "$tmp/mutants.out/link.rs"
+FILES=mutants.out/link.rs expect_rc 0
+grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs" \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "symlink out of mutants.out scope"; }
+rm -rf "$tmp/target" "$tmp/.git" "$tmp/src/mutants.out" \
+  "$tmp/src/pruned-link.rs"
+# An unreadable directory makes the walk incomplete: a
+# hardlinked scope file fails closed instead of scoping the
+# names that happened to be readable.
+mkdir -p "$tmp/secret"
+ln "$tmp/src/other.rs" "$tmp/secret/mod.rs"
+chmod 000 "$tmp/secret"
+reset_case; FILES=src/other.rs expect_rc 1
+grep_q "result=tool-failed" "$tmp/output.txt"
+grep_q "cannot be listed completely" "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "incomplete hardlink walk ran"
+chmod 755 "$tmp/secret"; rm -rf "$tmp/secret"
+# Scope order is canonical: input order and spelling cannot
+# change the argv for one scope set.
+for files in $'src/lib.rs\nsrc/other.rs' $'src/other.rs\nsrc/lib.rs' \
+    $'./src/other.rs\nsrc/../src/lib.rs'; do
+  reset_case; FILES=$files expect_rc 0
+  grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs --file=src/other.rs" \
+    "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "scope order $files"; }
+done
+# Trimmed lines still name their file, but a distinct file
+# whose name carries the whitespace makes the spelling
+# ambiguous and fails closed.
+reset_case; FILES='  src/lib.rs  ' expect_rc 0
+grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs" \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "trimmed scope line"; }
+printf 'fn space() {}\n' >"$tmp/src/lib.rs "
+reset_case; FILES='src/lib.rs ' expect_rc 1
+grep_q "result=tool-failed" "$tmp/output.txt"
+grep_q "leading or trailing whitespace" "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "whitespace-named scope ran"
+rm -f "$tmp/src/lib.rs "
+# A padded line is refused when any whitespace variant of the
+# trimmed name exists, not only the exact typed spelling:
+# one-sided, both-sided, tab and longer-run variants, and a
+# variant of a glob-character path.
+mkdir -p "$tmp/ src" "$tmp/  src" "$tmp/$(printf '\tsrc')"
+printf 'fn space() {}\n' >"$tmp/ src/lib.rs"
+reset_case; FILES=' src/lib.rs ' expect_rc 1
+grep_q "leading or trailing whitespace" "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "leading-variant whitespace scope ran"
+rm -f "$tmp/ src/lib.rs"
+printf 'fn space() {}\n' >"$tmp/src/lib.rs "
+reset_case; FILES=' src/lib.rs ' expect_rc 1
+[ ! -s "$tmp/cargo.log" ] || fail "trailing-variant whitespace scope ran"
+rm -f "$tmp/src/lib.rs "
+printf 'fn space() {}\n' >"$tmp/ src/lib.rs "
+reset_case; FILES='src/lib.rs ' expect_rc 1
+[ ! -s "$tmp/cargo.log" ] || fail "both-variant whitespace scope ran"
+rm -f "$tmp/ src/lib.rs "
+printf 'fn space() {}\n' >"$tmp/$(printf '\tsrc')/lib.rs"
+reset_case; FILES=' src/lib.rs ' expect_rc 1
+[ ! -s "$tmp/cargo.log" ] || fail "tab-variant whitespace scope ran"
+rm -f "$tmp/$(printf '\tsrc')/lib.rs"
+printf 'fn space() {}\n' >"$tmp/  src/lib.rs"
+reset_case; FILES=' src/lib.rs ' expect_rc 1
+[ ! -s "$tmp/cargo.log" ] || fail "longer-run whitespace scope ran"
+rm -rf "$tmp/ src" "$tmp/  src" "${tmp:?}/$(printf '\tsrc')"
+mkdir -p "$tmp/[x]/src" "$tmp/  [x]/src"
+echo 'fn bracket() {}' >"$tmp/[x]/src/lib.rs"
+echo 'fn bracket() {}' >"$tmp/  [x]/src/lib.rs"
+reset_case; FILES=' [x]/src/lib.rs ' expect_rc 1
+[ ! -s "$tmp/cargo.log" ] || fail "glob-path whitespace scope ran"
+rm -rf "$tmp/[x]" "$tmp/  [x]"
+reset_case; FILES=' src/lib.rs ' expect_rc 0
+grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs" \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "padded line without variant"; }
+# Unhandled failures before the run still emit a verdict:
+# mktemp with no TMPDIR and a missing working directory.
+reset_case; TMPDIR_OVERRIDE="$tmp/no-such-tmpdir" expect_rc 1
+grep_q "result=tool-failed" "$tmp/output.txt"
+grep_q "exit-code=1" "$tmp/output.txt"
+grep_q "caught=0" "$tmp/output.txt"
+# The trap emits the actual exit code, not a collapsed 1: an
+# unhandled non-1 failure reports that code in the outputs.
+reset_case
+cat >"$tmp/bin/mktemp" <<'STUB'
+#!/usr/bin/env bash
+exit 7
+STUB
+chmod +x "$tmp/bin/mktemp"
+expect_rc 7
+grep_q "result=tool-failed" "$tmp/output.txt"
+grep_q "exit-code=7" "$tmp/output.txt"
+grep_q "caught=0" "$tmp/output.txt"
+rm -f "$tmp/bin/mktemp"
+reset_case; WD=missing-dir expect_rc 1
+grep_q "result=tool-failed" "$tmp/output.txt"
+grep_q "cannot enter working directory" "$tmp/log"
+# Every failure path emits result, exit code and counts.
+reset_case; CACHE="" expect_rc 1
+grep_q "result=tool-failed" "$tmp/output.txt"
+[ "$(grep -c '^result=' "$tmp/output.txt")" -eq 1 ] \
+  || fail "exit trap repeated a failure result"
+grep_q "exit-code=1" "$tmp/output.txt"
+grep_q "caught=0" "$tmp/output.txt"
+
 # Scope paths reach cargo-mutants as literal globs in attached
 # form: a dash path is not flags, metacharacters match only
 # themselves.
@@ -218,7 +432,7 @@ printf 'fn backslash() {}\n' >"$tmp/src/back\\slash.rs"
 reset_case; FILES=$'[x]/src/lib.rs\n-root.rs\nsrc/{a,b}.rs\nsrc/star*.rs\nsrc/q?.rs\nsrc/a]b.rs\nsrc/back\\slash.rs' expect_rc 0
 grep -qxF 'mutants --list --file=[[]x[]]/src/lib.rs' "$tmp/cargo.log" \
   || { cat "$tmp/cargo.log"; fail "bracket path list glob"; }
-grep -qxF 'mutants --no-shuffle --output . --shard 1/16 --file=[[]x[]]/src/lib.rs --file=-root.rs --file=src/[{]a,b[}].rs --file=src/star[*].rs --file=src/q[?].rs --file=src/a[]]b.rs --file=src/back\\slash.rs' \
+grep -qxF 'mutants --no-shuffle --output . --shard 1/16 --file=-root.rs --file=[[]x[]]/src/lib.rs --file=src/a[]]b.rs --file=src/back\\slash.rs --file=src/q[?].rs --file=src/star[*].rs --file=src/[{]a,b[}].rs' \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "literal scope globs"; }
 rm -rf "$tmp/[x]" "$tmp/-root.rs" "$tmp/src/{a,b}.rs" "$tmp/src/star*.rs" \
   "$tmp/src/q?.rs" "$tmp/src/a]b.rs" "$tmp/src/back\\slash.rs"
@@ -287,6 +501,8 @@ reset_case; SUMMARY='' OUTPUT='' MUTANTS_RC=2 MISSED=1 expect_rc 2
 # fails the step instead of passing silently.
 reset_case; SUMMARY="$tmp/no-such-dir/summary.md" MUTANTS_RC=2 MISSED=1 expect_rc 2
 reset_case; SUMMARY="$tmp/no-such-dir/summary.md" expect_rc 1
+reset_case; OUTPUT=/dev/full expect_rc 1
+reset_case; OUTPUT=/dev/full MUTANTS_RC=2 MISSED=1 expect_rc 2
 
 reset_case; STUB_VERSION=25.3.10 expect_rc 1
 grep_q 'result=tool-failed' "$tmp/output.txt"
@@ -409,6 +625,38 @@ reset_case
 printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/python3"
 chmod +x "$tmp/bin/python3"
 expect_rc 0
+reset_case
+printf '#!/bin/sh\nexit 127\n' >"$tmp/bin/python3"
+chmod +x "$tmp/bin/python3"
+FILES=$'src/other.rs\nsrc/lib.rs' expect_rc 0
+grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs --file=src/other.rs" \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "fallback scope order"; }
+ln "$tmp/src/other.rs" "$tmp/src/aaa-hard.rs"
+for spelling in src/aaa-hard.rs src/other.rs; do
+  reset_case
+  printf '#!/bin/sh\nexit 127\n' >"$tmp/bin/python3"
+  chmod +x "$tmp/bin/python3"
+  FILES=$spelling expect_rc 1
+  grep_q "result=tool-failed" "$tmp/output.txt"
+  grep_q "cannot be listed completely" "$tmp/log"
+  [ ! -s "$tmp/cargo.log" ] || fail "fallback hardlink $spelling ran"
+done
+rm -f "$tmp/src/aaa-hard.rs"
+# Without python3 a plain pruned name still fails closed.
+mkdir -p "$tmp/target" "$tmp/.git"
+echo 'fn a() {}' >"$tmp/target/mod.rs"
+echo 'fn a() {}' >"$tmp/.git/mod.rs"
+for spelling in mutants.out/mod.rs target/mod.rs .git/mod.rs; do
+  reset_case
+  mkdir -p "$tmp/mutants.out"; echo 'fn a() {}' >"$tmp/mutants.out/mod.rs"
+  printf '#!/bin/sh\nexit 127\n' >"$tmp/bin/python3"
+  chmod +x "$tmp/bin/python3"
+  FILES=$spelling expect_rc 1
+  grep_q "result=tool-failed" "$tmp/output.txt"
+  grep_q "no name outside them" "$tmp/log"
+  [ ! -s "$tmp/cargo.log" ] || fail "fallback plain pruned $spelling ran"
+done
+rm -rf "$tmp/target" "$tmp/.git"
 
 # Mutant cap reads the shard share, not the scope total: a scope
 # of 3 over 16 shards is under a cap of 2, a shard share of 3 is
@@ -502,6 +750,15 @@ mv "$tmp/cargo-home/bin/cargo-mutants" "$tmp/cargo-mutants-aside"
 reset_case; FILES='src/lib.rs' DIFF_BASE=$diff_base expect_rc 0
 grep_q 'result=no-scope' "$tmp/output.txt"
 mv "$tmp/cargo-mutants-aside" "$tmp/cargo-home/bin/cargo-mutants"
+# A no-scope or validate verdict that cannot be emitted is not
+# a green shard with empty outputs.
+reset_case; FILES='src/lib.rs' DIFF_BASE=$diff_base OUTPUT=/dev/full expect_rc 1
+[ ! -s "$tmp/cargo.log" ] || fail "no-scope emit failure ran"
+reset_case; FILES='src/lib.rs' DIFF_BASE=$diff_base VALIDATE_ONLY=1 OUTPUT=/dev/full expect_rc 1
+reset_case; FILES='' DIFF_BASE=$diff_base VALIDATE_ONLY=1 OUTPUT=/dev/full expect_rc 1
+reset_case; FILES='src/lib.rs' DIFF_BASE=$diff_base SUMMARY=/dev/full expect_rc 1
+grep_q 'result=no-scope' "$tmp/output.txt"
+grep_q 'exit-code=1' "$tmp/output.txt"
 # A non-ASCII changed path stays in scope, unquoted.
 prev=$(git -C "$tmp" rev-parse HEAD)
 printf 'fn cafe() {}\n' >"$tmp/src/café.rs"
@@ -510,6 +767,15 @@ git -C "$tmp" commit -q -m cafe
 reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
 grep -qF -- '--file=src/café.rs' "$tmp/cargo.log" \
   || { cat "$tmp/cargo.log"; fail "non-ASCII diff path dropped"; }
+# A newline in a changed filename stays on one summary row
+# and heading; the argv name itself is unchanged.
+prev=$(git -C "$tmp" rev-parse HEAD)
+printf 'fn nl() {}\n' >"$tmp/src/$(printf 'new\nline.rs')"
+git -C "$tmp" add src
+git -C "$tmp" commit -q -m newline-name
+reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
+grep_q '| src/new<br>line.rs |' "$tmp/summary.md"
+grep_q "## \`src/new<br>line.rs\` shard" "$tmp/summary.md"
 # A symlinked changed file dedups against its target in diff scope.
 prev=$(git -C "$tmp" rev-parse HEAD)
 ln -s lib.rs "$tmp/src/link.rs"
@@ -550,12 +816,68 @@ echo 'fn changed() {}' >>"$tmp/src/other.rs"
 git -C "$tmp" add src/other.rs src/aaa-hard.rs
 git -C "$tmp" commit -q -m hardlink-alias
 reset_case; FILES='src/other.rs' DIFF_BASE=$prev expect_rc 0
-grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/other.rs' \
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/aaa-hard.rs --file=src/other.rs' \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "hardlink intersection spelling"; }
-grep -q 'aaa-hard.rs' "$tmp/cargo.log" && fail "hardlink alias scoped instead of named file"
 reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
 grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/aaa-hard.rs --file=src/other.rs' \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "hardlink diff names both scoped"; }
+
+# Intersection spelling matrix: identical argv for every
+# files spelling of the changed inode, in either input order.
+ln -s src "$tmp/linkdir"
+for spelling in src/other.rs ./src/other.rs src/./other.rs \
+    src//other.rs "$tmp/src/other.rs" linkdir/other.rs src/aaa-hard.rs; do
+  reset_case; FILES=$spelling DIFF_BASE=$prev expect_rc 0
+  grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/aaa-hard.rs --file=src/other.rs" \
+    "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "intersection spelling $spelling"; }
+done
+for files in $'src/aaa-hard.rs\nsrc/other.rs' $'src/other.rs\nsrc/aaa-hard.rs'; do
+  reset_case; FILES=$files DIFF_BASE=$prev expect_rc 0
+  grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/aaa-hard.rs --file=src/other.rs" \
+    "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "intersection order $files"; }
+done
+rm -rf "$tmp/linkdir"
+# One scope set, one argv: diff-only, intersection in either
+# files order, and files-only all sort to the same --file list.
+rm -f "$tmp/src/aaa-hard.rs"
+prev=$(git -C "$tmp" rev-parse HEAD)
+echo 'fn changed() {}' >>"$tmp/src/lib.rs"
+echo 'fn changed() {}' >>"$tmp/src/other.rs"
+git -C "$tmp" add src/lib.rs src/other.rs
+git -C "$tmp" commit -q -m both-changed
+reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
+grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs --file=src/other.rs" \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "diff scope order"; }
+reset_case; FILES=$'src/other.rs\nsrc/lib.rs' DIFF_BASE=$prev expect_rc 0
+grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs --file=src/other.rs" \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "intersection scope order"; }
+reset_case; FILES=$'src/other.rs\nsrc/lib.rs' expect_rc 0
+grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs --file=src/other.rs" \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "files scope order"; }
+# A changed hardlinked file scopes its nested tree names in
+# diff scope too, and an incomplete walk fails the diff scope.
+mkdir -p "$tmp/src/target"
+ln "$tmp/src/other.rs" "$tmp/src/target/mod.rs"
+prev=$(git -C "$tmp" rev-parse HEAD)
+echo 'fn changed() {}' >>"$tmp/src/other.rs"
+git -C "$tmp" add src/other.rs
+git -C "$tmp" commit -q -m nested-hardlink
+reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
+grep -qx "mutants --no-shuffle --output . --shard 1/16 --file=src/other.rs --file=src/target/mod.rs" \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "diff nested hardlink names"; }
+rm -rf "$tmp/src/target"
+mkdir -p "$tmp/secret"
+ln "$tmp/src/other.rs" "$tmp/secret/mod.rs"
+chmod 000 "$tmp/secret"
+prev=$(git -C "$tmp" rev-parse HEAD)
+echo 'fn changed() {}' >>"$tmp/src/other.rs"
+git -C "$tmp" add src/other.rs
+git -C "$tmp" commit -q -m unreadable-hardlink
+reset_case; FILES='' DIFF_BASE=$prev expect_rc 1
+grep_q "result=tool-failed" "$tmp/output.txt"
+grep_q "cannot be listed completely" "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "diff incomplete hardlink walk ran"
+chmod 755 "$tmp/secret"; rm -rf "$tmp/secret"
 # Glob metacharacters and a dash in changed paths stay literal.
 prev=$(git -C "$tmp" rev-parse HEAD)
 mkdir -p "$tmp/[x]/src"
@@ -587,12 +909,51 @@ git -C "$tmp" rm -q src/other.rs
 git -C "$tmp" commit -q -m delete
 reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
 grep_q 'result=no-scope' "$tmp/output.txt"
+# A changed nested mutants.out file is in diff scope; a
+# changed plain file at or under a pruned top-level directory
+# fails closed in diff and validate scope.
+prev=$(git -C "$tmp" rev-parse HEAD)
+mkdir -p "$tmp/src/mutants.out"
+printf 'fn nested() {}\n' >"$tmp/src/mutants.out/mod.rs"
+git -C "$tmp" add src/mutants.out/mod.rs
+git -C "$tmp" commit -q -m nested-mutants-out
+reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/mutants.out/mod.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "diff nested mutants.out scope"; }
+for pruned in mutants.out target; do
+  prev=$(git -C "$tmp" rev-parse HEAD)
+  mkdir -p "$tmp/$pruned"
+  printf 'fn pruned() {}\n' >"$tmp/$pruned/mod.rs"
+  git -C "$tmp" add -f "$pruned/mod.rs"
+  git -C "$tmp" commit -q -m "pruned-$pruned"
+  reset_case
+  mkdir -p "$tmp/$pruned"; printf 'fn pruned() {}\n' >"$tmp/$pruned/mod.rs"
+  FILES='' DIFF_BASE=$prev expect_rc 1
+  grep_q "result=tool-failed" "$tmp/output.txt"
+  grep_q "no name outside them" "$tmp/log"
+  [ ! -s "$tmp/cargo.log" ] || fail "diff plain pruned $pruned ran"
+  reset_case
+  mkdir -p "$tmp/$pruned"; printf 'fn pruned() {}\n' >"$tmp/$pruned/mod.rs"
+  FILES='' DIFF_BASE=$prev VALIDATE_ONLY=1 expect_rc 1
+  grep_q "result=tool-failed" "$tmp/output.txt"
+  grep -q 'scope=' "$tmp/output.txt" \
+    && fail "validate diff pruned $pruned emitted a scope"
+  [ ! -s "$tmp/cargo.log" ] || fail "validate diff pruned $pruned ran"
+done
 
 grep -qF 'steps.validate.outputs.result' "$here/action.yml" \
   || fail "shard-cap result not read from validate step"
 grep -qF "'tool-failed'" "$here/action.yml" \
   || fail "install/cache failure result not named"
+[ "$(grep -cF "steps.mutants.outcome == 'failure'" "$here/action.yml")" -eq 6 ] \
+  || fail "mutants step failure not synthesised in every output"
+grep -qF "steps.mutants.outputs.result || steps.validate.outputs.result || ((steps.validate.outcome" "$here/action.yml" \
+  || fail "emitted outputs do not take precedence over synthesis"
 grep -qF "validate.outputs.result == 'budget-exceeded'" "$here/action.yml" \
   && fail "shard cap reruns the mutants step"
+[ "$(grep -cF 'MUTANTS_VALIDATE_ONLY: "1"' "$here/action.yml")" -eq 1 ] \
+  || fail "validate step does not pin validate-only on"
+[ "$(grep -cF 'MUTANTS_VALIDATE_ONLY: "0"' "$here/action.yml")" -eq 1 ] \
+  || fail "run step does not pin validate-only off against inherited job env"
 
 echo "mutants tests passed"
