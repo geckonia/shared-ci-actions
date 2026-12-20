@@ -3,9 +3,9 @@
 # load need tags, load takes one platform and no push, the
 # cache scope names one cache generation, and the Dockerfile
 # must exist. An explicitly empty push, load, provenance,
-# cache-scope, cache-mode, cache-write, or context fails: the
-# action forwards the raw value to build-push-action, where
-# empty is not the default.
+# cache-scope, cache-mode, cache-write, cache-save-if-main,
+# or context fails: the action forwards the raw value to
+# build-push-action, where empty is not the default.
 # An unset variable takes the action default, for standalone
 # runs of this script.
 set -euo pipefail
@@ -78,6 +78,14 @@ if ! [[ "$cache_scope" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
   echo "invalid cache-scope input: $cache_scope" >&2
   exit 2
 fi
+cache_save_if_main="${INPUT_CACHE_SAVE_IF_MAIN-true}"
+case "$cache_save_if_main" in
+  true|false) ;;
+  *)
+    echo "invalid cache-save-if-main input: $cache_save_if_main (want true or false)" >&2
+    exit 2
+    ;;
+esac
 # A platform is os[/arch[/variant]]: one to three non-empty
 # segments, comma separated.
 platform='[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+){0,2}'

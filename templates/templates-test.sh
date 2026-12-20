@@ -3,9 +3,10 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# Every rust leg restores the cache and only main saves it,
-# per job: a template-wide count passes with the cache moved
-# to a job that builds nothing. The other jobs set no cache.
+# Every rust leg restores the cache; the stable legs save
+# only from main and the MSRV leg never saves, per job: a
+# template-wide count passes with the cache moved to a job
+# that builds nothing. The other jobs set no cache.
 job_block() {
   awk -v job="  $1:" '
     $0 == job { in_job = 1; print; next }
@@ -27,7 +28,7 @@ step_block() {
     END { if (found) printf "%s", block }
   ' "$3"
 }
-for job in test msrv rust-macos rust-windows; do
+for job in test rust-macos rust-windows; do
   block=$(step_block "$job" 'shared-ci-actions/rust-checks@' \
     "$here/rust-ci.yml")
   [ -n "$block" ] || fail "rust template $job has no rust-checks step"
@@ -36,6 +37,16 @@ for job in test msrv rust-macos rust-windows; do
   grep -qx '          cache-save-if-main: "true"' <<< "$block" \
     || fail "rust template $job rust-checks step does not set cache-save-if-main"
 done
+block=$(step_block msrv 'shared-ci-actions/rust-checks@' \
+  "$here/rust-ci.yml")
+[ -n "$block" ] || fail "rust template msrv has no rust-checks step"
+grep -qx '          cache: "true"' <<< "$block" \
+  || fail "rust template msrv rust-checks step does not set cache"
+grep -qx '          cache-restore-only: "true"' <<< "$block" \
+  || fail "rust template msrv rust-checks step does not set cache-restore-only"
+if grep -qx '          cache-save-if-main: "true"' <<< "$block"; then
+  fail "rust template msrv rust-checks step saves the cache"
+fi
 for job in changes lint gate; do
   block=$(job_block "$job" "$here/rust-ci.yml")
   [ -n "$block" ] || fail "rust template has no $job job"
@@ -49,8 +60,8 @@ grep -qx '          cache-scope: tool' <<< "$block" \
   || fail "docker template job does not set its cache scope"
 grep -qx '          load: "true"' <<< "$block" \
   || fail "docker template job does not load the image for smoke steps"
-grep -qF "cache-write: \${{ github.event_name != 'pull_request' }}" <<< "$block" \
-  || fail "docker template job writes the cache from pull requests"
+grep -qx '          cache-save-if-main: "true"' <<< "$block" \
+  || fail "docker template job does not set cache-save-if-main"
 # Neither template filters its trigger by path: the rust
 # template gates heavy jobs on the paths-filter output, and
 # a source change that breaks the image build builds on the

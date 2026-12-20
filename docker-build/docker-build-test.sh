@@ -22,6 +22,7 @@ for bad in \
   "INPUT_CONTEXT=$tmp/context INPUT_PUSH=yes" \
   "INPUT_CONTEXT=$tmp/context INPUT_PUSH=true" \
   "INPUT_CONTEXT=$tmp/context INPUT_CACHE_SCOPE=bad/scope" \
+  "INPUT_CONTEXT=$tmp/context INPUT_CACHE_SAVE_IF_MAIN=yes" \
   "INPUT_CONTEXT=$tmp/missing" \
   "INPUT_CONTEXT=$tmp/context INPUT_PLATFORMS=linux/amd64;rm" \
   "INPUT_CONTEXT=$tmp/context INPUT_LOAD=yes INPUT_TAGS=example/tool:smoke" \
@@ -45,6 +46,7 @@ for bad in \
   "INPUT_CONTEXT=$tmp/context INPUT_CACHE_WRITE=" \
   "INPUT_CONTEXT=$tmp/context INPUT_PROVENANCE=" \
   "INPUT_CONTEXT=$tmp/context INPUT_CACHE_SCOPE=" \
+  "INPUT_CONTEXT=$tmp/context INPUT_CACHE_SAVE_IF_MAIN=" \
   "INPUT_CONTEXT= INPUT_FILE=$tmp/context/Dockerfile" \
   "INPUT_CONTEXT=$tmp/context/Dockerfile INPUT_FILE=$tmp/context/Dockerfile"; do
   # shellcheck disable=SC2086
@@ -116,9 +118,34 @@ for line in \
     '        provenance: ${{ inputs.provenance }}' \
     '        sbom: "false"' \
     '        cache-from: type=gha,scope=${{ inputs.cache-scope }}' \
-    "        cache-to: \${{ inputs.cache-write == 'true' && format('type=gha,mode={0},scope={1},ignore-error=true', inputs.cache-mode, inputs.cache-scope) || '' }}"; do
+    "        cache-to: \${{ inputs.cache-write == 'true' && (inputs.cache-save-if-main != 'true' || github.ref == 'refs/heads/main') && format('type=gha,mode={0},scope={1},ignore-error=true', inputs.cache-mode, inputs.cache-scope) || '' }}"; do
   grep -qxF "$line" <<< "$build_block" \
     || fail "Build step does not forward: $line"
 done
+
+# The cache report names scope, restore, and export policy
+# per ref in the log and the step summary.
+CACHE_SCOPE=tool BUILD_OUTCOME=success REF=refs/heads/main \
+  GITHUB_STEP_SUMMARY="$tmp/summary.md" \
+  bash "$here/cache-report.sh" >"$tmp/log" 2>&1 || fail "report main"
+grep -qx 'cache docker scope=tool mode=max restore=cache-from save=export-main outcome=success ref=refs/heads/main' \
+  "$tmp/log" || fail "report main line"
+grep -qx -- '- cache docker scope=tool mode=max restore=cache-from save=export-main outcome=success ref=refs/heads/main' \
+  "$tmp/summary.md" || fail "report main summary"
+CACHE_SCOPE=tool BUILD_OUTCOME=success REF=refs/pull/7/merge \
+  bash "$here/cache-report.sh" >"$tmp/log" 2>&1 || fail "report pull"
+grep -q 'save=restore-only outcome=success ref=refs/pull/7/merge' \
+  "$tmp/log" || fail "report pull line"
+CACHE_SCOPE=tool CACHE_SAVE_IF_MAIN=false BUILD_OUTCOME=failure \
+  REF=refs/pull/7/merge bash "$here/cache-report.sh" >"$tmp/log" 2>&1 \
+  || fail "report export-always"
+grep -q 'save=export-always outcome=failure' "$tmp/log" \
+  || fail "report export-always line"
+if CACHE_SCOPE='bad/scope' bash "$here/cache-report.sh" >/dev/null 2>&1; then
+  fail "report accepted a bad scope"
+fi
+if CACHE_SAVE_IF_MAIN=yes bash "$here/cache-report.sh" >/dev/null 2>&1; then
+  fail "report accepted a bad cache-save-if-main"
+fi
 
 echo "docker-build tests passed"

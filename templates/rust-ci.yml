@@ -80,7 +80,7 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.value }}
           checks: check,test
           cache: "true"
-          cache-save-if-main: "true"
+          cache-restore-only: "true"
 
   rust-macos:
     needs: changes
