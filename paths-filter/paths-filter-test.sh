@@ -27,9 +27,7 @@ classify() {
 
 printf 'more\n' >> README.md
 printf 'guide\n' > docs/guide.md
-# A nested docs directory is documentation too, by segment:
-# the .txt name matches no other default pattern.
-printf 'guide\n' > crate/docs/guide.txt
+printf 'guide\n' > crate/docs/guide.md
 git add -A; git commit -q -m docs
 out=$(classify)
 grep -qx 'docs-only=true' <<< "$out" || fail "docs diff: $out"
@@ -76,6 +74,87 @@ GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
   python3 "$here/paths-filter.py" > /dev/null 2>&1 || fail "not-docs classify"
 grep -qx 'code=true' "$tmp/out" \
   || fail "mydocs/docs2 not code: $(cat "$tmp/out")"
+
+# A directory name never classifies: a nested Rust module
+# under src/docs and an unlisted file type under docs are
+# code, so the gated job runs instead of skipping a source
+# change behind the gate.
+mkdir -p src/docs
+printf 'pub fn value() -> u8 { 2 }\n' > src/docs/mod.rs
+git add -A; git commit -q -m nested-docs-module
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 \
+  || fail "nested docs module classify"
+grep -qx 'code=true' "$tmp/out" \
+  || fail "src/docs/mod.rs not code: $(cat "$tmp/out")"
+grep -qx 'docs-only=false' "$tmp/out" \
+  || fail "src/docs/mod.rs docs-only: $(cat "$tmp/out")"
+printf 'guide\n' > crate/docs/guide.txt
+git add -A; git commit -q -m docs-txt
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 \
+  || fail "docs txt classify"
+grep -qx 'code=true' "$tmp/out" \
+  || fail "crate/docs/guide.txt not code: $(cat "$tmp/out")"
+
+# Issue templates classify by type in their directory: an
+# issue form is documentation, a source file there is code.
+mkdir -p .github/ISSUE_TEMPLATE
+printf 'name: bug\n' > .github/ISSUE_TEMPLATE/bug.yml
+git add -A; git commit -q -m issue-form
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 \
+  || fail "issue form classify"
+grep -qx 'docs-only=true' "$tmp/out" \
+  || fail "issue form not docs: $(cat "$tmp/out")"
+printf 'fn evil() {}\n' > .github/ISSUE_TEMPLATE/evil.rs
+git add -A; git commit -q -m issue-template-source
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 \
+  || fail "issue template source classify"
+grep -qx 'code=true' "$tmp/out" \
+  || fail "ISSUE_TEMPLATE/evil.rs not code: $(cat "$tmp/out")"
+
+# License and notice names classify only in known forms.
+# Each prefixed source file commits alone, so one family
+# reverting to a prefix pattern cannot hide behind another
+# file in the same diff; a named license is documentation.
+printf 'pub fn value() -> u8 { 3 }\n' > src/LICENSE-foo.rs
+git add -A; git commit -q -m prefixed-license-source
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 \
+  || fail "prefixed license source classify"
+grep -qx 'code=true' "$tmp/out" \
+  || fail "src/LICENSE-foo.rs not code: $(cat "$tmp/out")"
+printf 'x = 1\n' > src/NOTICE-handler.py
+git add -A; git commit -q -m prefixed-notice-source
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 \
+  || fail "prefixed notice source classify"
+grep -qx 'code=true' "$tmp/out" \
+  || fail "src/NOTICE-handler.py not code: $(cat "$tmp/out")"
+printf 'pub fn value() -> u8 { 4 }\n' > src/COPYING-helper.rs
+git add -A; git commit -q -m prefixed-copying-source
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 \
+  || fail "prefixed copying source classify"
+grep -qx 'code=true' "$tmp/out" \
+  || fail "src/COPYING-helper.rs not code: $(cat "$tmp/out")"
+printf 'license text\n' > LICENSE-MIT
+git add -A; git commit -q -m license-mit
+: > "$tmp/out"
+GITHUB_OUTPUT="$tmp/out" INPUT_BASE='HEAD~1' \
+  python3 "$here/paths-filter.py" > /dev/null 2>&1 \
+  || fail "license classify"
+grep -qx 'docs-only=true' "$tmp/out" \
+  || fail "LICENSE-MIT not docs: $(cat "$tmp/out")"
 
 # An all-zero base classifies as code; a missing base fails.
 : > "$tmp/out"

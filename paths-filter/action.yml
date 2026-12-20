@@ -20,9 +20,10 @@ inputs:
     description: >-
       Newline-separated glob patterns naming documentation
       paths. Empty uses the default documentation set:
-      Markdown and reStructuredText files, docs/ at any depth,
-      license and notice files, and GitHub issue and pull request
-      templates. Workflow files are code.
+      Markdown and reStructuredText files, license and notice
+      files, and GitHub issue and pull request templates. A
+      directory name alone never classifies, so source under a docs
+      module is code. Workflow files are code.
     required: false
     default: ""
   working-directory:
