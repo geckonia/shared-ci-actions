@@ -1,8 +1,11 @@
 # Mutation testing template. Copy into .github/workflows/ and
-# replace the pin placeholders with the release SHA. The
-# scheduled run names its budget: shard count, mutants per
-# shard, wall clock per shard, and the job timeout above the
-# budget. A run over a cap fails with that named.
+# replace each pin placeholder with that action's pin: the
+# shared-ci-actions pins (setup-rust, mutants, and the report
+# job's checkout ref) take the release SHA, while the report
+# job's checkout action pin is actions/checkout's own.
+# The scheduled run names its budget: shard count, mutants
+# per shard, wall clock per shard, and the job timeout above
+# the budget. A run over a cap fails with that named.
 #
 # setup-rust and mutants ship in the same v3.0.0 release
 # (setup-rust is #13); copy this template from that
@@ -14,6 +17,21 @@
 # Without setup-rust, install a toolchain another way and
 # drop cache false; the mutants cache default then applies,
 # with the same main-only saves.
+#
+# Each shard uploads its outcome counts as an artifact. The
+# report job runs on scheduled runs only, with issues: write,
+# and maintains one tracking issue titled "mutants: scheduled
+# run failing" (label mutants): a failing run opens or
+# updates it with the run link, job result and summed counts,
+# and a successful run comments the recovery and closes it.
+# Missing or malformed counts report as failing. Pull request
+# and manual runs update no issue. The report job checks out
+# shared-ci-actions at the release pin for mutants/report.sh.
+# The shard count is coupled in three places that must agree:
+# the matrix list, the mutants shards input, and the report
+# job's MUTANTS_REPORT_EXPECTED_SHARDS, so resize all three
+# together. One mutants workflow per repository keeps
+# the single tracking issue.
 #
 # Pull request variant: add a pull_request trigger, check out
 # with fetch-depth: 0 so the base commit is present, and pass
@@ -39,6 +57,8 @@ jobs:
   mutants:
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -59,3 +79,60 @@ jobs:
           max-mutants: "2000"
           budget-minutes: "60"
           cache: "false"
+      - name: Write shard counts
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+          CAUGHT: ${{ steps.mutants.outputs.caught }}
+          MISSED: ${{ steps.mutants.outputs.missed }}
+          TIMEOUT: ${{ steps.mutants.outputs.timeout }}
+          UNVIABLE: ${{ steps.mutants.outputs.unviable }}
+        run: |
+          printf 'caught=%s\nmissed=%s\ntimeout=%s\nunviable=%s\n' \
+            "$CAUGHT" "$MISSED" "$TIMEOUT" "$UNVIABLE" \
+            >"mutants-counts-$SHARD.txt"
+      - name: Upload shard counts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-counts-${{ matrix.shard }}
+          path: mutants-counts-${{ matrix.shard }}.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  report:
+    if: always() && github.event_name == 'schedule'
+    needs: mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          repository: geckonia/shared-ci-actions
+          ref: <full-commit-sha> # v3.0.0
+          path: .shared-ci-actions
+          persist-credentials: false
+      - name: Download shard counts
+        # Missing artifacts are report input: the script
+        # reports unavailable counts as a failing run.
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-counts-*
+          path: mutants-counts
+          merge-multiple: true
+      - name: Report scheduled mutants result
+        env:
+          MUTANTS_REPORT_EVENT: ${{ github.event_name }}
+          MUTANTS_REPORT_NEEDS_RESULT: ${{ needs.mutants.result }}
+          MUTANTS_REPORT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MUTANTS_REPORT_RUN_ATTEMPT: ${{ github.run_attempt }}
+          MUTANTS_REPORT_REPOSITORY: ${{ github.repository }}
+          MUTANTS_REPORT_COUNTS_DIR: mutants-counts
+          MUTANTS_REPORT_EXPECTED_SHARDS: "16"
+          GH_TOKEN: ${{ github.token }}
+        run: bash .shared-ci-actions/mutants/report.sh

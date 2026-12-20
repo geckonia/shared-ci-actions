@@ -818,7 +818,7 @@ shard wall clock (GNU timeout, TERM at the budget and KILL
 after a grace; the caller job timeout bounds the rest); a run over a cap fails with result
 `budget-exceeded` and that named, before or instead of
 spending without signal. The calling workflow
-keeps schedule, matrix, timeout and artifact upload;
+keeps schedule, matrix and timeout;
 `templates/mutants.yml` is the scheduled shape with caps and
 a job timeout above the budget. It pairs mutants with
 `setup-rust` from the same v3.0.0 release (#13): setup-rust
@@ -849,6 +849,23 @@ flag (`--help`, `--version`, `--completions`, `--emit-schema`,
 flag missing its value, or a flag outside the pinned
 cargo-mutants flag table; the inputs own the first set, and
 version and table bump together.
+
+The template uploads each shard's outcome counts as an
+artifact on every run. On a scheduled run its report job sums
+the counts and maintains one tracking issue titled
+`mutants: scheduled run failing` with the `mutants` label: a
+failing run (a job result other than success, missed or
+timeout counts above zero, or count files missing or
+malformed) opens the issue or comments the run link, job
+result and counts on it, and a successful run comments the
+recovery and closes it. Pull request and manual runs update
+no issue. The report job is the only job with `issues: write`;
+it checks out shared-ci-actions at the same release pin to run
+`mutants/report.sh`. The shard count is coupled in three
+places that must agree: the matrix list, the mutants `shards`
+input, and the report job's `MUTANTS_REPORT_EXPECTED_SHARDS`,
+so resize all three together. One mutants workflow
+per repository keeps the single tracking issue.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/mutants@<full-commit-sha> # v3.0.0
@@ -1307,7 +1324,8 @@ cannot request permissions themselves.
 | `pat-check`, `check-version`, `release-package`, `release-checksums` | `contents: read` |
 | `release-publish` | `contents: write`, `id-token: write`, `attestations: write` (undraft: `contents: write`, plus `attestations: read` on a private repository) |
 | `pin-bump` | `contents: read`; writes use the PAT input |
-| `toolchain-drift`, `mutants` | `contents: read` |
+| `toolchain-drift` | `contents: read` |
+| `mutants` | `contents: read`; the template report job also `issues: write` |
 | `cache-prune` | `actions: write` |
 | `cache-audit` | `actions: read` |
 | `dependabot-automerge` | `contents: write`, `pull-requests: write` |
@@ -1345,8 +1363,8 @@ and fails on bash 3.2 instead of matching a narrower file set. The other
 exceptions are stated per action: `actionlint` needs a Linux
 x86_64 runner, and `freshness` and `assets-drift` need the
 caller's Rust toolchain. `codeql` with `language: swift` needs
-a macOS runner, as CodeQL does. `release-publish` and
-`check-version` need `gh` and `jq` on the runner;
+a macOS runner, as CodeQL does. `release-publish`, `check-version`, and the mutants
+report script need `gh` and `jq` on the runner;
 `sign-artifacts` and `release-publish` need `gpg`.
 `release-publish` needs a `gh` with `attestation verify
 --bundle`/`--source-ref`/`--source-digest` and release asset
