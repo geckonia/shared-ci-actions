@@ -714,7 +714,9 @@ calling workflow keeps the schedule, concurrency,
 
 Fails when the Dockerfile Rust image tag drifts from the
 `rust-toolchain.toml` channel; a variant suffix (`1.96.1-slim`)
-compares by its version part.
+compares by its version part. An untagged, digest-only, or
+ARG-tag `FROM` naming the image fails: it names no comparable
+tag.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/toolchain-drift@<full-commit-sha> # v2.0.0
@@ -1379,8 +1381,9 @@ and a job without one hangs to the 360-minute platform limit:
 The scripts run under bash and use the Python 3 standard
 library, with one exception: `toolchain-pin` parses workflow
 YAML with PyYAML, which `python3` on the runner must import, and
-fails when it cannot. `read-rust-version`, `post-release-bump`, and
-`check-version` need Python 3.11 or newer for `tomllib`. No GNU-only grep or date flags and no bash
+fails when it cannot. `read-rust-version`, `post-release-bump`,
+`check-version`, and `toolchain-drift` need Python 3.11 or
+newer for `tomllib`. No GNU-only grep or date flags and no bash
 4 associative arrays, so the scripts run on macOS runners with
 bash 3.2; a recursive `**` component glob in `toolchain-pin`
 `files` or `actionlint` `shellcheck-globs` needs bash 4 globstar

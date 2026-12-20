@@ -24,7 +24,9 @@ PYEOF
 [ -n "$channel" ] || fail "no toolchain channel in $toolchain_file"
 # FROM lines naming the image, with or without a stage alias or
 # registry prefix; the tag is the part after the final colon,
-# before any digest.
+# before any digest. A form naming the image without a
+# comparable tag (untagged, digest-only, ARG tag) emits a
+# marker the comparison refuses: it names no toolchain.
 # Join continuation lines so a split FROM still counts.
 joined=$(python3 - "$dockerfile" <<'PYEOF'
 import sys
@@ -40,13 +42,24 @@ tags=$(printf '%s\n' "$joined" | awk -v image="$image" '
     n = split(ref, parts, "/")
     name = parts[n]
     prefix = image ":"
-    if (substr(name, 1, length(prefix)) == prefix) {
-      print substr(name, length(prefix) + 1)
+    if (name == image) {
+      print "!" ref
+    } else if (substr(name, 1, length(prefix)) == prefix) {
+      tag = substr(name, length(prefix) + 1)
+      if (tag ~ /\$/ || tag == "") print "!" ref
+      else print tag
     }
   }')
 [ -n "$tags" ] || fail "no FROM $image:<tag> line in $dockerfile"
 status=0
 while IFS= read -r tag; do
+  case "$tag" in
+    '!'*)
+      echo "::error::$dockerfile ${tag#!} names $image with no comparable tag" >&2
+      status=1
+      continue
+      ;;
+  esac
   # The tag equals the channel, or carries it as the version
   # part before a variant suffix (1.96.1-slim, channel 1.96.1
   # or 1.96).
