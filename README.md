@@ -509,9 +509,10 @@ saved only from `main` and saved on failure, with the
 off sets `CARGO_INCREMENTAL=0` for the job. `sccache`,
 `linker`, and `test-runner: nextest` carry the `setup-rust`
 options; `timings: "true"` passes `--timings` to every
-compiling leg whose cargo command accepts it (fmt and package
-reject it) and each leg logs its duration. On a tag ref the
-cache summary names the skip and `cache-hit` is empty.
+compiling leg whose cargo command accepts it, the assets leg
+included (fmt and package reject it) and each leg logs its
+duration. On a tag ref, or when the cache step did not run,
+the cache summary names the skip and `cache-hit` is empty.
 `assets-gen-bin` folds an assets-drift leg into this job
 after the checks, reusing the generator build; the standalone
 `assets-drift` action keeps its own job shape. Toolchain,

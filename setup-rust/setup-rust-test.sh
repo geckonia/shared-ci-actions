@@ -76,12 +76,14 @@ ws=$(CACHE_KEY_INPUTS='--workspace --features gen' python3 "$here/cache-key.py")
 # no scope consume their value instead of fragmenting it.
 for spelling in '-Fgen' '-F gen' '--features=gen' '-F=gen' \
     '--target-dir target --features gen' '-j4 -Fgen' \
-    '--exclude other -Fgen'; do
+    '--exclude other -Fgen' '-qFgen' '-vqF=gen' '-qj4 -Fgen' \
+    '-qp tool -Fgen' '-q -F gen'; do
   got=$(CACHE_KEY_INPUTS="$spelling" python3 "$here/cache-key.py")
   [ "$got" = "$bare" ] || fail "spelling fragments apart: $spelling -> $got"
 done
 for spelling in '--release' '--profile release' '--profile=release' \
-    '--cargo-profile release' '--cargo-profile=release'; do
+    '--cargo-profile release' '--cargo-profile=release' \
+    '-r' '-qr' '-rq' '-vqr'; do
   got=$(CACHE_KEY_INPUTS="$spelling" python3 "$here/cache-key.py")
   [ "$got" != default ] || fail "profile not in fragment: $spelling"
   [ -z "${profile_fragment:-}" ] || [ "$got" = "$profile_fragment" ] \
@@ -101,6 +103,22 @@ unstable_a=$(CACHE_KEY_INPUTS='-Zbuild-std' python3 "$here/cache-key.py")
 unstable_b=$(CACHE_KEY_INPUTS='-Z build-std' python3 "$here/cache-key.py")
 [ "$unstable_a" = "$unstable_b" ] && [ "$unstable_a" != default ] \
   || fail "unstable scope not in fragment"
+for spelling in '-qZbuild-std' '-qZ=build-std' '-qZ build-std'; do
+  got=$(CACHE_KEY_INPUTS="$spelling" python3 "$here/cache-key.py")
+  [ "$got" = "$unstable_a" ] || fail "unstable cluster differs: $spelling"
+done
+# A bare feature list separates on space, comma, tab, or
+# newline alike, matching the assets-drift features input.
+sep_fragment=""
+for sep in 'gen serde' 'gen,serde' 'gen, serde' \
+    "$(printf 'gen\tserde')" "$(printf 'gen\nserde')"; do
+  got=$(CACHE_KEY_FEATURES="$sep" python3 "$here/cache-key.py")
+  [ "$got" != default ] && [ "$got" != "$bare" ] \
+    || fail "feature list scope not in fragment"
+  [ -z "$sep_fragment" ] || [ "$got" = "$sep_fragment" ] \
+    || fail "feature separators differ"
+  sep_fragment=$got
+done
 echo "setup-rust cache-key tests passed"
 
 # The tag-ref cache summary names the skip in both actions.
@@ -111,6 +129,20 @@ for action in "$here/action.yml" "$here/../rust-checks/action.yml"; do
   grep -q 'cache skipped on tag ref' "$action" \
     || fail "tag cache skip not named: $action"
 done
+# The rust-checks summary runs on always(): a cache step that
+# never ran names the skip instead of reporting a miss, and
+# the assets leg receives the timings input.
+# shellcheck disable=SC2016
+grep -q 'CACHE_OUTCOME: ${{ steps.cache.outcome }}' \
+  "$here/../rust-checks/action.yml" \
+  || fail "cache outcome not forwarded to cache summary"
+grep -q 'cache skipped (cache step did not run)' \
+  "$here/../rust-checks/action.yml" \
+  || fail "not-run cache skip not named"
+# shellcheck disable=SC2016
+grep -q 'INPUT_TIMINGS: ${{ inputs.timings }}' \
+  "$here/../rust-checks/action.yml" \
+  || fail "timings not forwarded to the assets leg"
 echo "setup-rust tag summary tests passed"
 
 # Pin guard: a minimal tree holding every required pin passes

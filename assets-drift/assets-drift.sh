@@ -62,6 +62,13 @@ if [ "$mode" = "in-place" ] && [ -n "$output_dir" ]; then
   echo "output-dir input has no meaning in in-place mode" >&2
   exit 2
 fi
+case "${INPUT_TIMINGS:-false}" in
+  true|false) ;;
+  *)
+    echo "invalid timings input: ${INPUT_TIMINGS:-}" >&2
+    exit 2
+    ;;
+esac
 
 features_input=$(printf '%s' "${INPUT_FEATURES:-}" | tr ',\n\t' '   ')
 read -r -a features <<< "$features_input"
@@ -236,6 +243,9 @@ if [ -n "$package" ]; then
 fi
 if [ "${#features[@]}" -gt 0 ]; then
   cargo_args+=(--features "${features[*]}")
+fi
+if [ "${INPUT_TIMINGS:-false}" = true ]; then
+  cargo_args+=(--timings)
 fi
 cargo_args+=(--bin "$gen_bin")
 

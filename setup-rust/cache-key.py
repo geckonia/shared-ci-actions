@@ -13,6 +13,7 @@ CACHE_KEY_FEATURES.
 
 import hashlib
 import os
+import re
 import sys
 
 VALUE_FLAGS = {
@@ -47,6 +48,12 @@ BOOL_FLAGS = {
     "--all": "skip",
     "--release": "profile=release",
 }
+# Short clusters spell the same scope: -qr is --release and
+# -qFgen names the gen feature. A value letter takes the
+# cluster remainder, a leading = stripped, or the next word
+# when the remainder is empty.
+SHORT_BOOL = {"q": "skip", "v": "skip", "r": "profile=release"}
+SHORT_VALUE = {"F": "features", "Z": "unstable", "p": "skip", "j": "skip"}
 
 
 def collect() -> set[str]:
@@ -55,7 +62,9 @@ def collect() -> set[str]:
 
     def add(kind: str, value: str) -> None:
         if kind == "features":
-            for feature in value.replace(" ", ",").split(","):
+            # A bare feature list separates on any whitespace or
+            # comma, matching the assets-drift features input.
+            for feature in re.split(r"[\s,]+", value):
                 if feature:
                     features.add(feature)
         elif value and kind != "skip":
@@ -77,14 +86,28 @@ def collect() -> set[str]:
                     index += 1
             elif word in BOOL_FLAGS and BOOL_FLAGS[word] != "skip":
                 tokens.add(BOOL_FLAGS[word])
-            elif word.startswith("-F") and len(word) > 2:
-                add("features", word[2:])
-            elif word.startswith("-Z") and len(word) > 2:
-                add("unstable", word[2:])
-            elif word.startswith("-p") and len(word) > 2:
-                pass
-            elif word.startswith("-j") and len(word) > 2:
-                pass
+            elif word.startswith("-") and not word.startswith("--") \
+                    and len(word) > 1:
+                cluster = word[1:]
+                pos = 0
+                while pos < len(cluster):
+                    letter = cluster[pos]
+                    if letter in SHORT_BOOL:
+                        if SHORT_BOOL[letter] != "skip":
+                            tokens.add(SHORT_BOOL[letter])
+                        pos += 1
+                    elif letter in SHORT_VALUE:
+                        rest = cluster[pos + 1:].removeprefix("=")
+                        if rest:
+                            add(SHORT_VALUE[letter], rest)
+                        elif index + 1 < len(words):
+                            add(SHORT_VALUE[letter], words[index + 1])
+                            index += 1
+                        break
+                    else:
+                        # An unknown short flag names no scope;
+                        # the remainder is its value, not a cluster.
+                        break
             index += 1
     add("features", os.environ.get("CACHE_KEY_FEATURES", ""))
     # Package scope stays out: a generator package inside the
