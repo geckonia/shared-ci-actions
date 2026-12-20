@@ -44,8 +44,8 @@ run() {
     GITHUB_REPOSITORY=owner/repo PIN_TOKEN=github_pat_test TOKEN_NAME=BUMP_PAT \
     UPSTREAM=up/stream TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+$' \
     CURRENT_COMMAND="grep -o 'v[0-9.]*' Dockerfile" \
-    UPDATE_COMMAND='sed -i.bak "s/$CURRENT/$LATEST/" Dockerfile && rm -f Dockerfile.bak' \
-    PIN_PATHS=Dockerfile BRANCH=pin-bump BASE_INPUT='' DEFAULT_BRANCH=main \
+    UPDATE_COMMAND="${UPDATE_COMMAND:-sed -i.bak \"s/\$CURRENT/\$LATEST/\" Dockerfile && rm -f Dockerfile.bak}" \
+    PIN_PATHS="${PIN_PATHS:-Dockerfile}" BRANCH=pin-bump BASE_INPUT='' DEFAULT_BRANCH=main \
     TITLE='chore(deps): bump pin to {latest}' BODY='' AUTO_MERGE=false \
     WORKING_DIRECTORY=. PIN_BUMP_RETRY_SLEEP=0 PAT_CHECK_RETRY_SLEEP=0 \
     bash "$here/pin-bump.sh")
@@ -60,4 +60,19 @@ printf 'ARG TAG=v1.10.0\n' >"$tmp/repo/Dockerfile"
 git -C "$tmp/repo" commit -qam current; git -C "$tmp/repo" push -q origin main
 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "current"; }
 grep -qx 'changed=false' "$tmp/out" || fail "current noop"
+# A paths entry naming a directory with a trailing slash
+# stages and allows the files under it, as post-release-bump
+# paths do.
+setup
+mkdir -p "$tmp/repo/sub"
+printf 'ARG TAG=v1.0.0\n' >"$tmp/repo/sub/Dockerfile"
+git -C "$tmp/repo" add -A; git -C "$tmp/repo" commit -qm sub
+git -C "$tmp/repo" push -q origin main
+# shellcheck disable=SC2016 # $CURRENT/$LATEST expand in the update command
+PIN_PATHS='sub/' \
+  UPDATE_COMMAND='sed -i.bak "s/$CURRENT/$LATEST/" sub/Dockerfile && rm -f sub/Dockerfile.bak' \
+  run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "trailing slash paths"; }
+grep -qx 'changed=true' "$tmp/out" || fail "trailing slash changed"
+grep -qx 'ARG TAG=v1.10.0' <<<"$(git -C "$tmp/remote.git" show pin-bump:sub/Dockerfile)" \
+  || fail "trailing slash pin updated"
 echo "pin-bump tests passed"
