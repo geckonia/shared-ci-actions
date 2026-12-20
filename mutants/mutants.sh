@@ -340,28 +340,27 @@ MUTANTS_SHARD=$shard_num; MUTANTS_SHARDS=$shards_num
 [ "$MUTANTS_SHARDS" -gt 0 ] || fail "shards is not a positive number"
 [ "$MUTANTS_SHARD" -lt "$MUTANTS_SHARDS" ] || fail "shard $MUTANTS_SHARD is outside 0-$((MUTANTS_SHARDS - 1))"
 
-# Budget caps: shard count, mutant count, and wall clock. A
-# scheduled full-workspace run names its caps in the workflow;
-# a run over a cap fails with that named.
-max_shards=${MUTANTS_MAX_SHARDS-32}
+# Budget caps: shard count, mutant count, and wall clock. The
+# defaults size a shard to finish inside the template's weekly
+# runner-minute budget; a larger run raises the caps explicitly
+# in the workflow. A run over a cap fails with that named, and
+# an empty cap is invalid, not uncapped: the default applies
+# only when the input is unset.
+max_shards=${MUTANTS_MAX_SHARDS-16}
 [[ $max_shards =~ ^[1-9][0-9]*$ ]] || fail "max-shards '$max_shards' is not a positive number"
 [ "${#max_shards}" -le 9 ] || fail "max-shards '$max_shards' is too large"
 if [ "$MUTANTS_SHARDS" -gt "$max_shards" ]; then
   emit_result budget-exceeded 1 0 0 0 0
   fail "shards $MUTANTS_SHARDS is over the max-shards cap $max_shards; the shard did not run"
 fi
-max_mutants=${MUTANTS_MAX_MUTANTS:-}
-if [ -n "$max_mutants" ]; then
-  [[ $max_mutants =~ ^[1-9][0-9]*$ ]] || fail "max-mutants '$max_mutants' is not a positive number"
-  [ "${#max_mutants}" -le 9 ] || fail "max-mutants '$max_mutants' is too large"
-fi
-budget_minutes=${MUTANTS_BUDGET_MINUTES:-}
-if [ -n "$budget_minutes" ]; then
-  [[ $budget_minutes =~ ^[1-9][0-9]*$ ]] || fail "budget-minutes '$budget_minutes' is not a positive number"
-  [ "${#budget_minutes}" -le 9 ] || fail "budget-minutes '$budget_minutes' is too large"
-  command -v timeout > /dev/null \
-    || fail "budget-minutes needs GNU timeout (coreutils); the shard did not run"
-fi
+max_mutants=${MUTANTS_MAX_MUTANTS-12}
+[[ $max_mutants =~ ^[1-9][0-9]*$ ]] || fail "max-mutants '$max_mutants' is not a positive number"
+[ "${#max_mutants}" -le 9 ] || fail "max-mutants '$max_mutants' is too large"
+budget_minutes=${MUTANTS_BUDGET_MINUTES-45}
+[[ $budget_minutes =~ ^[1-9][0-9]*$ ]] || fail "budget-minutes '$budget_minutes' is not a positive number"
+[ "${#budget_minutes}" -le 9 ] || fail "budget-minutes '$budget_minutes' is too large"
+command -v timeout > /dev/null \
+  || fail "budget-minutes needs GNU timeout (coreutils); the shard did not run"
 # Default only when unset: an empty cache boolean is invalid,
 # not true, matching the action cache step's exact true check.
 cache=${MUTANTS_CACHE-true}
@@ -705,7 +704,7 @@ if [ "$list_failed" -eq 1 ]; then
   fail "cargo-mutants --list failed; the shard did not run"
 fi
 
-if [ -n "$max_mutants" ] && [ "$shard_total" -gt "$max_mutants" ]; then
+if [ "$shard_total" -gt "$max_mutants" ]; then
   emit_result budget-exceeded 1 0 0 0 0
   fail "Shard holds $shard_total mutants, over the max-mutants cap $max_mutants; the shard did not run"
 fi
@@ -737,20 +736,15 @@ rc=0
 # root, and CARGO_MUTANTS_OUTPUT or a config output would move
 # the counts away from where this script reads them.
 elapsed=0
-if [ -n "$budget_minutes" ]; then
-  # TERM at the budget, KILL after a grace: a TERM-ignoring tool
-  # does not run past the budget without bound. Elapsed time
-  # tells timeout's own kill (124, or 137 after the grace) from
-  # a natural exit with the same code inside the budget.
-  start_epoch=$(date +%s)
-  timeout --signal=TERM --kill-after=10s "${budget_minutes}m" \
-    "$mutants_bin" mutants ${run_args[@]+"${run_args[@]}"} --output . \
-    --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"} || rc=$?
-  elapsed=$(( $(date +%s) - start_epoch ))
-else
+# TERM at the budget, KILL after a grace: a TERM-ignoring tool
+# does not run past the budget without bound. Elapsed time
+# tells timeout's own kill (124, or 137 after the grace) from
+# a natural exit with the same code inside the budget.
+start_epoch=$(date +%s)
+timeout --signal=TERM --kill-after=10s "${budget_minutes}m" \
   "$mutants_bin" mutants ${run_args[@]+"${run_args[@]}"} --output . \
-    --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"} || rc=$?
-fi
+  --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"} || rc=$?
+elapsed=$(( $(date +%s) - start_epoch ))
 caught=$(count caught)
 missed=$(count missed)
 timedout=$(count timeout)
@@ -770,7 +764,7 @@ elif [ "$rc" -eq 0 ] && [ "$missed" -gt 0 ]; then
   rc=2
 fi
 budget_exceeded=0
-if [ -n "$budget_minutes" ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } \
+if { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } \
     && [ "$elapsed" -ge $((budget_minutes * 60)) ]; then
   budget_exceeded=1
 fi

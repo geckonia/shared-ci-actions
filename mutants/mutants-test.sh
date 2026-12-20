@@ -76,9 +76,9 @@ run() {
     MUTANTS_FILES="${FILES-src/lib.rs}" \
     MUTANTS_ARGS="${ARGS---no-shuffle}" WORKING_DIRECTORY="${WD-.}" \
     MUTANTS_DIFF_BASE="${DIFF_BASE:-}" \
-    MUTANTS_MAX_SHARDS="${MAX_SHARDS-32}" \
-    MUTANTS_MAX_MUTANTS="${MAX_MUTANTS:-}" \
-    MUTANTS_BUDGET_MINUTES="${BUDGET:-}" \
+    MUTANTS_MAX_SHARDS="${MAX_SHARDS-16}" \
+    MUTANTS_MAX_MUTANTS="${MAX_MUTANTS-12}" \
+    MUTANTS_BUDGET_MINUTES="${BUDGET-45}" \
     MUTANTS_CACHE="${CACHE-true}" \
     MUTANTS_CACHE_SHARED_KEY="${CACHE_SHARED_KEY-rust}" \
     MUTANTS_CACHE_WORKSPACES="${CACHE_WORKSPACES-. -> target}" \
@@ -609,6 +609,66 @@ grep_q 'invalid cache input' "$tmp/log"
 [ ! -s "$tmp/cargo.log" ] || fail "empty cache reached the tool"
 reset_case; CACHE='' CACHE_SHARED_KEY=other expect_rc 1
 reset_case; MAX_SHARDS='' expect_rc 1
+# An empty cap is invalid, not uncapped: a larger run raises
+# the number explicitly.
+reset_case; MAX_MUTANTS='' expect_rc 1
+grep_q "max-mutants '' is not a positive number" "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "empty max-mutants reached the tool"
+reset_case; BUDGET='' expect_rc 1
+grep_q "budget-minutes '' is not a positive number" "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "empty budget-minutes reached the tool"
+# The default mutant cap refuses a shard over 12 before the
+# run, so a repin preserving a mega-run fails named instead
+# of spending.
+reset_case; LIST_SHARD_COUNT=13 expect_rc 1
+grep_q 'result=budget-exceeded' "$tmp/output.txt"
+grep_q 'Shard holds 13 mutants, over the max-mutants cap 12' "$tmp/summary.md"
+grep -q -- '--output' "$tmp/cargo.log" && fail "shard ran over the default mutant cap"
+# The default budget wraps the run: the stub timeout records
+# its argv and execs the shard command.
+reset_case
+cat >"$tmp/bin/timeout" <<'STUB'
+#!/usr/bin/env bash
+printf 'timeout %s\n' "$*" >>"$CARGO_LOG"
+shift 3
+exec "$@"
+STUB
+chmod +x "$tmp/bin/timeout"
+expect_rc 0
+grep_q 'timeout --signal=TERM --kill-after=10s 45m' "$tmp/cargo.log"
+grep_q 'result=caught' "$tmp/output.txt"
+# Unset cap inputs take the script defaults, matching the
+# action defaults: 17 shards over the 16 cap, and a shard
+# over the 12-mutant cap, both fail budget-exceeded.
+reset_case
+set +e
+(cd "$tmp" && PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" \
+  CARGO_HOME="$tmp/cargo-home" GITHUB_STEP_SUMMARY="$tmp/summary.md" \
+  GITHUB_OUTPUT="$tmp/output.txt" MUTANTS_VERSION=25.3.1 \
+  MUTANTS_SHARD=0 MUTANTS_SHARDS=17 MUTANTS_FILES=src/lib.rs \
+  MUTANTS_ARGS=--no-shuffle WORKING_DIRECTORY=. \
+  env -u MUTANTS_MAX_SHARDS -u MUTANTS_MAX_MUTANTS \
+    -u MUTANTS_BUDGET_MINUTES bash "$here/mutants.sh") \
+  >"$tmp/log" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || { cat "$tmp/log"; fail "unset max-shards exit $rc, want 1"; }
+grep_q 'over the max-shards cap 16' "$tmp/summary.md"
+reset_case
+set +e
+(cd "$tmp" && PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" \
+  CARGO_HOME="$tmp/cargo-home" GITHUB_STEP_SUMMARY="$tmp/summary.md" \
+  GITHUB_OUTPUT="$tmp/output.txt" MUTANTS_VERSION=25.3.1 \
+  MUTANTS_SHARD=1 MUTANTS_SHARDS=16 MUTANTS_FILES=src/lib.rs \
+  MUTANTS_ARGS=--no-shuffle WORKING_DIRECTORY=. \
+  LIST_SHARD_COUNT=13 \
+  env -u MUTANTS_MAX_SHARDS -u MUTANTS_MAX_MUTANTS \
+    -u MUTANTS_BUDGET_MINUTES bash "$here/mutants.sh") \
+  >"$tmp/log" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || { cat "$tmp/log"; fail "unset max-mutants exit $rc, want 1"; }
+grep_q 'over the max-mutants cap 12' "$tmp/summary.md"
 # A working directory named '-' is that directory, not OLDPWD.
 reset_case; WD='-' expect_rc 1
 mkdir -p "$tmp/-/src"

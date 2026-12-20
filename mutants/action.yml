@@ -54,24 +54,32 @@ inputs:
   max-shards:
     description: >-
       Shard-count cap. A shards value over the cap fails
-      before the run with result budget-exceeded.
+      before the run with result budget-exceeded. The
+      default bounds a scheduled run to the template's
+      weekly runner-minute budget; raise it explicitly,
+      with the budget renamed, for a larger run. Empty
+      fails validation: there is no uncapped setting.
     required: false
-    default: "32"
+    default: "16"
   max-mutants:
     description: >-
       Mutant-count cap per shard, read from the shard list
       count. A shard over the cap fails before the run
-      with result budget-exceeded. Empty sets no cap.
+      with result budget-exceeded. The default fits the
+      default budget-minutes at the measured per-mutant
+      cost of a large suite; raise both together for a
+      larger run. Empty fails validation.
     required: false
-    default: ""
+    default: "12"
   budget-minutes:
     description: >-
       Wall-clock budget for the shard run in minutes, needs
       GNU timeout (coreutils). A run over budget stops with
-      result budget-exceeded. Empty sets no budget; the job
-      timeout stays with the caller.
+      result budget-exceeded. The job timeout stays with
+      the caller, above this budget. Empty fails
+      validation.
     required: false
-    default: ""
+    default: "45"
   cache:
     description: >-
       Run Swatinem/rust-cache with the shared generation.
