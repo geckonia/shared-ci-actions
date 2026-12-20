@@ -30,34 +30,171 @@ PYEOF
 # a build argument emits its own marker the same way: the
 # image it resolves to cannot be checked. Only the ref counts;
 # a build argument in --platform names no image.
-# Join continuation lines so a split FROM still counts.
-# Comment lines are stripped first: one inside a continuation
-# does not end it. A non-backslash escape directive in the
-# leading directive block changes the continuation character,
-# so the FROM lines cannot be checked as written and it fails
-# closed naming the directive.
+# Only a plain Dockerfile form is checked. A form that cannot
+# be tokenized exactly fails closed naming the construct: a
+# byte order mark, whitespace other than space or tab where it
+# separates tokens, a blank or comment line inside a
+# continuation, an escaped backslash at the end of a line, a
+# FROM split across a continuation, a FROM line outside the
+# plain shape, and a non-backslash escape directive in the
+# leading directive block. An escape line after a blank line, a
+# plain comment, or an instruction is a plain comment, so the
+# backslash escape applies. Remaining continuations join, so a
+# FROM joined into another instruction is not a stage.
 joined=$(python3 - "$dockerfile" <<'PYEOF'
 import re
 import sys
 
-lines = open(sys.argv[1]).read().splitlines()
-for line in lines:
-    stripped = line.strip()
-    if not stripped:
-        continue
-    if not stripped.startswith("#"):
-        break
-    directive = re.match(r"#\s*escape\s*=\s*(\S*)", stripped, re.I)
-    if directive and directive.group(1) != "\\":
-        print(
-            f"::error::{sys.argv[1]} escape directive "
-            f"'{directive.group(1)}' is not supported; only the "
-            "backslash escape can be checked",
-            file=sys.stderr,
+path = sys.argv[1]
+
+
+def refuse(message):
+    print(f"::error::{path} {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+try:
+    with open(path, encoding="utf-8", newline="") as handle:
+        text = handle.read()
+except (OSError, UnicodeDecodeError):
+    refuse("is not readable UTF-8 text and cannot be checked")
+if "\ufeff" in text:
+    refuse("contains a byte order mark and cannot be checked exactly")
+lines = [
+    line[:-1] if line.endswith("\r") else line
+    for line in text.split("\n")
+]
+# Whitespace BuildKit splits words on, beyond space and tab.
+exotic = set(
+    "\v\f\x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
+    "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+
+
+def is_comment(line):
+    return line.lstrip(" \t").startswith("#")
+
+
+def is_blank(line):
+    return line.strip(" \t") == ""
+
+
+def first_token(line):
+    parts = re.split(r"[ \t]+", line.strip(" \t"), maxsplit=1)
+    return parts[0].lower() if parts and parts[0] else ""
+
+
+for number, line in enumerate(lines, 1):
+    if "\r" in line:
+        refuse(
+            f"line {number} contains a carriage return outside "
+            "a CRLF line ending and cannot be checked exactly"
         )
-        raise SystemExit(1)
-kept = [line for line in lines if not line.lstrip().startswith("#")]
-print(re.sub(r"\\[ \t]*\n", " ", "\n".join(kept)))
+    stripped = line.lstrip(" \t")
+    if stripped and stripped[0] in exotic:
+        refuse(
+            f"line {number} starts with whitespace other than "
+            "space or tab and cannot be checked exactly"
+        )
+    if (
+        stripped[:4].lower() == "from"
+        and (
+            len(stripped) == 4
+            or stripped[4] in " \t"
+            or stripped[4] in exotic
+        )
+        and any(char in exotic for char in line)
+    ):
+        refuse(
+            f"line {number} is a FROM line containing whitespace "
+            "other than space or tab and cannot be checked exactly"
+        )
+
+# Parser directives count only in the leading block of exact
+# directive lines. A malformed known directive in that block,
+# or one separated by whitespace other than space or tab, is
+# ambiguous and refused; anything else ends the block.
+directive = re.compile(
+    r"[ \t]*#[ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*=[ \t]*(\S+)[ \t]*"
+)
+for line in lines:
+    match = directive.fullmatch(line)
+    if match:
+        if match.group(1).lower() == "escape" and match.group(2) != "\\":
+            refuse(
+                f"escape directive '{match.group(2)}' is not "
+                "supported; only the backslash escape can be checked"
+            )
+        continue
+    known = re.match(
+        r"[ \t]*#[ \t]*(syntax|check|escape)[ \t]*=", line, re.I
+    )
+    if known:
+        refuse(
+            f"{known.group(1).lower()} directive is not in the "
+            "plain '# directive=value' form and cannot be "
+            "checked exactly"
+        )
+    loose = re.match(r"[ \t]*#[^A-Za-z]*[A-Za-z][A-Za-z0-9_-]*[^=]*=", line)
+    if loose and any(char in exotic for char in loose.group(0)):
+        refuse(
+            "a leading directive line contains whitespace other "
+            "than space or tab and cannot be checked exactly"
+        )
+    break
+
+for number, line in enumerate(lines, 1):
+    if is_comment(line) or is_blank(line):
+        continue
+    body = line.rstrip(" \t")
+    backslashes = len(body) - len(body.rstrip("\\"))
+    if backslashes >= 2:
+        refuse(
+            f"line {number} ends with an escaped backslash and "
+            "cannot be checked exactly"
+        )
+    if backslashes != 1:
+        continue
+    if number >= len(lines) or (
+        number == len(lines) - 1 and text.endswith("\n")
+    ):
+        refuse(
+            f"line {number} ends with a continuation at the end "
+            "of the file and cannot be checked exactly"
+        )
+    following = lines[number]
+    if is_blank(following):
+        refuse(
+            f"line {number + 1} is a blank line inside a "
+            "continuation and cannot be checked exactly"
+        )
+    if is_comment(following):
+        refuse(
+            f"line {number + 1} is a comment line inside a "
+            "continuation and cannot be checked exactly"
+        )
+    if first_token(line) == "from":
+        refuse(
+            f"line {number} splits a FROM instruction across a "
+            "continuation and cannot be checked exactly"
+        )
+
+kept = [line for line in lines if not is_comment(line)]
+joined = re.sub(r"\\[ \t]*\n", " ", "\n".join(kept))
+from_shape = re.compile(
+    r"[ \t]*from[ \t]+(?:--platform=\S+[ \t]+)?(?![-])\S+"
+    r"(?:[ \t]+as[ \t]+\S+)?[ \t]*",
+    re.I,
+)
+for line in joined.split("\n"):
+    if first_token(line) == "from" and not from_shape.fullmatch(line):
+        refuse(
+            f"FROM line '{line.strip()}' is not in the plain "
+            "'FROM [--platform=<value>] <ref> [AS <stage>]' form "
+            "and cannot be checked exactly"
+        )
+print(joined)
 PYEOF
 ) || exit 1
 tags=$(printf '%s\n' "$joined" | awk -v image="$image" '

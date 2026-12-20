@@ -718,10 +718,17 @@ compares by its version part. An untagged or digest-only
 `FROM` naming the image fails: it names no comparable tag. A
 `FROM` ref containing a build argument fails naming the ref:
 the image it resolves to cannot be checked. A build argument
-in `--platform` names no image and stays allowed. A comment
-line inside a continuation does not hide the split `FROM`,
-and a non-backslash `escape` directive fails naming it: only
-the backslash escape can be checked.
+in `--platform` names no image and stays allowed. Only a
+plain Dockerfile form is checked. A byte order mark,
+whitespace other than space or tab where it separates tokens,
+a blank or comment line inside a continuation, an escaped
+backslash at the end of a line, a `FROM` split across a
+continuation, a `FROM` line outside the plain
+`FROM [--platform=<value>] <ref> [AS <stage>]` shape, and a
+non-backslash `escape` directive in the leading directive
+block fail naming the construct. An `escape` line after a
+blank line, a plain comment, or an instruction is a plain
+comment, so the backslash escape applies.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/toolchain-drift@<full-commit-sha> # v2.0.0

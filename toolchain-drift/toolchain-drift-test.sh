@@ -51,16 +51,79 @@ grep -qF '${RUST_IMAGE}' "$tmp/log" \
 printf 'FROM --platform=$BUILDPLATFORM rust:1.96.1 AS build\nFROM --platform=${BUILDPLATFORM} debian:bookworm AS runtime\n' \
   >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "ARG platform"; }
-# A comment line inside a continuation does not end it: the
-# split FROM still counts, matching or drifting, beside a
-# matching stage too.
+# Only a plain Dockerfile form is checked. A blank or comment
+# line inside a continuation, matching or drifting, beside a
+# matching stage too, fails closed naming the construct: the
+# split FROM behind it cannot be tokenized exactly.
 printf 'FROM rust:1.96.1 AS build\nFROM \\\n# comment\nrust:1.95.0 AS runtime\n' \
   >"$tmp/Dockerfile"
-run >"$tmp/log" 2>&1 && fail "drift behind a continuation comment accepted"
-grep -q 'tag 1.95.0 drifts' "$tmp/log" \
-  || fail "drift behind a continuation comment unnamed"
+run >"$tmp/log" 2>&1 && fail "comment inside a continuation accepted"
+grep -q 'comment line inside a continuation' "$tmp/log" \
+  || fail "comment inside a continuation unnamed"
 printf 'FROM \\\n  # comment\n  rust:1.96.1 AS build\n' >"$tmp/Dockerfile"
-run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "matching split FROM"; }
+run >"$tmp/log" 2>&1 && fail "matching comment inside a continuation accepted"
+grep -q 'comment line inside a continuation' "$tmp/log" \
+  || fail "matching comment inside a continuation unnamed"
+for blank in '' '   '; do
+  printf 'FROM rust:1.96.1 AS build\nFROM \\\n%s\nrust:1.95.0 AS runtime\n' \
+    "$blank" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "blank line inside a continuation accepted"
+  grep -q 'blank line inside a continuation' "$tmp/log" \
+    || fail "blank line inside a continuation unnamed"
+done
+printf 'FROM rust:1.96.1 AS build\nRUN echo \\\n\n  hi\n' >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "blank line inside a RUN continuation accepted"
+grep -q 'blank line inside a continuation' "$tmp/log" \
+  || fail "blank line inside a RUN continuation unnamed"
+# A FROM split across a continuation fails the same way,
+# matching or drifting.
+printf 'FROM \\\n  rust:1.96.1 AS build\n' >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "split FROM accepted"
+grep -q 'splits a FROM instruction' "$tmp/log" \
+  || fail "split FROM unnamed"
+printf 'FROM rust:1.96.1 \\\n  AS build\n' >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "FROM split before AS accepted"
+grep -q 'splits a FROM instruction' "$tmp/log" \
+  || fail "FROM split before AS unnamed"
+# An escaped backslash at the end of a line does not join the
+# next instruction; the form is refused instead of joining it.
+printf 'FROM rust:1.96.1 AS build\nRUN echo \\\\\nFROM rust:1.95.0 AS runtime\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "escaped backslash accepted"
+grep -q 'escaped backslash' "$tmp/log" \
+  || fail "escaped backslash unnamed"
+# A byte order mark, a carriage return outside CRLF, and
+# whitespace other than space or tab around a FROM are refused
+# naming the construct, beside a matching stage too.
+# shellcheck disable=SC2016 # the escape form is literal Dockerfile text
+printf '\357\273\277# escape=`\nFROM rust:1.96.1 AS build\nFROM `\nrust:1.95.0 AS runtime\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "byte order mark accepted"
+grep -q 'byte order mark' "$tmp/log" || fail "byte order mark unnamed"
+printf 'FROM rust:1.96.1 AS build\n\rFROM rust:1.95.0 AS runtime\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "lone carriage return accepted"
+grep -q 'carriage return' "$tmp/log" || fail "carriage return unnamed"
+for form in '\302\240FROM rust:1.95.0 AS runtime' \
+    'FROM\013rust:1.95.0 AS runtime' \
+    'FROM\014rust:1.95.0 AS runtime' \
+    'FROM\302\240rust:1.95.0 AS runtime' \
+    'FROM rust:1.95.0\302\240AS runtime'; do
+  printf 'FROM rust:1.96.1 AS build\n%b\n' "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "exotic whitespace accepted: $form"
+  grep -q 'whitespace other than space or tab' "$tmp/log" \
+    || fail "exotic whitespace unnamed: $form"
+done
+# A FROM line outside the plain shape is refused naming it.
+for form in 'FROM --platform=linux/amd64 --other=x rust:1.95.0' \
+    'FROM --platform=linux/amd64' \
+    'FROM rust:1.96.1 extra' \
+    'FROM rust:1.96.1 AS'; do
+  printf 'FROM rust:1.96.1 AS build\n%s\n' "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "non-plain FROM accepted: $form"
+  grep -q 'not in the plain' "$tmp/log" \
+    || fail "non-plain FROM unnamed: $form"
+done
 # A non-backslash escape directive changes the continuation
 # character, so the FROM lines cannot be checked as written:
 # it fails closed naming the directive, beside a matching
@@ -73,4 +136,32 @@ grep -qF "escape directive '\`'" "$tmp/log" \
   || fail "escape directive unnamed"
 printf '# escape=\\\nFROM rust:1.96.1 AS build\n' >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "backslash escape directive"; }
+# The leading directive block runs through other exact
+# directives; a malformed escape directive in it is refused.
+# shellcheck disable=SC2016 # the escape form is literal Dockerfile text
+printf '# syntax=docker/dockerfile:1\n# escape=`\nFROM rust:1.96.1 AS build\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "escape after syntax directive accepted"
+grep -qF "escape directive '\`'" "$tmp/log" \
+  || fail "escape after syntax directive unnamed"
+printf '# escape=\nFROM rust:1.96.1 AS build\n' >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "empty escape directive accepted"
+grep -q 'escape directive is not in the plain' "$tmp/log" \
+  || fail "empty escape directive unnamed"
+# An escape line after a plain comment, a blank line, or an
+# instruction is a plain comment: the backslash escape applies
+# and a matching FROM still passes.
+# shellcheck disable=SC2016 # the escape forms are literal Dockerfile text
+for prefix in '# hello' '' 'FROM debian:bookworm'; do
+  printf '%s\n# escape=`\nFROM rust:1.96.1 AS build\n' "$prefix" \
+    >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 \
+    || { cat "$tmp/log"; fail "escape comment after: $prefix"; }
+done
+# A plain Dockerfile still passes: a syntax directive, blank
+# and comment lines, a tab-separated CRLF FROM, non-ASCII label
+# text, and a RUN continuation.
+printf '# syntax=docker/dockerfile:1\n\n# comment\nFROM\trust:1.96.1 AS build\r\nLABEL name="Tom\303\241s" description="a\302\240b"\nRUN echo \\\n  hi\nFROM debian:bookworm\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "plain Dockerfile"; }
 echo "toolchain-drift tests passed"
