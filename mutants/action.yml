@@ -57,8 +57,10 @@ inputs:
       before the run with result budget-exceeded. The
       default caps the matrix a caller can name; the
       weekly spend bound comes from the template's
-      8-shard matrix and job timeouts, not this cap
-      alone. Raise it explicitly, with the budget
+      8-shard matrix at max-parallel 2 and its job
+      timeouts, not this cap alone. The parallel cap is
+      the caller's: an uncapped matrix takes every
+      hosted runner in the organisation. Raise it explicitly, with the budget
       renamed, for a larger run. Empty fails validation:
       there is no uncapped setting.
     required: false

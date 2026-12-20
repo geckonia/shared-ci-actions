@@ -21,6 +21,36 @@
 # manual workflow_dispatch run spends outside the weekly
 # figure at the same caps.
 #
+# Concurrency is capped separately from spend: the
+# organisation has 20 hosted runners in total, and an
+# uncapped matrix takes all of them and starves
+# pull-request CI for hours. max-parallel 2 holds a
+# scheduled run to a tenth of the organisation; the eight
+# shards run as four waves, so the wall clock is up to
+# about four hours at the job timeout while 18 runners
+# stay free. Raising max-parallel, the shard count, or a
+# cap is raising the budget: rename it above and in the
+# README together. One repository runs on one night, so
+# scheduled runs never stack across the organisation;
+# the stagger (UTC, cron day 1 is Monday) is:
+#   rpmcrab        "17 2 * * 1"
+#   bugwarden      "23 2 * * 2"
+#   freshcrab      "29 2 * * 3"
+#   geectl         "37 2 * * 4"
+#   buildcrab      "43 2 * * 5"
+#   ruprogress-mcp "53 2 * * 6"
+# Sunday stays free for a manual re-run. A new repository
+# takes a free night or shares one only with the combined
+# max-parallel still at most 2. The scope is a rotating
+# slice sized to the 96-mutant weekly budget, not the
+# whole workspace: rotate the files list as slices go
+# green, and use the diff-scoped pull-request variant
+# below for the change in hand. An exhaustive
+# whole-workspace run over thousands of mutants does not
+# fit hosted runners at this concurrency at all; it is a
+# local or self-hosted spend, never a scheduled matrix
+# widened until it fits.
+#
 # setup-rust and mutants ship in the same v3.0.0 release
 # (setup-rust is #13); copy this template from that
 # release, not from an earlier one. setup-rust owns the cargo
@@ -30,7 +60,11 @@
 # only and tag refs neither restore nor save.
 # Without setup-rust, install a toolchain another way and
 # drop cache false; the mutants cache default then applies,
-# with the same main-only saves.
+# with the same main-only saves. Either way there is one
+# shared cache generation per repository, never one entry
+# per shard: the per-repository cache pool is 10 GB and
+# already at that limit in most repositories, so per-shard
+# saves only evict the entries pull-request CI restores.
 #
 # Each shard uploads its outcome counts as an artifact. The
 # report job runs on scheduled runs only, with issues: write,
@@ -61,7 +95,9 @@
 name: mutants
 on:
   schedule:
-    - cron: "17 3 * * 1"
+    # Replace with this repository's night from the stagger
+    # table in the header; the value shown is rpmcrab's.
+    - cron: "17 2 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -79,6 +115,8 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
+      # Two of the organisation's 20 runners; see header.
+      max-parallel: 2
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
@@ -93,7 +131,7 @@ jobs:
         with:
           shard: ${{ matrix.shard }}
           shards: "8"
-          max-shards: "16"
+          max-shards: "8"
           max-mutants: "12"
           budget-minutes: "45"
           cache: "false"

@@ -845,11 +845,31 @@ validation -- there is no uncapped setting, so a larger
 run raises the caps explicitly and names its budget. The
 calling workflow keeps schedule, matrix and timeout;
 `templates/mutants.yml` is the scheduled shape: 8 shards
-at a 60-minute job timeout plus a report job at up to 10
-minutes, a named 490 runner-minutes a week (manual runs
-spend outside that figure), scope sized to the budget,
-and 7-day artifact retention for the counts and the
-per-mutant logs. It pairs mutants with
+at `max-parallel: 2` and a 60-minute job timeout plus a
+report job at up to 10 minutes, a named 490
+runner-minutes a week (manual runs spend outside that
+figure), scope sized to the budget, and 7-day artifact
+retention for the counts and the per-mutant logs. The
+parallel cap is separate from the spend cap: the
+organisation has 20 hosted runners in total, so an
+uncapped matrix starves pull-request CI however small
+each shard is; two parallel shards hold a scheduled run
+to a tenth of the organisation, as four waves over up to
+about four hours. Scheduled runs stagger one repository
+per night (UTC): rpmcrab Monday 02:17, bugwarden Tuesday
+02:23, freshcrab Wednesday 02:29, geectl Thursday 02:37,
+buildcrab Friday 02:43, ruprogress-mcp Saturday 02:53,
+Sunday free for a manual re-run, so scheduled mutants
+never stack across repositories. The scheduled scope is
+a rotating slice of at most 8 x 12 mutants, rotated as
+slices go green; an exhaustive whole-workspace run over
+thousands of mutants does not fit hosted runners at this
+concurrency and belongs on local or self-hosted capacity,
+never in a widened scheduled matrix. There is one shared
+cache generation per repository and no per-shard cache
+entry: the 10 GB per-repository cache pool is already at
+its limit in most repositories, and per-shard saves only
+evict entries pull-request CI restores. It pairs mutants with
 `setup-rust` from the same v3.0.0 release (#13): setup-rust
 owns the cargo cache, so the template sets `cache: "false"`.
 Cache saves happen on main only, in setup-rust by its
