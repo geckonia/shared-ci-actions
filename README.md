@@ -1094,7 +1094,7 @@ pull request behind a gate job carrying the required check
 name, the actions scan runs on every event so code scanning
 still reports its CodeQL check, and push and weekly runs scan
 both languages. Its concurrency cancels superseded pull
-request runs only; push and scheduled runs never cancel.
+request and main-push runs; scheduled and tag runs never cancel.
 Adoption keeps the repository query suite and schedule and
 sets each gate job name to the exact required context.
 
