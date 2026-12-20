@@ -260,57 +260,135 @@ for template in rust-ci.yml docker.yml codeql.yml; do
 done
 
 # The codeql template gates only the rust scan, only on a
-# documentation-only pull request: the scan condition is the
-# exact fail-closed form (a non-pull-request event, or any
+# documentation-only pull request. Job wiring is asserted per
+# job like the rust and docker templates: the changes job
+# classifies pull requests only and publishes the filter code
+# output from a full-history checkout, the scan condition is
+# the exact fail-closed form (a non-pull-request event, or any
 # classification other than an explicit code=false, scans; the
 # status function is !cancelled(), so a cancelled superseded
-# run does not start the scan), the
-# actions scan has no condition, and each gate job carries one
-# required check name over its own scan result.
-block=$(job_block scan-rust "$here/codeql.yml")
-[ -n "$block" ] || fail "codeql template has no scan-rust job"
-grep -qxF "      !cancelled() && (github.event_name != 'pull_request' ||" \
-  <<< "$block" || fail "codeql scan-rust condition event side"
-grep -qxF "      needs.changes.outputs.code != 'false')" \
-  <<< "$block" || fail "codeql scan-rust condition code side"
-grep -qx '    needs: changes' <<< "$block" \
-  || fail "codeql scan-rust does not need changes"
-block=$(job_block scan-actions "$here/codeql.yml")
-[ -n "$block" ] || fail "codeql template has no scan-actions job"
-if grep -qE '^    (if|needs):' <<< "$block"; then
-  fail "codeql scan-actions is gated"
-fi
+# run does not start the scan), the actions scan has no
+# condition, and each scan carries its language, build mode,
+# query suite, and the security-events write permission the
+# upload needs.
+# shellcheck disable=SC2016
+assert_job_lines changes codeql.yml \
+  "    if: github.event_name == 'pull_request'" \
+  '    runs-on: ubuntu-latest' \
+  '    timeout-minutes: 5' \
+  '    outputs:' \
+  '      code: ${{ steps.filter.outputs.code }}' \
+  '          persist-credentials: false' \
+  '          fetch-depth: 0' \
+  '      - id: filter'
+assert_no_job_line changes codeql.yml '^    needs:'
+assert_no_job_line changes codeql.yml '^    permissions:'
+assert_job_lines scan-rust codeql.yml \
+  '    name: CodeQL scan (rust, none)' \
+  '    needs: changes' \
+  '    if: >-' \
+  "      !cancelled() && (github.event_name != 'pull_request' ||" \
+  "      needs.changes.outputs.code != 'false')" \
+  '    runs-on: ubuntu-latest' \
+  '    timeout-minutes: 30' \
+  '    permissions:' \
+  '      security-events: write' \
+  '      contents: read' \
+  '          persist-credentials: false' \
+  '          language: rust' \
+  '          build-mode: none' \
+  '          queries: security-and-quality'
+assert_job_lines scan-actions codeql.yml \
+  '    name: CodeQL scan (actions, none)' \
+  '    runs-on: ubuntu-latest' \
+  '    timeout-minutes: 30' \
+  '    permissions:' \
+  '      security-events: write' \
+  '      contents: read' \
+  '          persist-credentials: false' \
+  '          language: actions' \
+  '          build-mode: none' \
+  '          queries: security-and-quality'
+assert_no_job_line scan-actions codeql.yml '^    if:'
+assert_no_job_line scan-actions codeql.yml '^    needs:'
+# The scan inputs sit on the codeql step itself and the
+# classification inputs on their own steps, not on another
+# step of the job.
+block=$(step_block changes 'actions/checkout@' "$here/codeql.yml")
+[ -n "$block" ] || fail "codeql template changes has no checkout step"
+for line in \
+    '          persist-credentials: false' \
+    '          fetch-depth: 0'; do
+  grep -qxF "$line" <<< "$block" \
+    || fail "codeql template changes checkout step does not wire: $line"
+done
+block=$(step_block changes 'shared-ci-actions/paths-filter@' \
+  "$here/codeql.yml")
+[ -n "$block" ] || fail "codeql template changes has no paths-filter step"
+grep -qxF '      - id: filter' <<< "$block" \
+  || fail "codeql template paths-filter step does not carry the filter id"
+for job in scan-rust scan-actions; do
+  block=$(step_block "$job" 'shared-ci-actions/codeql@' \
+    "$here/codeql.yml")
+  [ -n "$block" ] || fail "codeql template $job has no codeql step"
+  for line in \
+      '          build-mode: none' \
+      '          queries: security-and-quality'; do
+    grep -qxF "$line" <<< "$block" \
+      || fail "codeql template $job codeql step does not wire: $line"
+  done
+done
+block=$(step_block scan-rust 'shared-ci-actions/codeql@' \
+  "$here/codeql.yml")
+grep -qxF '          language: rust' <<< "$block" \
+  || fail "codeql template scan-rust codeql step does not wire language"
+block=$(step_block scan-actions 'shared-ci-actions/codeql@' \
+  "$here/codeql.yml")
+grep -qxF '          language: actions' <<< "$block" \
+  || fail "codeql template scan-actions codeql step does not wire language"
+# Each gate job carries one required check name over its own
+# scan result and checks out nothing.
 gate_check() {
-  block=$(job_block "$1" "$here/codeql.yml")
-  [ -n "$block" ] || fail "codeql template has no $1 job"
-  grep -qxF "    name: $2" <<< "$block" \
-    || fail "codeql $1 name is not the required context"
-  grep -qx "    needs: $3" <<< "$block" \
-    || fail "codeql $1 does not need $3"
-  grep -qxF '    if: always()' <<< "$block" \
-    || fail "codeql $1 is not always-run"
-  grep -qxF "          results: \${{ needs.$3.result }}" <<< "$block" \
-    || fail "codeql $1 does not gate on $3 result"
+  assert_job_lines "$1" codeql.yml \
+    "    name: $2" \
+    "    needs: $3" \
+    '    if: always()' \
+    '    runs-on: ubuntu-latest' \
+    '    timeout-minutes: 5' \
+    "          results: \${{ needs.$3.result }}"
+  assert_no_job_line "$1" codeql.yml 'actions/checkout@'
+  assert_no_job_line "$1" codeql.yml '^    permissions:'
 }
 gate_check gate-rust 'Analyze (rust, none)' scan-rust
 gate_check gate-actions 'Analyze (actions, none)' scan-actions
-# Push to main and the weekly schedule stay: dropping either
-# trigger to save minutes fails here. The pull request trigger
-# carries no branch or path filter.
-grep -qx '  pull_request:' "$here/codeql.yml" \
-  || fail "codeql template pull request trigger"
-grep -qx '    branches: \[main\]' "$here/codeql.yml" \
-  || fail "codeql template push trigger"
-grep -qx '  schedule:' "$here/codeql.yml" \
-  || fail "codeql template schedule trigger"
-grep -qE '^    - cron: ' "$here/codeql.yml" \
-  || fail "codeql template weekly cron"
-# Cancellation is pull-request-only and push/scheduled runs get
-# a per-run group, so they never cancel or queue behind a run.
-grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" \
-  "$here/codeql.yml" || fail "codeql template cancel condition"
+# Triggers, permissions, and concurrency carry the documented
+# shape: push to main and the weekly schedule stay, the pull
+# request trigger carries no branch or path filter, the
+# top-level permission is contents read, cancellation is
+# pull-request-only, and push/scheduled runs get a per-run
+# group so they never cancel or queue behind a run.
+for line in \
+    'name: CodeQL' \
+    'on:' \
+    '  pull_request:' \
+    '  push:' \
+    '    branches: [main]' \
+    '  schedule:' \
+    '    - cron: "0 5 * * 1"' \
+    'permissions:' \
+    '  contents: read' \
+    'concurrency:' \
+    '  group: >-'; do
+  grep -qxF "$line" "$here/codeql.yml" \
+    || fail "codeql template does not wire: $line"
+done
+# shellcheck disable=SC2016
+grep -qxF '    ${{ github.workflow }}-${{ github.ref }}-${{' \
+  "$here/codeql.yml" || fail "codeql template concurrency group"
 grep -qxF "    github.event_name == 'pull_request' && 'pr' || github.run_id }}" \
   "$here/codeql.yml" || fail "codeql template concurrency group"
+grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" \
+  "$here/codeql.yml" || fail "codeql template cancel condition"
 # The query suite is named on both scans and results upload:
 # a downgraded suite or a suppressed upload fails here.
 test "$(grep -c '          queries: security-and-quality' \
