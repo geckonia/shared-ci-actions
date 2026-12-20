@@ -47,6 +47,10 @@ block=$(job_block docker "$here/docker.yml")
 [ -n "$block" ] || fail "docker template has no docker job"
 grep -qx '          cache-scope: tool' <<< "$block" \
   || fail "docker template job does not set its cache scope"
+grep -qx '          load: "true"' <<< "$block" \
+  || fail "docker template job does not load the image for smoke steps"
+grep -qF "cache-write: \${{ github.event_name != 'pull_request' }}" <<< "$block" \
+  || fail "docker template job writes the cache from pull requests"
 # Neither template filters its trigger by path: the rust
 # template gates heavy jobs on the paths-filter output, and
 # a source change that breaks the image build builds on the
