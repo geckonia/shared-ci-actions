@@ -84,7 +84,7 @@ run() {
     MUTANTS_CACHE_WORKSPACES="${CACHE_WORKSPACES-. -> target}" \
     MUTANTS_VALIDATE_ONLY="${VALIDATE_ONLY:-}" \
     TMPDIR="${TMPDIR_OVERRIDE:-/tmp}" \
-    LIST_SHARD_COUNT="${LIST_SHARD_COUNT:-1}" \
+    LIST_SHARD_COUNT="${LIST_SHARD_COUNT:-3}" \
     LIST_SHARD_RC="${LIST_SHARD_RC:-0}" \
     STUB_TIMEOUT_RC="${STUB_TIMEOUT_RC:-124}" \
     STUB_VERSION="${STUB_VERSION:-25.3.1}" LIST_RC="${LIST_RC:-0}" \
@@ -116,7 +116,7 @@ grep_q() { grep -qF -- "$1" "$2" || { cat "$2"; fail "missing '$1' in $2"; }; }
 reset_case; expect_rc 0
 grep -qx 'mutants --list --file=src/lib.rs' "$tmp/cargo.log" || fail "list run"
 grep -qx 'mutants --list --shard 1/16 --file=src/lib.rs' "$tmp/cargo.log" || fail "shard list run"
-grep_q 'shard mutants: 1' "$tmp/summary.md"
+grep_q 'shard mutants: 3' "$tmp/summary.md"
 grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs' "$tmp/cargo.log" || fail "shard run"
 grep_q '| src/lib.rs | 3 |' "$tmp/summary.md"
 grep_q '| total | 3 |' "$tmp/summary.md"
@@ -131,7 +131,7 @@ grep_q 'timeout=0' "$tmp/output.txt"
 grep_q 'unviable=1' "$tmp/output.txt"
 
 # Survivors: exit 2 preserved, named in summary and outputs.
-reset_case; MUTANTS_RC=2 MISSED=2 expect_rc 2
+reset_case; MUTANTS_RC=2 MISSED=2 LIST_SHARD_COUNT=5 expect_rc 2
 grep_q '2 survived: behaviour pinned by no test.' "$tmp/summary.md"
 [ "$(grep -c '^result=' "$tmp/output.txt")" -eq 1 ] \
   || fail "exit trap repeated an emitted result"
@@ -143,7 +143,7 @@ grep_q 'missed=2' "$tmp/output.txt"
 grep -q 'timed out' "$tmp/summary.md" && fail "survivor run claims timeouts"
 
 # Timeouts: exit 3 preserved, distinct from survivors.
-reset_case; MUTANTS_RC=3 TIMEDOUT=1 expect_rc 3
+reset_case; MUTANTS_RC=3 TIMEDOUT=1 LIST_SHARD_COUNT=4 expect_rc 3
 grep_q '1 timed out: neither caught nor survivors.' "$tmp/summary.md"
 grep_q '### timeout' "$tmp/summary.md"
 grep_q 'result=timeouts' "$tmp/output.txt"
@@ -153,7 +153,7 @@ grep -q 'survived' "$tmp/summary.md" && fail "timeout run claims survivors"
 
 # Both: cargo reports the timeout ahead (exit 3); the summary and
 # result must still name the survivor behind it.
-reset_case; MUTANTS_RC=3 MISSED=1 TIMEDOUT=1 expect_rc 3
+reset_case; MUTANTS_RC=3 MISSED=1 TIMEDOUT=1 LIST_SHARD_COUNT=5 expect_rc 3
 grep_q '1 survived' "$tmp/summary.md"
 grep_q '1 timed out' "$tmp/summary.md"
 grep_q 'result=survivors-and-timeouts' "$tmp/output.txt"
@@ -171,10 +171,10 @@ grep_q 'exit-code=5' "$tmp/output.txt"
 
 # Counts contradicting a zero exit raise it: a survivor or timeout
 # in the counts never leaves a green shard.
-reset_case; MUTANTS_RC=0 MISSED=1 expect_rc 2
+reset_case; MUTANTS_RC=0 MISSED=1 LIST_SHARD_COUNT=4 expect_rc 2
 grep_q 'result=survivors' "$tmp/output.txt"
 grep_q 'exit-code=2' "$tmp/output.txt"
-reset_case; MUTANTS_RC=0 MISSED=1 TIMEDOUT=1 expect_rc 3
+reset_case; MUTANTS_RC=0 MISSED=1 TIMEDOUT=1 LIST_SHARD_COUNT=5 expect_rc 3
 grep_q 'result=survivors-and-timeouts' "$tmp/output.txt"
 
 # Whole workspace: total list count, no --file anywhere.
@@ -474,7 +474,7 @@ grep -qx 'mutants --list -pfoo --file=src/lib.rs' "$tmp/cargo.log" \
 for bad in '--shard 0/2' '--file=src/other.rs' '-f src/other.rs' \
     '--output elsewhere' '-o elsewhere' '--list' '--list-files' \
     '--dir elsewhere' '-d elsewhere' '--iterate' '--check' \
-    '-vfsrc/other.rs' '-Voelsewhere' '-vh' '--bogus' '-Z' \
+    '-vfsrc/other.rs' '-Voelsewhere' '-vh' '-V' '-vV' '--bogus' '-Z' \
     '-- --test-threads=1' 'positional' '--exclude-re' \
     '--sharding round-robin' '--sharding=round-robin' \
     '--cargo-test-arg --locked'; do
@@ -496,19 +496,19 @@ grep_q 'missed=0' "$tmp/output.txt"
 grep -q 'stale survivor' "$tmp/summary.md" && fail "stale counts leaked"
 
 # An unterminated final line still counts.
-reset_case; MUTANTS_RC=2 MISSED=1 MISSED_UNTERMINATED=1 expect_rc 2
+reset_case; MUTANTS_RC=2 MISSED=1 MISSED_UNTERMINATED=1 LIST_SHARD_COUNT=4 expect_rc 2
 grep_q 'missed=1' "$tmp/output.txt"
 grep_q 'missed mutant unterminated' "$tmp/summary.md"
 
 # No summary/output environment: still runs, exit preserved.
-reset_case; SUMMARY='' OUTPUT='' MUTANTS_RC=2 MISSED=1 expect_rc 2
+reset_case; SUMMARY='' OUTPUT='' MUTANTS_RC=2 MISSED=1 LIST_SHARD_COUNT=4 expect_rc 2
 
 # Unwritable summary never masks the mutant exit; on a clean run it
 # fails the step instead of passing silently.
-reset_case; SUMMARY="$tmp/no-such-dir/summary.md" MUTANTS_RC=2 MISSED=1 expect_rc 2
+reset_case; SUMMARY="$tmp/no-such-dir/summary.md" MUTANTS_RC=2 MISSED=1 LIST_SHARD_COUNT=4 expect_rc 2
 reset_case; SUMMARY="$tmp/no-such-dir/summary.md" expect_rc 1
 reset_case; OUTPUT=/dev/full expect_rc 1
-reset_case; OUTPUT=/dev/full MUTANTS_RC=2 MISSED=1 expect_rc 2
+reset_case; OUTPUT=/dev/full MUTANTS_RC=2 MISSED=1 LIST_SHARD_COUNT=4 expect_rc 2
 
 reset_case; STUB_VERSION=25.3.10 expect_rc 1
 grep_q 'result=tool-failed' "$tmp/output.txt"
@@ -554,19 +554,32 @@ grep_q 'missed=1' "$tmp/output.txt"
 grep_q '1 survived' "$tmp/summary.md"
 
 # Zero tested is not all caught.
-reset_case; CAUGHT=0 UNVIABLE=0 expect_rc 0
+reset_case; CAUGHT=0 UNVIABLE=0 LIST_SHARD_COUNT=0 expect_rc 0
 grep_q 'No mutant was tested in this shard.' "$tmp/summary.md"
 grep -q 'was caught' "$tmp/summary.md" && fail "empty shard claims caught"
-reset_case; CAUGHT=0 UNVIABLE=2 expect_rc 0
+reset_case; CAUGHT=0 UNVIABLE=2 LIST_SHARD_COUNT=2 expect_rc 0
 grep_q 'No mutant was tested in this shard: 2 unviable.' "$tmp/summary.md"
 grep -q 'was caught' "$tmp/summary.md" && fail "all-unviable shard claims caught"
 reset_case; CAUGHT=3 UNVIABLE=0 expect_rc 0
 grep_q 'Every mutant in this shard was caught (3 caught).' "$tmp/summary.md"
 
+# Outcome counts reconcile with the shard list on a completed
+# run: zero, short, or over counts are a tool failure, never a
+# caught verdict.
+reset_case; CAUGHT=0 UNVIABLE=0 LIST_SHARD_COUNT=1 expect_rc 1
+grep_q 'result=tool-failed' "$tmp/output.txt"
+grep_q 'do not add up to the 1 mutants' "$tmp/summary.md"
+reset_case; CAUGHT=1 UNVIABLE=1 LIST_SHARD_COUNT=3 expect_rc 1
+grep_q 'result=tool-failed' "$tmp/output.txt"
+reset_case; CAUGHT=3 UNVIABLE=1 LIST_SHARD_COUNT=3 expect_rc 1
+grep_q 'result=tool-failed' "$tmp/output.txt"
+reset_case; MUTANTS_RC=2 MISSED=1 LIST_SHARD_COUNT=5 expect_rc 2
+grep_q 'result=tool-failed' "$tmp/output.txt"
+
 # Exit-code evidence joins the counts in the result.
-reset_case; MUTANTS_RC=3 MISSED=1 TIMEDOUT=0 expect_rc 3
+reset_case; MUTANTS_RC=3 MISSED=1 TIMEDOUT=0 LIST_SHARD_COUNT=4 expect_rc 3
 grep_q 'result=survivors-and-timeouts' "$tmp/output.txt"
-reset_case; MUTANTS_RC=2 MISSED=0 TIMEDOUT=1 expect_rc 2
+reset_case; MUTANTS_RC=2 MISSED=0 TIMEDOUT=1 LIST_SHARD_COUNT=4 expect_rc 2
 grep_q 'result=survivors-and-timeouts' "$tmp/output.txt"
 
 reset_case; SHARD=16 expect_rc 1
@@ -728,7 +741,7 @@ rm -rf "$tmp/target" "$tmp/.git"
 # Mutant cap reads the shard share, not the scope total: a scope
 # of 3 over 16 shards is under a cap of 2, a shard share of 3 is
 # over it and stops before the run.
-reset_case; MAX_MUTANTS=2 expect_rc 0
+reset_case; MAX_MUTANTS=2 LIST_SHARD_COUNT=2 CAUGHT=1 expect_rc 0
 reset_case; LIST_SHARD_COUNT=3 MAX_MUTANTS=2 expect_rc 1
 grep_q 'result=budget-exceeded' "$tmp/output.txt"
 grep_q 'Shard holds 3 mutants, over the max-mutants cap 2' "$tmp/summary.md"
