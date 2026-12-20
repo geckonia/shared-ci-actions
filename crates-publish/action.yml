@@ -11,7 +11,7 @@ inputs:
     description: Newline-separated crate names, in dependency order.
     required: true
   version:
-    description: Version being published, bare X.Y.Z.
+    description: Version being published, bare X.Y.Z or X.Y.Z-prerelease.
     required: true
   token:
     description: crates.io token for cargo publish.
@@ -34,6 +34,7 @@ runs:
         CARGO_REGISTRY_TOKEN: ${{ inputs.token }}
         PUBLISH_ARGS: ${{ inputs.publish-args }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        CRATES_PUBLISH_API: "https://crates.io/api/v1"
       run: bash "$GITHUB_ACTION_PATH/crates-publish.sh"
 branding:
   icon: package

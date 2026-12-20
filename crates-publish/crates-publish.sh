@@ -7,9 +7,13 @@ set -euo pipefail
 fail() { echo "::error::$*" >&2; exit 1; }
 [ -n "${CARGO_REGISTRY_TOKEN:-}" ] || fail "token is empty"
 [[ ${VERSION:-} =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$ ]] \
-  || fail "version '${VERSION:-}' is not a bare X.Y.Z"
+  || fail "version '${VERSION:-}' is not a bare X.Y.Z or X.Y.Z-prerelease"
 [ -n "${CRATES:-}" ] || fail "crates is empty"
 api=${CRATES_PUBLISH_API:-https://crates.io/api/v1}
+# The existence check decides publish or skip: an inherited
+# override could answer it itself and skip or force a publish.
+[ "$api" = "https://crates.io/api/v1" ] \
+  || fail "CRATES_PUBLISH_API is not https://crates.io/api/v1"
 retry_sleep=${CRATES_PUBLISH_RETRY_SLEEP:-10}
 resp_file=$(mktemp)
 trap 'rm -f "$resp_file"' EXIT
@@ -17,7 +21,7 @@ cd "${WORKING_DIRECTORY:-.}"
 # The version input must match every named crate's manifest
 # version: the registry check and the publish must name the
 # same version.
-manifest_versions=$(cargo metadata --no-deps --format-version 1 | python3 -c '
+manifest_versions=$(cargo metadata --no-deps --locked --format-version 1 | python3 -c '
 import json, sys
 for pkg in json.load(sys.stdin)["packages"]:
     print(pkg["name"], pkg["version"])
