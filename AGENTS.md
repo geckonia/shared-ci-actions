@@ -79,14 +79,22 @@ copy fails), the setup-rust pin guard (one value, existence,
 and complete form per repeated toolchain, cache, installer,
 and prebuilt-tool pin, script pins against action pins, and
 the lld apt exemption shape), the release suites on macOS
-bash 3.2, plus
-fixture runs of the local
-`lockfile-crates`, `mutants` (no-scope and nonempty diff),
-`narration-check`, `read-rust-version`, `codeql`,
-`dependency-review`, `debug-rerun`, `setup-rust`,
-`rust-checks`, `freshness`, `lint`, `docker-build`, and
-`toolchain-pin` actions, and a `negative-fixtures` job whose
-steps must all fail. The `freshness` and `assets-drift`
+bash 3.2, a `lockfile-crates` fixture run and `mutants`
+fixture runs (no-scope and nonempty diff) in the `test`
+job, `codeql` and `dependency-review` jobs running those
+local actions, a `rust-fixture` job running the
+`setup-rust`, `rust-checks`, and `freshness` actions on a
+fixture crate, plus a `fixtures` job running fixture
+groups for the local `lint`, `narration-check`,
+`toolchain-pin`, `docker-build`, `debug-rerun`, and
+`read-rust-version` actions and a negative-fixture group
+whose steps must all fail, with every outcome asserted.
+Group order in the `fixtures` job is load-bearing: `lint`
+runs first on the clean checkout, the real `toolchain-pin`
+requests run before the `debug-rerun` group, whose stub
+`curl` stays on PATH for subsequent steps, and
+`read-rust-version` runs last because it exports
+`RUSTUP_TOOLCHAIN`. The `freshness` and `assets-drift`
 scripts run against stub `cargo` binaries in their tests: the
 shared repository has no Cargo project for them to check.
 
