@@ -718,7 +718,10 @@ compares by its version part. An untagged or digest-only
 `FROM` naming the image fails: it names no comparable tag. A
 `FROM` ref containing a build argument fails naming the ref:
 the image it resolves to cannot be checked. A build argument
-in `--platform` names no image and stays allowed.
+in `--platform` names no image and stays allowed. A comment
+line inside a continuation does not hide the split `FROM`,
+and a non-backslash `escape` directive fails naming it: only
+the backslash escape can be checked.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/toolchain-drift@<full-commit-sha> # v2.0.0

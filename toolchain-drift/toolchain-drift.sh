@@ -31,12 +31,35 @@ PYEOF
 # image it resolves to cannot be checked. Only the ref counts;
 # a build argument in --platform names no image.
 # Join continuation lines so a split FROM still counts.
+# Comment lines are stripped first: one inside a continuation
+# does not end it. A non-backslash escape directive in the
+# leading directive block changes the continuation character,
+# so the FROM lines cannot be checked as written and it fails
+# closed naming the directive.
 joined=$(python3 - "$dockerfile" <<'PYEOF'
+import re
 import sys
-text = open(sys.argv[1]).read()
-print(text.replace("\\\n", " "))
+
+lines = open(sys.argv[1]).read().splitlines()
+for line in lines:
+    stripped = line.strip()
+    if not stripped:
+        continue
+    if not stripped.startswith("#"):
+        break
+    directive = re.match(r"#\s*escape\s*=\s*(\S*)", stripped, re.I)
+    if directive and directive.group(1) != "\\":
+        print(
+            f"::error::{sys.argv[1]} escape directive "
+            f"'{directive.group(1)}' is not supported; only the "
+            "backslash escape can be checked",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+kept = [line for line in lines if not line.lstrip().startswith("#")]
+print(re.sub(r"\\[ \t]*\n", " ", "\n".join(kept)))
 PYEOF
-)
+) || exit 1
 tags=$(printf '%s\n' "$joined" | awk -v image="$image" '
   tolower($1) == "from" {
     ref = $2
