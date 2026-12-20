@@ -862,9 +862,9 @@ per-asset checksums, and `SHA256SUMS` included:
 
 `paths-filter` classifies the diff against a base ref as
 docs-only or code. The default documentation set is Markdown
-and reStructuredText files, `docs/`, license and notice files,
-and GitHub issue and pull request templates; workflow files
-are code. An all-zero base classifies as code and an
+and reStructuredText files, `docs/` at any depth, license
+and notice files, and GitHub issue and pull request
+templates; workflow files are code. An all-zero base classifies as code and an
 unresolvable base fails, so a gating mistake runs heavy jobs
 instead of skipping them. Heavy jobs gate on the `code`
 output; an always-run `gate` job needs them, aggregates their
