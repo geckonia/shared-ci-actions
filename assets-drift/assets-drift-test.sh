@@ -81,6 +81,17 @@ make_repo "$repo"
 grep -qx "run --locked -p tool --features gen --bin tool-gen -- .*" \
   "$CARGO_LOG" || fail "output-dir cargo arguments: $(cat "$CARGO_LOG")"
 
+# Timings reach the generator build: cargo run accepts
+# --timings, so a timings job gets the generator report too.
+: > "$CARGO_LOG"
+(cd "$repo" && INPUT_GEN_BIN=tool-gen INPUT_PACKAGE=tool \
+  INPUT_TIMINGS=true \
+  INPUT_ASSET_DIRS="crates/tool/man crates/tool/completions" \
+  bash "$script_dir/assets-drift.sh") \
+  || fail "timings run rejected matching assets"
+grep -qx "run --locked -p tool --features gen --timings --bin tool-gen -- .*" \
+  "$CARGO_LOG" || fail "timings cargo arguments: $(cat "$CARGO_LOG")"
+
 # Drift in output-dir mode fails.
 printf 'changed\n' > "$repo/crates/tool/man/tool.1"
 git -C "$repo" commit -q -am changed
@@ -202,7 +213,8 @@ for spec in \
   "INPUT_GEN_BIN=tool-gen INPUT_ASSET_DIRS=../man" \
   "INPUT_GEN_BIN=tool-gen INPUT_ASSET_DIRS=missing" \
   "INPUT_GEN_BIN=tool-gen INPUT_ASSET_DIRS=crates/tool/man,crates/tool/man" \
-  "INPUT_GEN_BIN=tool-gen INPUT_FEATURES=gen,../x"; do
+  "INPUT_GEN_BIN=tool-gen INPUT_FEATURES=gen,../x" \
+  "INPUT_GEN_BIN=tool-gen INPUT_TIMINGS=yes"; do
   : > "$CARGO_LOG"
   # The unquoted expansion splits the NAME=value list for env.
   # shellcheck disable=SC2086

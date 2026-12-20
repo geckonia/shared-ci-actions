@@ -165,8 +165,8 @@ inputs:
     description: >-
       Pass --timings to every compiling leg whose cargo
       command accepts it: clippy, check, doc, test, doctest,
-      bench, and the extra and generator legs. fmt and package
-      reject --timings. The report lands in
+      bench, the extra and generator legs, and the assets leg.
+      fmt and package reject --timings. The report lands in
       target/cargo-timings.
     required: false
     default: "false"
@@ -373,6 +373,7 @@ runs:
         INPUT_ASSET_DIRS: ${{ inputs.assets-dirs }}
         INPUT_MODE: ${{ inputs.assets-mode }}
         INPUT_OUTPUT_DIR: ${{ inputs.assets-output-dir }}
+        INPUT_TIMINGS: ${{ inputs.timings }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
@@ -388,15 +389,25 @@ runs:
       env:
         CACHE: ${{ inputs.cache }}
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        CACHE_OUTCOME: ${{ steps.cache.outcome }}
         SHARED_KEY: ${{ steps.validate.outputs.shared-key }}
         SCCACHE: ${{ inputs.sccache }}
         REF: ${{ github.ref }}
       run: |
         cache_result=""
         if [ "$CACHE" = true ]; then
-          case "$REF" in
-            refs/tags/*) cache_result="cache skipped on tag ref" ;;
-            *) cache_result="cache-hit=${CACHE_HIT:-false}" ;;
+          # This step runs on always(): a validate or install
+          # failure before the cache step leaves it skipped,
+          # and a skipped cache is not a cache miss.
+          case "$CACHE_OUTCOME" in
+            success) cache_result="cache-hit=${CACHE_HIT:-false}" ;;
+            skipped)
+              case "$REF" in
+                refs/tags/*) cache_result="cache skipped on tag ref" ;;
+                *) cache_result="cache skipped (cache step did not run)" ;;
+              esac
+              ;;
+            *) cache_result="cache step outcome: ${CACHE_OUTCOME:-unknown}" ;;
           esac
           echo "rust-cache shared-key=$SHARED_KEY $cache_result"
         fi
