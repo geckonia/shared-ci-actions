@@ -109,6 +109,23 @@ test "$(grep -c 'actions/upload-artifact@<full-commit-sha> # v7.0.2' "$here/muta
   || fail "mutants template upload-artifact pins"
 test "$(grep -c 'actions/download-artifact@<full-commit-sha> # v8.0.2' "$here/mutants.yml")" = "1" \
   || fail "mutants template download-artifact pin"
+# The mutants matrix is concurrency-capped: the organisation
+# has 20 hosted runners in total, so an uncapped matrix eats
+# every runner and starves pull-request CI. Two parallel
+# shards, eight shards, and the per-shard caps are one budget;
+# raising any one without the others breaks it.
+for line in \
+    '      max-parallel: 2' \
+    '    timeout-minutes: 60' \
+    '        shard: [0, 1, 2, 3, 4, 5, 6, 7]' \
+    '          shards: "8"' \
+    '          max-shards: "8"' \
+    '          max-mutants: "12"' \
+    '          budget-minutes: "45"' \
+    '          cache: "false"'; do
+  grep -qxF "$line" "$here/mutants.yml" \
+    || fail "mutants template does not wire: $line"
+done
 # Job wiring is asserted per job: the templates have no CI
 # fixture, so this test is the only guard on the shape a
 # copying repository gets. A flipped changes output or gate
