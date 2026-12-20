@@ -244,6 +244,67 @@ grep -q -- '--from' "$tmp/log" || fail "ARG --from unnamed"
 printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\nCOPY --from=build /x /y\nCOPY --from=0 /a /b\n' \
   >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "stage --from"; }
+# The same forms split across a continuation, behind an fd
+# prefix, a digit or escaped delimiter, or a vertical-tab or
+# form-feed separator are the same constructs: continuations
+# concatenate, and BuildKit word whitespace includes both.
+for form in 'RUN 0<<EOF' 'RUN <<9EOF' 'RUN <<\\EOF' \
+    'RUN\013<<EOF' 'RUN\014<<EOF'; do
+  printf 'FROM rust:1.96.1 AS build\n%b\nFROM rust:1.95.0\nEOF\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "heredoc form accepted: $form"
+  grep -qE 'heredoc|whitespace other than space or tab' "$tmp/log" \
+    || fail "heredoc form unnamed: $form"
+done
+printf 'FROM rust:1.96.1 AS build\nRUN <<\\\nEOF\necho hi\nEOF\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "split heredoc marker accepted"
+grep -q heredoc "$tmp/log" || fail "split heredoc marker unnamed"
+printf 'FROM rust:1.96.1 AS build\nRUN <\\\n<EOF\necho hi\nEOF\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "split heredoc angle accepted"
+grep -q heredoc "$tmp/log" || fail "split heredoc angle unnamed"
+for form in 'COPY\013--from=rust:1.95.0 /x /y' \
+    'COPY --chown=a:b\014--from=rust:1.95.0 /x /y'; do
+  printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\n%b\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "exotic separator --from accepted: $form"
+  grep -qE -- '--from|whitespace other than space or tab' "$tmp/log" \
+    || fail "exotic separator --from unnamed: $form"
+done
+printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\nCOPY --from=\\\nrust:1.95.0 /x /y\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "split --from value accepted"
+grep -q -- '--from' "$tmp/log" || fail "split --from value unnamed"
+printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\nCOPY --from\\\n=rust:1.95.0 /x /y\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "split --from flag accepted"
+grep -q -- '--from' "$tmp/log" || fail "split --from flag unnamed"
+# A RUN --mount from= naming an image mounts it with no FROM
+# line to check, the COPY --from pattern in another flag:
+# only an earlier stage, by alias or index, is plain.
+for form in 'RUN --mount=type=bind,from=rust:1.95.0,source=/x,target=/y true' \
+    'RUN --mount=type=cache,from=undefined,target=/y true'; do
+  printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\n%s\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "non-stage mount from accepted: $form"
+  grep -q 'mount' "$tmp/log" \
+    || fail "non-stage mount from unnamed: $form"
+done
+# shellcheck disable=SC2016 # the ARG form is literal Dockerfile text
+printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\nRUN --mount=type=bind,from=${IMG},source=/x,target=/y true\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "ARG mount from accepted"
+grep -q 'mount' "$tmp/log" || fail "ARG mount from unnamed"
+printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\nRUN --mount=type=bind,from=build,source=/x,target=/y true\nRUN --mount=type=bind,from=0,source=/a,target=/b true\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "stage mount from"; }
+# A syntax directive pinned by digest resolves by digest, so
+# the plain name proves nothing about the frontend grammar.
+printf '# syntax=docker/dockerfile:1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nFROM rust:1.96.1 AS build\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "digest syntax directive accepted"
+grep -q directive "$tmp/log" || fail "digest syntax directive unnamed"
 # A plain Dockerfile still passes: a syntax directive, blank
 # and comment lines, a tab-separated CRLF FROM, non-ASCII label
 # text, and a RUN continuation.

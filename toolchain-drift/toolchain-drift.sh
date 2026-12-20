@@ -125,12 +125,12 @@ for number, line in enumerate(lines, 1):
 directive = re.compile(
     r"[ \t]*#[ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*=[ \t]*(\S+)[ \t]*"
 )
-# The plain syntax frontend: the docker/dockerfile image, a
-# release tag naming no labs variant, an optional digest.
+# The plain syntax frontend: the docker/dockerfile image and
+# a release tag naming no labs variant. A digest pin resolves
+# by digest, so the plain name would prove nothing.
 syntax_value = re.compile(
     r"(?:docker\.io/)?docker/dockerfile"
     r"(?::[0-9][A-Za-z0-9._-]*)?"
-    r"(?:@sha256:[0-9a-f]+)?"
 )
 check_value = re.compile(r"[A-Za-z0-9][A-Za-z0-9._=,;-]*")
 seen_directives = set()
@@ -188,17 +188,23 @@ for line in lines:
     break
 
 # A heredoc body is not instructions, and the plain checker
-# does not tokenize heredocs: a marker outside a comment
+# does not tokenize heredocs: any << outside a comment
 # fails closed, so a FROM inside a body can neither cover
-# for a stage nor hide one.
-heredoc = re.compile(r"(?:^|[ \t])<<<?-?['\"]?[A-Za-z_]")
+# for a stage nor hide one. Vertical tab and form feed are
+# BuildKit word whitespace the plain form does not split on,
+# so either outside a comment fails the same way.
 for number, line in enumerate(lines, 1):
     if is_comment(line) or is_blank(line):
         continue
-    if heredoc.search(line):
+    if "<<" in line:
         refuse(
             f"line {number} contains a heredoc marker and "
             "cannot be checked exactly"
+        )
+    if "\v" in line or "\f" in line:
+        refuse(
+            f"line {number} contains whitespace other than "
+            "space or tab and cannot be checked exactly"
         )
 
 for number, line in enumerate(lines, 1):
@@ -239,6 +245,15 @@ for number, line in enumerate(lines, 1):
 
 kept = [line for line in lines if not is_comment(line)]
 joined = re.sub(r"\\[ \t]*\n", " ", "\n".join(kept))
+# Continuations concatenate in BuildKit, so a token split
+# across one is one token: the heredoc and --from scans run
+# over the concatenated form too.
+concatenated = re.sub(r"\\[ \t]*\n", "", "\n".join(kept))
+if "<<" in concatenated:
+    refuse(
+        "a heredoc marker split across a continuation cannot "
+        "be checked exactly"
+    )
 from_shape = re.compile(
     r"[ \t]*from[ \t]+"
     r"(?:--platform=[A-Za-z0-9._\-/${}]+[ \t]+)?"
@@ -247,7 +262,7 @@ from_shape = re.compile(
     re.I,
 )
 stages = []
-for line in joined.split("\n"):
+for line in concatenated.split("\n"):
     if first_token(line) == "from":
         if not from_shape.fullmatch(line):
             refuse(
@@ -271,6 +286,20 @@ for line in joined.split("\n"):
                 f"--from={value} does not name a stage defined "
                 "earlier in the file and cannot be checked exactly"
             )
+    for mount in re.findall(r"(?:^|[ \t])--mount=(\S+)", line):
+        for option in mount.split(","):
+            if not option.startswith("from="):
+                continue
+            value = option[len("from="):]
+            plain_stage = value.lower() in stages or (
+                value.isdigit() and int(value) < len(stages)
+            )
+            if not plain_stage:
+                refuse(
+                    f"--mount from={value} does not name a stage "
+                    "defined earlier in the file and cannot be "
+                    "checked exactly"
+                )
 print(joined)
 PYEOF
 ) || exit 1
