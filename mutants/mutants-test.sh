@@ -27,8 +27,8 @@ for arg in "$@"; do
         ;;
     esac
     case "$*" in
-      *"--file src/lib.rs"*) printf 'm1\nm2\nm3\n' ;;
-      *"--file src/other.rs"*) printf 'm1\nm2\n' ;;
+      *"--file=src/lib.rs"*) printf 'm1\nm2\nm3\n' ;;
+      *"--file=src/other.rs"*) printf 'm1\nm2\n' ;;
       *) printf 'm1\nm2\nm3\nm4\nm5\n' ;;
     esac
     exit 0
@@ -70,7 +70,7 @@ run() {
     MUTANTS_FILES="${FILES-src/lib.rs}" \
     MUTANTS_ARGS="${ARGS---no-shuffle}" WORKING_DIRECTORY="${WD-.}" \
     MUTANTS_DIFF_BASE="${DIFF_BASE:-}" \
-    MUTANTS_MAX_SHARDS="${MAX_SHARDS:-32}" \
+    MUTANTS_MAX_SHARDS="${MAX_SHARDS-32}" \
     MUTANTS_MAX_MUTANTS="${MAX_MUTANTS:-}" \
     MUTANTS_BUDGET_MINUTES="${BUDGET:-}" \
     MUTANTS_CACHE="${CACHE-true}" \
@@ -93,7 +93,7 @@ run() {
 reset_case() {
   : >"$tmp/cargo.log"; : >"$tmp/summary.md"; : >"$tmp/output.txt"
   rm -rf "$tmp/mutants.out" "$tmp/sub/mutants.out"
-  rm -f "$tmp/bin/timeout" "$tmp/bin/date" "$tmp/cargo.log.date-count"
+  rm -f "$tmp/bin/timeout" "$tmp/bin/date" "$tmp/bin/python3" "$tmp/bin/stat" "$tmp/cargo.log.date-count"
   unset SUMMARY OUTPUT SHARD FILES ARGS DIFF_BASE MAX_SHARDS MAX_MUTANTS BUDGET STUB_VERSION LIST_RC MUTANTS_RC \
     CAUGHT MISSED TIMEDOUT UNVIABLE MISSED_UNTERMINATED UNREADABLE_CAUGHT UNREADABLE_MISSED CAUGHT_DIR \
     WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES VALIDATE_ONLY LIST_SHARD_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC
@@ -107,10 +107,10 @@ grep_q() { grep -qF -- "$1" "$2" || { cat "$2"; fail "missing '$1' in $2"; }; }
 
 # Happy path: per-file list counts, summary, outputs.
 reset_case; expect_rc 0
-grep -qx 'mutants --list --file src/lib.rs' "$tmp/cargo.log" || fail "list run"
-grep -qx 'mutants --list --shard 1/16 --file src/lib.rs' "$tmp/cargo.log" || fail "shard list run"
+grep -qx 'mutants --list --file=src/lib.rs' "$tmp/cargo.log" || fail "list run"
+grep -qx 'mutants --list --shard 1/16 --file=src/lib.rs' "$tmp/cargo.log" || fail "shard list run"
 grep_q 'shard mutants: 1' "$tmp/summary.md"
-grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/lib.rs' "$tmp/cargo.log" || fail "shard run"
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs' "$tmp/cargo.log" || fail "shard run"
 grep_q '| src/lib.rs | 3 |' "$tmp/summary.md"
 grep_q '| total | 3 |' "$tmp/summary.md"
 grep_q 'shard 1/16 (exit 0)' "$tmp/summary.md"
@@ -178,7 +178,7 @@ grep_q 'workspace shard 1/16 (exit 0)' "$tmp/summary.md"
 # Duplicate scope files count once.
 reset_case; FILES=$'src/lib.rs\nsrc/lib.rs\nsrc/other.rs' expect_rc 0
 grep_q '| total | 5 |' "$tmp/summary.md"
-[ "$(grep -c -- '--file src/lib.rs' "$tmp/cargo.log")" -eq 3 ] \
+[ "$(grep -c -- '--file=src/lib.rs' "$tmp/cargo.log")" -eq 3 ] \
   || { cat "$tmp/cargo.log"; fail "duplicate file not deduped"; }
 
 reset_case; FILES=$'src/lib.rs\n./src/lib.rs' expect_rc 0
@@ -188,35 +188,70 @@ ln -sf lib.rs "$tmp/src/link.rs"
 reset_case; FILES=$'src/lib.rs\nsrc/link.rs' expect_rc 0
 grep_q '| total | 3 |' "$tmp/summary.md"
 
+# An alias named before its target does not take the scope slot:
+# the non-symlink spelling is the one cargo-mutants lists.
+ln -sf lib.rs "$tmp/src/aaa.rs"
+reset_case; FILES=$'src/aaa.rs\nsrc/lib.rs' expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "alias-first files dedup"; }
+grep -q 'aaa.rs' "$tmp/cargo.log" && fail "alias scoped instead of target"
+rm -f "$tmp/src/aaa.rs"
+# Hardlink names are both real names; keeping both keeps the
+# module spelling in scope whichever one it is.
+ln "$tmp/src/other.rs" "$tmp/src/aaa-hard.rs"
+reset_case; FILES=$'src/aaa-hard.rs\nsrc/other.rs' expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/aaa-hard.rs --file=src/other.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "hardlink names both scoped"; }
+rm -f "$tmp/src/aaa-hard.rs"
+
+# Scope paths reach cargo-mutants as literal globs in attached
+# form: a dash path is not flags, metacharacters match only
+# themselves.
+mkdir -p "$tmp/[x]/src"
+echo 'fn bracket() {}' >"$tmp/[x]/src/lib.rs"
+echo 'fn root() {}' >"$tmp/-root.rs"
+echo 'fn brace() {}' >"$tmp/src/{a,b}.rs"
+echo 'fn star() {}' >"$tmp/src/star*.rs"
+echo 'fn question() {}' >"$tmp/src/q?.rs"
+echo 'fn close() {}' >"$tmp/src/a]b.rs"
+printf 'fn backslash() {}\n' >"$tmp/src/back\\slash.rs"
+reset_case; FILES=$'[x]/src/lib.rs\n-root.rs\nsrc/{a,b}.rs\nsrc/star*.rs\nsrc/q?.rs\nsrc/a]b.rs\nsrc/back\\slash.rs' expect_rc 0
+grep -qxF 'mutants --list --file=[[]x[]]/src/lib.rs' "$tmp/cargo.log" \
+  || { cat "$tmp/cargo.log"; fail "bracket path list glob"; }
+grep -qxF 'mutants --no-shuffle --output . --shard 1/16 --file=[[]x[]]/src/lib.rs --file=-root.rs --file=src/[{]a,b[}].rs --file=src/star[*].rs --file=src/q[?].rs --file=src/a[]]b.rs --file=src/back\\slash.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "literal scope globs"; }
+rm -rf "$tmp/[x]" "$tmp/-root.rs" "$tmp/src/{a,b}.rs" "$tmp/src/star*.rs" \
+  "$tmp/src/q?.rs" "$tmp/src/a]b.rs" "$tmp/src/back\\slash.rs"
+
 # Scope-selecting args reach --list; run-only args do not.
 reset_case; ARGS='--no-shuffle --exclude-re foo --jobs 4' expect_rc 0
-grep -qx 'mutants --list --exclude-re foo --file src/lib.rs' "$tmp/cargo.log" \
+grep -qx 'mutants --list --exclude-re foo --file=src/lib.rs' "$tmp/cargo.log" \
   || { cat "$tmp/cargo.log"; fail "list args"; }
-grep -qx 'mutants --no-shuffle --exclude-re foo --jobs 4 --output . --shard 1/16 --file src/lib.rs' \
+grep -qx 'mutants --no-shuffle --exclude-re foo --jobs 4 --output . --shard 1/16 --file=src/lib.rs' \
   "$tmp/cargo.log" || fail "run args"
 
 reset_case; ARGS='--no-shuffle --regex foo --exclude-regex bar' expect_rc 0
-grep -qx 'mutants --list --regex foo --exclude-regex bar --file src/lib.rs' \
+grep -qx 'mutants --list --regex foo --exclude-regex bar --file=src/lib.rs' \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "alias list args"; }
 reset_case; ARGS='-v -j4 --line-col false --copy_git true' expect_rc 0
-grep -qx 'mutants --list --file src/lib.rs' "$tmp/cargo.log" \
+grep -qx 'mutants --list --file=src/lib.rs' "$tmp/cargo.log" \
   || { cat "$tmp/cargo.log"; fail "run-only args leaked into list"; }
 reset_case; ARGS='--examine-regex foo --no-copy-target' expect_rc 0
-grep -qx 'mutants --list --examine-regex foo --file src/lib.rs' "$tmp/cargo.log" \
+grep -qx 'mutants --list --examine-regex foo --file=src/lib.rs' "$tmp/cargo.log" \
   || { cat "$tmp/cargo.log"; fail "examine-regex list args"; }
 reset_case; ARGS='--error anyhow' expect_rc 0
-grep -qx 'mutants --list --error anyhow --file src/lib.rs' "$tmp/cargo.log" \
+grep -qx 'mutants --list --error anyhow --file=src/lib.rs' "$tmp/cargo.log" \
   || { cat "$tmp/cargo.log"; fail "--error list args"; }
 reset_case; ARGS='--error=anyhow' expect_rc 0
-grep -qx 'mutants --list --error=anyhow --file src/lib.rs' "$tmp/cargo.log" \
+grep -qx 'mutants --list --error=anyhow --file=src/lib.rs' "$tmp/cargo.log" \
   || { cat "$tmp/cargo.log"; fail "--error= list args"; }
 reset_case; ARGS='-vpfoo' expect_rc 0
-grep -qx 'mutants --list -pfoo --file src/lib.rs' "$tmp/cargo.log" \
+grep -qx 'mutants --list -pfoo --file=src/lib.rs' "$tmp/cargo.log" \
   || { cat "$tmp/cargo.log"; fail "combined short list args"; }
 
 # Args naming shard/file/output/list/dir desync the summary: refused
 # before anything runs.
-for bad in '--shard 0/2' '--file src/other.rs' '-f src/other.rs' \
+for bad in '--shard 0/2' '--file=src/other.rs' '-f src/other.rs' \
     '--output elsewhere' '-o elsewhere' '--list' '--list-files' \
     '--dir elsewhere' '-d elsewhere' '--iterate' '--check' \
     '-vfsrc/other.rs' '-Voelsewhere' '-vh' '--bogus' '-Z' \
@@ -345,7 +380,35 @@ grep_q 'cache-workspaces is empty' "$tmp/log"
 reset_case; CACHE=true CACHE_SHARED_KEY=' ' expect_rc 1
 grep_q 'cache-shared-key is empty' "$tmp/log"
 reset_case; CACHE=false expect_rc 0
+# An empty cache boolean is invalid, not the default: the action
+# cache step keys on the exact string true.
+reset_case; CACHE='' expect_rc 1
+grep_q 'invalid cache input' "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "empty cache reached the tool"
+reset_case; CACHE='' CACHE_SHARED_KEY=other expect_rc 1
+reset_case; MAX_SHARDS='' expect_rc 1
+# A working directory named '-' is that directory, not OLDPWD.
 reset_case; WD='-' expect_rc 1
+mkdir -p "$tmp/-/src"
+echo 'fn dash() {}' >"$tmp/-/src/lib.rs"
+reset_case; WD='-' expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "dash working directory"; }
+rm -rf "$tmp/-"
+
+# No inode identity available fails closed instead of comparing
+# path spellings that never match; stat alone still identifies.
+reset_case
+printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/python3"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/stat"
+chmod +x "$tmp/bin/python3" "$tmp/bin/stat"
+expect_rc 1
+grep_q 'cannot identify scope file' "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "unidentified scope reached the tool"
+reset_case
+printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/python3"
+chmod +x "$tmp/bin/python3"
+expect_rc 0
 
 # Mutant cap reads the shard share, not the scope total: a scope
 # of 3 over 16 shards is under a cap of 2, a shard share of 3 is
@@ -412,7 +475,7 @@ printf 'notes\n' > "$tmp/README.md"
 git -C "$tmp" add src README.md
 git -C "$tmp" commit -q -m change
 reset_case; FILES='' DIFF_BASE=$diff_base expect_rc 0
-grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/other.rs' \
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/other.rs' \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "diff scope run"; }
 reset_case; FILES='src/lib.rs' DIFF_BASE=$diff_base expect_rc 0
 grep_q 'result=no-scope' "$tmp/output.txt"
@@ -426,7 +489,7 @@ reset_case; FILES='' DIFF_BASE="--output=$tmp/pwn" expect_rc 1
 reset_case; FILES='' DIFF_BASE='HEAD^{tree}' expect_rc 1
 # A non-canonical files spelling still intersects the diff.
 reset_case; FILES='./src/other.rs' DIFF_BASE=$diff_base expect_rc 0
-grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/other.rs' \
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/other.rs' \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "non-canonical files intersection"; }
 # Validate-only reports the scope so install and cache can skip
 # an empty diff; no-scope needs no installed binary.
@@ -445,7 +508,7 @@ printf 'fn cafe() {}\n' >"$tmp/src/café.rs"
 git -C "$tmp" add src/café.rs
 git -C "$tmp" commit -q -m cafe
 reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
-grep -qF -- '--file src/café.rs' "$tmp/cargo.log" \
+grep -qF -- '--file=src/café.rs' "$tmp/cargo.log" \
   || { cat "$tmp/cargo.log"; fail "non-ASCII diff path dropped"; }
 # A symlinked changed file dedups against its target in diff scope.
 prev=$(git -C "$tmp" rev-parse HEAD)
@@ -454,10 +517,55 @@ echo 'fn changed() {}' >>"$tmp/src/lib.rs"
 git -C "$tmp" add src/lib.rs src/link.rs
 git -C "$tmp" commit -q -m link
 reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
-grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/lib.rs' \
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs' \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "diff symlink dedup run"; }
 grep -q 'link.rs' "$tmp/cargo.log" && fail "diff symlink scoped twice"
 grep_q '| total | 3 |' "$tmp/summary.md"
+# An alias sorting before its target does not drop the target,
+# with or without a files scope naming the target.
+prev=$(git -C "$tmp" rev-parse HEAD)
+ln -s lib.rs "$tmp/src/aaa.rs"
+echo 'fn changed() {}' >>"$tmp/src/lib.rs"
+git -C "$tmp" add src/lib.rs src/aaa.rs
+git -C "$tmp" commit -q -m alias-first
+reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "alias-first diff dedup"; }
+grep -q 'aaa.rs' "$tmp/cargo.log" && fail "diff alias scoped instead of target"
+reset_case; FILES='src/lib.rs' DIFF_BASE=$prev expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "alias-first intersection"; }
+grep -q 'aaa.rs' "$tmp/cargo.log" && fail "intersection alias scoped instead of target"
+# Naming the alias in files still scopes its changed target.
+reset_case; FILES='src/aaa.rs' DIFF_BASE=$prev expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "alias-named intersection"; }
+grep -q 'aaa.rs' "$tmp/cargo.log" && fail "named alias scoped instead of target"
+# A hardlink alias sorting before its target: the files-named
+# spelling wins the intersection; diff scope alone keeps both
+# real names so the module spelling stays in scope.
+prev=$(git -C "$tmp" rev-parse HEAD)
+ln "$tmp/src/other.rs" "$tmp/src/aaa-hard.rs"
+echo 'fn changed() {}' >>"$tmp/src/other.rs"
+git -C "$tmp" add src/other.rs src/aaa-hard.rs
+git -C "$tmp" commit -q -m hardlink-alias
+reset_case; FILES='src/other.rs' DIFF_BASE=$prev expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/other.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "hardlink intersection spelling"; }
+grep -q 'aaa-hard.rs' "$tmp/cargo.log" && fail "hardlink alias scoped instead of named file"
+reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/aaa-hard.rs --file=src/other.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "hardlink diff names both scoped"; }
+# Glob metacharacters and a dash in changed paths stay literal.
+prev=$(git -C "$tmp" rev-parse HEAD)
+mkdir -p "$tmp/[x]/src"
+printf 'fn bracket() {}\n' >"$tmp/[x]/src/lib.rs"
+printf 'fn root() {}\n' >"$tmp/-root.rs"
+git -C "$tmp" add '[x]/src/lib.rs' -- -root.rs
+git -C "$tmp" commit -q -m glob-paths
+reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
+grep -qxF 'mutants --no-shuffle --output . --shard 1/16 --file=-root.rs --file=[[]x[]]/src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "diff literal scope globs"; }
 # A non-root working directory scopes to its own subtree, with
 # paths relative to it.
 prev=$(git -C "$tmp" rev-parse HEAD)
@@ -467,11 +575,11 @@ echo 'fn outside() {}' >>"$tmp/src/other.rs"
 git -C "$tmp" add sub/src/lib.rs src/other.rs
 git -C "$tmp" commit -q -m sub
 reset_case; WD=sub FILES='' DIFF_BASE=$prev expect_rc 0
-grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/lib.rs' \
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs' \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "subdir diff scope run"; }
 grep -q 'other.rs' "$tmp/cargo.log" && fail "diff scope escaped working directory"
 reset_case; WD=sub FILES='./src/lib.rs' DIFF_BASE=$prev expect_rc 0
-grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file src/lib.rs' \
+grep -qx 'mutants --no-shuffle --output . --shard 1/16 --file=src/lib.rs' \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "subdir files intersection"; }
 # A deleted Rust file leaves the scope.
 prev=$(git -C "$tmp" rev-parse HEAD)
@@ -479,5 +587,12 @@ git -C "$tmp" rm -q src/other.rs
 git -C "$tmp" commit -q -m delete
 reset_case; FILES='' DIFF_BASE=$prev expect_rc 0
 grep_q 'result=no-scope' "$tmp/output.txt"
+
+grep -qF 'steps.validate.outputs.result' "$here/action.yml" \
+  || fail "shard-cap result not read from validate step"
+grep -qF "'tool-failed'" "$here/action.yml" \
+  || fail "install/cache failure result not named"
+grep -qF "validate.outputs.result == 'budget-exceeded'" "$here/action.yml" \
+  && fail "shard cap reruns the mutants step"
 
 echo "mutants tests passed"

@@ -808,9 +808,9 @@ changed against `diff-base` in the `working-directory`
 subtree (intersected with `files` when both name a scope; no
 changed Rust file in scope is a no-op success with result
 `no-scope`, and install and cache are skipped). The cargo
-cache is on by default with the shared generation;
-`cache-shared-key` and `cache-workspaces` set with `cache`
-false, or empty with `cache` true, fail validation. Budget
+cache is on by default with the shared generation; an empty
+`cache`, and `cache-shared-key` or `cache-workspaces` set with
+`cache` false or empty with `cache` true, fail validation. Budget
 caps bound the spend: `max-shards` (default 32) caps the
 shard count, `max-mutants` caps the mutants in this shard
 from the shard list count, and `budget-minutes` caps the

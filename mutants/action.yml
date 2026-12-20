@@ -94,22 +94,22 @@ outputs:
       baseline-failed, tool-failed, no-scope or
       budget-exceeded, read from the outcome
       counts so a timeout never hides a survivor.
-    value: ${{ steps.mutants.outputs.result }}
+    value: ${{ steps.mutants.outputs.result || steps.validate.outputs.result || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && 'tool-failed') || '' }}
   exit-code:
     description: The shard exit code.
-    value: ${{ steps.mutants.outputs.exit-code }}
+    value: ${{ steps.mutants.outputs.exit-code || steps.validate.outputs.exit-code || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && '1') || '' }}
   caught:
     description: Mutants caught.
-    value: ${{ steps.mutants.outputs.caught }}
+    value: ${{ steps.mutants.outputs.caught || steps.validate.outputs.caught || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && '0') || '' }}
   missed:
     description: Mutants that survived.
-    value: ${{ steps.mutants.outputs.missed }}
+    value: ${{ steps.mutants.outputs.missed || steps.validate.outputs.missed || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && '0') || '' }}
   timeout:
     description: Mutants that timed out.
-    value: ${{ steps.mutants.outputs.timeout }}
+    value: ${{ steps.mutants.outputs.timeout || steps.validate.outputs.timeout || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && '0') || '' }}
   unviable:
     description: Mutants that did not build.
-    value: ${{ steps.mutants.outputs.unviable }}
+    value: ${{ steps.mutants.outputs.unviable || steps.validate.outputs.unviable || ((steps.install.outcome == 'failure' || steps.cache.outcome == 'failure') && '0') || '' }}
 runs:
   using: composite
   steps:
@@ -134,14 +134,14 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/mutants.sh"
     - id: install
       name: Install cargo-mutants
-      if: ${{ steps.validate.outputs.scope != 'no-scope' }}
+      if: ${{ steps.validate.outcome == 'success' && steps.validate.outputs.scope != 'no-scope' }}
       uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
       with:
         tool: cargo-mutants@${{ inputs.version }}
         fallback: none
     - id: cache
       name: Cache cargo
-      if: ${{ inputs.cache == 'true' && !startsWith(github.ref, 'refs/tags/') && steps.validate.outputs.scope != 'no-scope' }}
+      if: ${{ inputs.cache == 'true' && !startsWith(github.ref, 'refs/tags/') && steps.validate.outcome == 'success' && steps.validate.outputs.scope != 'no-scope' }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ${{ inputs.cache-workspaces }}
@@ -151,7 +151,7 @@ runs:
         cache-targets: "true"
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - id: mutants
-      if: ${{ !cancelled() && (steps.validate.outcome == 'success' || steps.validate.outputs.result == 'budget-exceeded') && (steps.install.outcome == 'success' || steps.install.outcome == 'skipped') && (steps.cache.outcome == 'success' || steps.cache.outcome == 'skipped') }}
+      if: ${{ !cancelled() && steps.validate.outcome == 'success' && (steps.install.outcome == 'success' || steps.install.outcome == 'skipped') && (steps.cache.outcome == 'success' || steps.cache.outcome == 'skipped') }}
       shell: bash
       env:
         MUTANTS_VERSION: ${{ inputs.version }}
