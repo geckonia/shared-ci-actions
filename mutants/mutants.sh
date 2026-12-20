@@ -44,13 +44,86 @@ count() {
     echo 0
   fi
 }
-# One spelling per inode: symlinks and ./ spellings of a scope
-# file are the same file.
+# Inode identity for a scope file. No identity fails closed:
+# comparing path spellings instead would let the files and diff
+# scopes spell one file differently and intersect to nothing.
 canonical_of() {
-  python3 -c 'import os,sys; st=os.stat(sys.argv[1]); print(st.st_dev, st.st_ino)' "$1" 2>/dev/null \
-    || stat -c '%d %i' -- "$1" 2>/dev/null \
-    || stat -f '%d %i' -- "$1" 2>/dev/null \
-    || printf '%s' "$1"
+  local identity
+  identity=$(python3 -c 'import os,sys; st=os.stat(sys.argv[1]); print(st.st_dev, st.st_ino)' "$1" 2>/dev/null) || identity=
+  if [[ $identity =~ ^[0-9]+\ [0-9]+$ ]]; then
+    printf '%s' "$identity"; return 0
+  fi
+  identity=$(stat -c '%d %i' -- "$1" 2>/dev/null) || identity=
+  if [[ $identity =~ ^[0-9]+\ [0-9]+$ ]]; then
+    printf '%s' "$identity"; return 0
+  fi
+  identity=$(stat -f '%d %i' -- "$1" 2>/dev/null) || identity=
+  if [[ $identity =~ ^[0-9]+\ [0-9]+$ ]]; then
+    printf '%s' "$identity"; return 0
+  fi
+  return 1
+}
+# --file is a glob, so a scope path is escaped to match only
+# itself: metacharacters in bracket classes, a literal backslash
+# doubled off Windows where it is a separator.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) on_windows=1 ;;
+  *) on_windows=0 ;;
+esac
+glob_escape() {
+  local path=$1 i char
+  glob_escaped=
+  for ((i = 0; i < ${#path}; i++)); do
+    char=${path:i:1}
+    case "$char" in
+      '?'|'*'|'['|']'|'{'|'}') glob_escaped+="[$char]" ;;
+      "\\")
+        if [ "$on_windows" -eq 1 ]; then
+          glob_escaped+="$char"
+        else
+          glob_escaped+="\\\\"
+        fi
+        ;;
+      *) glob_escaped+="$char" ;;
+    esac
+  done
+}
+normalised_path() {
+  normalised=$1
+  while [ "${normalised#./}" != "$normalised" ]; do
+    normalised=${normalised#./}
+  done
+}
+# Dedup dedup_files/dedup_canonical in place by inode. A symlink
+# alias never takes the slot of its target, whichever sorts or is
+# named first: cargo-mutants lists no mutants for the alias.
+# Distinct hardlink names are both real names and both stay, so
+# the module spelling is in scope whichever one it is.
+dedup_scope() {
+  local kept_files=() kept_canonical=() i j path canonical duplicate
+  local kept_normalised
+  for ((i = 0; i < ${#dedup_files[@]}; i++)); do
+    path=${dedup_files[i]}; canonical=${dedup_canonical[i]}; duplicate=0
+    for ((j = 0; j < ${#kept_files[@]}; j++)); do
+      [ "${kept_canonical[j]}" = "$canonical" ] || continue
+      if [ -L "${kept_files[j]}" ] && [ ! -L "$path" ]; then
+        kept_files[j]=$path; duplicate=1; break
+      elif [ -L "${kept_files[j]}" ] || [ -L "$path" ]; then
+        duplicate=1; break
+      else
+        normalised_path "${kept_files[j]}"; kept_normalised=$normalised
+        normalised_path "$path"
+        if [ "$kept_normalised" = "$normalised" ]; then
+          duplicate=1; break
+        fi
+      fi
+    done
+    if [ "$duplicate" -eq 0 ]; then
+      kept_files+=("$path"); kept_canonical+=("$canonical")
+    fi
+  done
+  dedup_files=(${kept_files[@]+"${kept_files[@]}"})
+  dedup_canonical=(${kept_canonical[@]+"${kept_canonical[@]}"})
 }
 [[ ${MUTANTS_VERSION:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version '${MUTANTS_VERSION:-}' is not X.Y.Z"
 [[ ${MUTANTS_SHARD:-} =~ ^[0-9]+$ ]] || fail "shard '${MUTANTS_SHARD:-}' is not a number"
@@ -66,7 +139,7 @@ MUTANTS_SHARD=$shard_num; MUTANTS_SHARDS=$shards_num
 # Budget caps: shard count, mutant count, and wall clock. A
 # scheduled full-workspace run names its caps in the workflow;
 # a run over a cap fails with that named.
-max_shards=${MUTANTS_MAX_SHARDS:-32}
+max_shards=${MUTANTS_MAX_SHARDS-32}
 [[ $max_shards =~ ^[1-9][0-9]*$ ]] || fail "max-shards '$max_shards' is not a positive number"
 [ "${#max_shards}" -le 9 ] || fail "max-shards '$max_shards' is too large"
 if [ "$MUTANTS_SHARDS" -gt "$max_shards" ]; then
@@ -88,13 +161,16 @@ if [ -n "$budget_minutes" ]; then
   command -v timeout > /dev/null \
     || fail "budget-minutes needs GNU timeout (coreutils); the shard did not run"
 fi
-case "${MUTANTS_CACHE:-true}" in
+# Default only when unset: an empty cache boolean is invalid,
+# not true, matching the action cache step's exact true check.
+cache=${MUTANTS_CACHE-true}
+case "$cache" in
   true|false) ;;
-  *) fail "invalid cache input: ${MUTANTS_CACHE:-}" ;;
+  *) fail "invalid cache input: $cache" ;;
 esac
 cache_shared_key=${MUTANTS_CACHE_SHARED_KEY-rust}
 cache_workspaces=${MUTANTS_CACHE_WORKSPACES-. -> target}
-if [ "${MUTANTS_CACHE:-true}" = true ]; then
+if [ "$cache" = true ]; then
   case "$cache_workspaces" in
     *[![:space:]]*) ;;
     *) fail "cache-workspaces is empty" ;;
@@ -200,21 +276,28 @@ done
 [ "$skip_next" -eq 0 ] && [ "$list_next" -eq 0 ] \
   || fail "args ends with a flag missing its value"
 
-cd -- "${WORKING_DIRECTORY:-.}"
+# A relative working directory is anchored with ./ so '-' names
+# that directory rather than OLDPWD and CDPATH cannot redirect it.
+working_directory=${WORKING_DIRECTORY:-.}
+case "$working_directory" in
+  /*|[A-Za-z]:/*|[A-Za-z]:\\*) ;;
+  *) working_directory="./$working_directory" ;;
+esac
+cd -- "$working_directory"
 scope_files=(); scope_canonical=()
 while IFS= read -r path; do
   path=${path#"${path%%[![:space:]]*}"}; path=${path%"${path##*[![:space:]]}"}
   [ -n "$path" ] || continue
   [ -f "$path" ] || fail "scope file $path not found"
-  canonical=$(canonical_of "$path")
-  duplicate=0
-  for seen in ${scope_canonical[@]+"${scope_canonical[@]}"}; do
-    [ "$seen" = "$canonical" ] && duplicate=1
-  done
-  if [ "$duplicate" -eq 0 ]; then
-    scope_files+=("$path"); scope_canonical+=("$canonical")
-  fi
+  canonical=$(canonical_of "$path") \
+    || fail "cannot identify scope file $path: no python3 or stat inode identity"
+  scope_files+=("$path"); scope_canonical+=("$canonical")
 done <<<"${MUTANTS_FILES:-}"
+dedup_files=(${scope_files[@]+"${scope_files[@]}"})
+dedup_canonical=(${scope_canonical[@]+"${scope_canonical[@]}"})
+dedup_scope
+scope_files=(${dedup_files[@]+"${dedup_files[@]}"})
+scope_canonical=(${dedup_canonical[@]+"${dedup_canonical[@]}"})
 # Diff scope: changed Rust files against the base, intersected
 # with the files scope when both name a scope. Deleted files
 # leave the scope; an unresolvable or all-zero base fails. The
@@ -250,33 +333,58 @@ if [ -n "$diff_base" ]; then
       *) continue ;;
     esac
     [ -n "$rel" ] && [ -f "$repo_root/$path" ] || continue
-    canonical=$(canonical_of "$repo_root/$path")
+    canonical=$(canonical_of "$repo_root/$path") \
+      || fail "cannot identify changed file $path: no python3 or stat inode identity"
+    candidate=$rel
     if [ "${#scope_files[@]}" -gt 0 ]; then
-      in_scope=0
-      for scoped in "${scope_canonical[@]}"; do
-        [ "$scoped" = "$canonical" ] && in_scope=1
+      in_scope=0; named=
+      for ((i = 0; i < ${#scope_files[@]}; i++)); do
+        if [ "${scope_canonical[i]}" = "$canonical" ]; then
+          in_scope=1; named=${scope_files[i]}
+          [ -L "$named" ] || break
+        fi
       done
       [ "$in_scope" -eq 1 ] || continue
+      # The intersection spelling prefers the non-symlink name,
+      # then the files-named one, when that name is a plain
+      # tree-relative path; an absolute or .. spelling keeps the
+      # diff-relative name cargo-mutants matches against.
+      case "$named" in
+        /*|../*|*/../*|*/..|*//*) ;;
+        *)
+          if [ -L "$rel" ] && [ ! -L "$named" ]; then
+            candidate=$named
+          elif [ ! -L "$rel" ] && [ -L "$named" ]; then
+            candidate=$rel
+          else
+            candidate=$named
+          fi
+          ;;
+      esac
+      normalised_path "$candidate"; candidate=$normalised
     fi
-    duplicate=0
-    for seen in ${diff_canonical[@]+"${diff_canonical[@]}"}; do
-      [ "$seen" = "$canonical" ] && duplicate=1
-    done
-    if [ "$duplicate" -eq 0 ]; then
-      diff_files+=("$rel"); diff_canonical+=("$canonical")
-    fi
+    diff_files+=("$candidate"); diff_canonical+=("$canonical")
   done <"$diff_tmp"
   rm -f "$diff_tmp"
+  dedup_files=(${diff_files[@]+"${diff_files[@]}"})
+  dedup_canonical=(${diff_canonical[@]+"${diff_canonical[@]}"})
+  dedup_scope
+  diff_files=(${dedup_files[@]+"${dedup_files[@]}"})
+  diff_canonical=(${dedup_canonical[@]+"${dedup_canonical[@]}"})
   scope_files=(${diff_files[@]+"${diff_files[@]}"})
   scope_canonical=(${diff_canonical[@]+"${diff_canonical[@]}"})
 fi
+# Attached --file=<glob> form: a scope path starting with '-'
+# is a value, never flags.
 file_args=()
 for path in ${scope_files[@]+"${scope_files[@]}"}; do
-  file_args+=(--file "$path")
+  glob_escape "$path"
+  file_args+=("--file=$glob_escaped")
 done
 if [ "${MUTANTS_VALIDATE_ONLY:-}" = 1 ]; then
   # The action reads this to skip install and cache on an empty
-  # diff, and to run the shard step after a shard-cap failure.
+  # diff. A shard-cap failure above already emitted its result
+  # outputs in this step, so the shard step does not rerun it.
   if [ -n "$diff_base" ] && [ "${#scope_files[@]}" -eq 0 ]; then
     emit_outputs "scope=no-scope"
   else
@@ -307,9 +415,9 @@ fi
 # alias named mutants shadows the external subcommand and
 # replaces the check.
 mutants_bin="${CARGO_HOME:-$HOME/.cargo}/bin/cargo-mutants"
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) mutants_bin="$mutants_bin.exe" ;;
-esac
+if [ "$on_windows" -eq 1 ]; then
+  mutants_bin="$mutants_bin.exe"
+fi
 if [ ! -x "$mutants_bin" ]; then
   echo '- cargo-mutants is not installed; the shard did not run.' | summary
   flush_summary
@@ -344,7 +452,8 @@ if [ "${#scope_files[@]}" -gt 0 ]; then
   } | summary
   total=0
   for path in ${scope_files[@]+"${scope_files[@]}"}; do
-    if listing=$("$mutants_bin" --list ${list_args[@]+"${list_args[@]}"} --file "$path"); then
+    glob_escape "$path"
+    if listing=$("$mutants_bin" --list ${list_args[@]+"${list_args[@]}"} "--file=$glob_escaped"); then
       n=$(printf '%s' "$listing" | awk 'END { print NR }')
       [ -n "$listing" ] || n=0
       total=$((total + n))
