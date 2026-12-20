@@ -9,6 +9,30 @@ GITHUB_OUTPUT="$tmp/out" INPUT_CHECKS='actionlint,typos narration' \
   bash "$here/validate.sh" > /dev/null || fail "valid checks"
 grep -qx 'actionlint=true' "$tmp/out" || fail "actionlint output"
 grep -qx 'dependency-review=false' "$tmp/out" || fail "dependency-review output"
+# Every output is emitted for every selection, selected or
+# not, whatever separator or order the caller used.
+assert_outputs() {
+  local checks=$1
+  shift
+  : > "$tmp/out"
+  GITHUB_OUTPUT="$tmp/out" INPUT_CHECKS="$checks" \
+    bash "$here/validate.sh" > /dev/null || fail "valid checks: $checks"
+  test "$(wc -l < "$tmp/out" | tr -d ' ')" = "4" \
+    || fail "output count for '$checks': $(cat "$tmp/out")"
+  local pair
+  for pair in "$@"; do
+    grep -qx "$pair" "$tmp/out" \
+      || fail "output $pair for '$checks': $(cat "$tmp/out")"
+  done
+}
+assert_outputs 'actionlint,typos,narration,dependency-review' \
+  actionlint=true typos=true narration=true dependency-review=true
+assert_outputs 'typos' \
+  actionlint=false typos=true narration=false dependency-review=false
+assert_outputs 'dependency-review narration' \
+  actionlint=false typos=false narration=true dependency-review=true
+assert_outputs "$(printf 'actionlint\ndependency-review')" \
+  actionlint=true typos=false narration=false dependency-review=true
 for bad in '' 'bogus' 'typos,typos'; do
   if INPUT_CHECKS="$bad" bash "$here/validate.sh" > /dev/null 2>&1; then
     fail "accepted: '$bad'"
@@ -39,14 +63,71 @@ done
 # selection, and shellcheck presence asserts whenever the
 # actionlint check is selected, globs or not.
 action="$here/action.yml"
-for id in validate validate-typos validate-dependency-review install \
-    dependency-review-skip; do
-  grep -qx "      id: $id" "$action" || fail "missing step id: $id"
-done
-test "$(grep -c "always() && steps.validate.outputs" "$action")" -ge 6 \
-  || fail "check steps do not all gate on always() plus selection"
-test "$(grep -c 'continue-on-error: true' "$action")" -ge 8 \
-  || fail "installer/validators/checks are not all continue-on-error"
+# Each step carries its own condition: a count of always()
+# gates passes with one step gated on another check, so
+# assert every step's exact condition and error handling.
+step_lines() {
+  awk -v marker="$1" '
+    $0 == marker { in_step = 1 }
+    in_step && /^    - name:/ && $0 != marker && seen { exit }
+    in_step { print; seen = 1 }
+  ' "$action"
+}
+assert_step() {
+  local block
+  block=$(step_lines "      id: $1")
+  [ -n "$block" ] || fail "missing step id: $1"
+  if [ -n "$2" ]; then
+    grep -qxF "      if: $2" <<< "$block" \
+      || fail "step $1 condition is not: $2"
+  elif grep -q '^      if:' <<< "$block"; then
+    fail "step $1 has a condition"
+  fi
+  if [ "$3" = yes ]; then
+    grep -qx '      continue-on-error: true' <<< "$block" \
+      || fail "step $1 is not continue-on-error"
+  elif grep -q 'continue-on-error' <<< "$block"; then
+    fail "step $1 is continue-on-error"
+  fi
+}
+# shellcheck disable=SC2016
+assert_step validate '' no
+# shellcheck disable=SC2016
+assert_step validate-typos \
+  '${{ always() && steps.validate.outputs.typos == '\''true'\'' }}' yes
+# shellcheck disable=SC2016
+assert_step validate-dependency-review \
+  '${{ always() && steps.validate.outputs.dependency-review == '\''true'\'' }}' yes
+# shellcheck disable=SC2016
+assert_step install \
+  '${{ always() && steps.validate.outputs.actionlint == '\''true'\'' }}' yes
+# shellcheck disable=SC2016
+assert_step actionlint \
+  '${{ always() && steps.validate.outputs.actionlint == '\''true'\'' }}' yes
+# shellcheck disable=SC2016
+assert_step typos \
+  '${{ always() && steps.validate.outputs.typos == '\''true'\'' }}' yes
+# shellcheck disable=SC2016
+assert_step narration \
+  '${{ always() && steps.validate.outputs.narration == '\''true'\'' }}' yes
+# shellcheck disable=SC2016
+assert_step dependency-review-skip \
+  '${{ always() && steps.validate.outputs.dependency-review == '\''true'\'' && github.event_name != '\''pull_request'\'' }}' yes
+# shellcheck disable=SC2016
+assert_step dependency-review \
+  '${{ always() && steps.validate.outputs.dependency-review == '\''true'\'' && github.event_name == '\''pull_request'\'' }}' yes
+result_block=$(step_lines '    - name: Lint result')
+[ -n "$result_block" ] || fail "missing Lint result step"
+# shellcheck disable=SC2016
+grep -qxF '      if: ${{ always() }}' <<< "$result_block" \
+  || fail "result step does not always run"
+if grep -q 'continue-on-error' <<< "$result_block"; then
+  fail "result step is continue-on-error"
+fi
+# The narration step runs the checker self-test.
+grep -qx '        INPUT_SELF_TEST: "true"' \
+  <<< "$(step_lines '      id: narration')" \
+  || fail "narration step does not enable the self-test"
 grep -qx '        shellcheck --version' "$action" \
   || fail "shellcheck assert is not unconditional in the actionlint step"
 # shellcheck disable=SC2016

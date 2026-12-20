@@ -38,8 +38,11 @@ if ! [[ "$cache_scope" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
   echo "invalid cache-scope input: $cache_scope" >&2
   exit 2
 fi
+# A platform is os[/arch[/variant]]: one to three non-empty
+# segments, comma separated.
+platform='[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+){0,2}'
 if [ -n "${INPUT_PLATFORMS:-}" ] \
-  && ! [[ "${INPUT_PLATFORMS}" =~ ^[A-Za-z0-9_./-]+(,[[:space:]]*[A-Za-z0-9_./-]+)*$ ]]; then
+  && ! [[ "${INPUT_PLATFORMS}" =~ ^${platform}(,[[:space:]]*${platform})*$ ]]; then
   echo "invalid platforms input: ${INPUT_PLATFORMS}" >&2
   exit 2
 fi

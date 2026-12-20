@@ -3,16 +3,44 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# Every rust leg restores the cache and only main saves it.
-test "$(grep -c 'cache: "true"' "$here/rust-ci.yml")" = "4" \
-  || fail "rust template legs do not all set cache"
-test "$(grep -c 'cache-save-if-main: "true"' "$here/rust-ci.yml")" = "4" \
-  || fail "rust template legs do not all set cache-save-if-main"
-# A source change that breaks the image build builds on the
-# pull request: no paths filter on the docker template trigger.
-if grep -q '^    paths:' "$here/docker.yml"; then
-  fail "docker template pull_request trigger is paths-filtered"
-fi
+# Every rust leg restores the cache and only main saves it,
+# per job: a template-wide count passes with the cache moved
+# to a job that builds nothing. The other jobs set no cache.
+job_block() {
+  awk -v job="  $1:" '
+    $0 == job { in_job = 1; print; next }
+    in_job && /^  [a-z]/ { exit }
+    in_job { print }
+  ' "$2"
+}
+for job in test msrv rust-macos rust-windows; do
+  block=$(job_block "$job" "$here/rust-ci.yml")
+  [ -n "$block" ] || fail "rust template has no $job job"
+  grep -qx '          cache: "true"' <<< "$block" \
+    || fail "rust template $job does not set cache"
+  grep -qx '          cache-save-if-main: "true"' <<< "$block" \
+    || fail "rust template $job does not set cache-save-if-main"
+done
+for job in changes lint gate; do
+  block=$(job_block "$job" "$here/rust-ci.yml")
+  [ -n "$block" ] || fail "rust template has no $job job"
+  if grep -q 'cache' <<< "$block"; then
+    fail "rust template $job sets cache inputs"
+  fi
+done
+block=$(job_block docker "$here/docker.yml")
+[ -n "$block" ] || fail "docker template has no docker job"
+grep -qx '          cache-scope: tool' <<< "$block" \
+  || fail "docker template job does not set its cache scope"
+# Neither template filters its trigger by path: the rust
+# template gates heavy jobs on the paths-filter output, and
+# a source change that breaks the image build builds on the
+# pull request. paths and paths-ignore both filter.
+for template in rust-ci.yml docker.yml; do
+  if grep -Eq '^    paths(-ignore)?:' "$here/$template"; then
+    fail "$template trigger is paths-filtered"
+  fi
+done
 # Every shared-ci pin in a template names the same release: the
 # template pins one release SHA for every action.
 for template in rust-ci.yml docker.yml; do
@@ -21,4 +49,18 @@ for template in rust-ci.yml docker.yml; do
   test "$versions" = "v3.0.0" \
     || fail "$template pin versions are not one v3.0.0: $versions"
 done
+# Each named pin is present: one version across the template
+# still passes when a pin line disappears.
+test "$(grep -c 'shared-ci-actions/paths-filter@' "$here/rust-ci.yml")" = "1" \
+  || fail "rust template paths-filter pin"
+test "$(grep -c 'shared-ci-actions/lint@' "$here/rust-ci.yml")" = "1" \
+  || fail "rust template lint pin"
+test "$(grep -c 'shared-ci-actions/rust-checks@' "$here/rust-ci.yml")" = "4" \
+  || fail "rust template rust-checks pins"
+test "$(grep -c 'shared-ci-actions/read-rust-version@' "$here/rust-ci.yml")" = "1" \
+  || fail "rust template read-rust-version pin"
+test "$(grep -c 'shared-ci-actions/gate@' "$here/rust-ci.yml")" = "1" \
+  || fail "rust template gate pin"
+test "$(grep -c 'shared-ci-actions/docker-build@' "$here/docker.yml")" = "1" \
+  || fail "docker template docker-build pin"
 echo "templates tests passed"
