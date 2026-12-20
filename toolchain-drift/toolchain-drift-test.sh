@@ -51,4 +51,26 @@ grep -qF '${RUST_IMAGE}' "$tmp/log" \
 printf 'FROM --platform=$BUILDPLATFORM rust:1.96.1 AS build\nFROM --platform=${BUILDPLATFORM} debian:bookworm AS runtime\n' \
   >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "ARG platform"; }
+# A comment line inside a continuation does not end it: the
+# split FROM still counts, matching or drifting, beside a
+# matching stage too.
+printf 'FROM rust:1.96.1 AS build\nFROM \\\n# comment\nrust:1.95.0 AS runtime\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "drift behind a continuation comment accepted"
+grep -q 'tag 1.95.0 drifts' "$tmp/log" \
+  || fail "drift behind a continuation comment unnamed"
+printf 'FROM \\\n  # comment\n  rust:1.96.1 AS build\n' >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "matching split FROM"; }
+# A non-backslash escape directive changes the continuation
+# character, so the FROM lines cannot be checked as written:
+# it fails closed naming the directive, beside a matching
+# stage too. The backslash directive stays allowed.
+# shellcheck disable=SC2016 # the escape form is literal Dockerfile text
+printf '# escape=`\nFROM rust:1.96.1 AS build\nFROM rust:1.95.0 `\nAS runtime\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "backtick escape directive accepted"
+grep -qF "escape directive '\`'" "$tmp/log" \
+  || fail "escape directive unnamed"
+printf '# escape=\\\nFROM rust:1.96.1 AS build\n' >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "backslash escape directive"; }
 echo "toolchain-drift tests passed"
