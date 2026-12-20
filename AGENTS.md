@@ -100,8 +100,9 @@ shared repository has no Cargo project for them to check.
   a comment. The actionlint binary is pinned by version and sha256 digest and moves by hand;
   Dependabot proposes the other updates, grouping the codeql init/analyze pair, the
   attest-build-provenance pin pair, and the typos and dependency-review pins repeated in
-  `lint` so each pair moves together. A CI guard holds every repeated pin, the hand-moved
-  actionlint pair included, to one value.
+  `lint` so each pair moves together. A CI guard checks each copy of every repeated
+  pin complete, the hand-moved actionlint pair included, and holds the copies to
+  one value.
 - Fail closed: an empty or unresolvable `lockfile-crates` `base`,
   an empty `output` or one naming the Cargo.lock, no Cargo.lock at the base or `HEAD` exit non-zero.
   An unknown, empty, or repeated `freshness` check, `deny-args` outside the cargo-deny check
