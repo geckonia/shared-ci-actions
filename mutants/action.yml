@@ -78,9 +78,9 @@ inputs:
   budget-minutes:
     description: >-
       Wall-clock budget for the shard run in minutes, needs
-      GNU timeout (coreutils timeout or gtimeout, verified
-      in validate for a run scope; a no-scope diff needs
-      none). A run over budget stops with
+      GNU timeout (coreutils timeout, gtimeout or
+      gnutimeout, verified in validate for a run scope; a
+      no-scope diff needs none). A run over budget stops with
       result budget-exceeded. The job timeout stays with
       the caller, above this budget. Empty fails
       validation.

@@ -100,7 +100,7 @@ run() {
 reset_case() {
   : >"$tmp/cargo.log"; : >"$tmp/summary.md"; : >"$tmp/output.txt"
   rm -rf "$tmp/mutants.out" "$tmp/sub/mutants.out"
-  rm -f "$tmp/bin/timeout" "$tmp/bin/gtimeout" "$tmp/bin/date" "$tmp/bin/python3" "$tmp/bin/stat" "$tmp/bin/mktemp" "$tmp/cargo.log.date-count"
+  rm -f "$tmp/bin/timeout" "$tmp/bin/gtimeout" "$tmp/bin/gnutimeout" "$tmp/bin/date" "$tmp/bin/python3" "$tmp/bin/stat" "$tmp/bin/mktemp" "$tmp/cargo.log.date-count"
   unset SUMMARY OUTPUT SHARD FILES ARGS DIFF_BASE MAX_SHARDS MAX_MUTANTS BUDGET STUB_VERSION LIST_RC MUTANTS_RC \
     CAUGHT MISSED TIMEDOUT UNVIABLE MISSED_UNTERMINATED UNREADABLE_CAUGHT UNREADABLE_MISSED CAUGHT_DIR \
     WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES VALIDATE_ONLY LIST_SHARD_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC TMPDIR_OVERRIDE PATH_OVERRIDE
@@ -654,15 +654,19 @@ grep_q 'result=caught' "$tmp/output.txt"
 # Unset cap inputs take the script defaults, matching the
 # action defaults: 17 shards over the 16 cap, and a shard
 # over the 12-mutant cap, both fail budget-exceeded.
+# Clean environment: an inherited job environment (validate
+# mode, cache, diff base, stub controls) must not leak into
+# these run cases; the caps and budget stay unset so the
+# script defaults are what is tested.
 reset_case
 set +e
-(cd "$tmp" && PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" \
-  CARGO_HOME="$tmp/cargo-home" GITHUB_STEP_SUMMARY="$tmp/summary.md" \
+(cd "$tmp" && env -i PATH="$tmp/bin:$PATH" HOME="$tmp" \
+  CARGO_LOG="$tmp/cargo.log" CARGO_HOME="$tmp/cargo-home" \
+  GITHUB_STEP_SUMMARY="$tmp/summary.md" \
   GITHUB_OUTPUT="$tmp/output.txt" MUTANTS_VERSION=25.3.1 \
   MUTANTS_SHARD=0 MUTANTS_SHARDS=17 MUTANTS_FILES=src/lib.rs \
   MUTANTS_ARGS=--no-shuffle WORKING_DIRECTORY=. \
-  env -u MUTANTS_MAX_SHARDS -u MUTANTS_MAX_MUTANTS \
-    -u MUTANTS_BUDGET_MINUTES bash "$here/mutants.sh") \
+  bash "$here/mutants.sh") \
   >"$tmp/log" 2>&1
 rc=$?
 set -e
@@ -670,14 +674,14 @@ set -e
 grep_q 'over the max-shards cap 16' "$tmp/summary.md"
 reset_case
 set +e
-(cd "$tmp" && PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" \
-  CARGO_HOME="$tmp/cargo-home" GITHUB_STEP_SUMMARY="$tmp/summary.md" \
+(cd "$tmp" && env -i PATH="$tmp/bin:$PATH" HOME="$tmp" \
+  CARGO_LOG="$tmp/cargo.log" CARGO_HOME="$tmp/cargo-home" \
+  GITHUB_STEP_SUMMARY="$tmp/summary.md" \
   GITHUB_OUTPUT="$tmp/output.txt" MUTANTS_VERSION=25.3.1 \
   MUTANTS_SHARD=1 MUTANTS_SHARDS=16 MUTANTS_FILES=src/lib.rs \
   MUTANTS_ARGS=--no-shuffle WORKING_DIRECTORY=. \
   LIST_SHARD_COUNT=13 \
-  env -u MUTANTS_MAX_SHARDS -u MUTANTS_MAX_MUTANTS \
-    -u MUTANTS_BUDGET_MINUTES bash "$here/mutants.sh") \
+  bash "$here/mutants.sh") \
   >"$tmp/log" 2>&1
 rc=$?
 set -e
@@ -795,11 +799,14 @@ reset_case
 # A non-GNU timeout is refused by name in validate, before
 # install and cache spend, and in the run step before the tool
 # runs: presence alone would let it fail the run as a
-# cargo-mutants failure. gtimeout naming GNU coreutils is
-# accepted and is the binary the budget wraps the run in.
+# cargo-mutants failure. Every candidate is stubbed non-GNU,
+# so a GNU gtimeout or gnutimeout on the host PATH cannot
+# qualify the case. gtimeout naming GNU coreutils is accepted
+# and is the binary the budget wraps the run in.
 for validate_only in 1 ''; do
   reset_case
-  cat >"$tmp/bin/timeout" <<'STUB'
+  for candidate in timeout gtimeout gnutimeout; do
+    cat >"$tmp/bin/$candidate" <<'STUB'
 #!/usr/bin/env bash
 case "${1:-}" in
   --version) echo "timeout (busybox) 1.36"; exit 0 ;;
@@ -807,9 +814,10 @@ case "${1:-}" in
 esac
 shift; exec "$@"
 STUB
-  chmod +x "$tmp/bin/timeout"
+  done
+  chmod +x "$tmp/bin/timeout" "$tmp/bin/gtimeout" "$tmp/bin/gnutimeout"
   VALIDATE_ONLY=$validate_only expect_rc 1
-  grep_q 'budget-minutes needs GNU timeout (coreutils timeout or gtimeout)' "$tmp/log"
+  grep_q 'budget-minutes needs GNU timeout (coreutils timeout, gtimeout or gnutimeout)' "$tmp/log"
   grep_q 'result=tool-failed' "$tmp/output.txt"
   grep -q 'scope=' "$tmp/output.txt" \
     && fail "non-GNU timeout validate emitted a scope"
@@ -833,6 +841,35 @@ STUB
 chmod +x "$tmp/bin/timeout" "$tmp/bin/gtimeout"
 expect_rc 0
 grep_q 'gtimeout --signal=TERM --kill-after=10s 45m' "$tmp/cargo.log"
+grep_q 'result=caught' "$tmp/output.txt"
+# A uutils timeout is not GNU timeout: its kill-after KILL
+# reaches only the direct child, not the process group.
+# gnutimeout naming GNU coreutils is accepted and is the
+# binary the budget wraps the run in. gtimeout is stubbed
+# non-GNU so a GNU host gtimeout cannot qualify first.
+reset_case
+cat >"$tmp/bin/gtimeout" <<'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo "timeout (busybox) 1.36"; exit 0; fi
+printf 'gtimeout %s\n' "$*" >>"$CARGO_LOG"
+shift 3; exec "$@"
+STUB
+cat >"$tmp/bin/timeout" <<'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo "timeout (uutils coreutils) 0.10.0"; exit 0; fi
+printf 'timeout %s\n' "$*" >>"$CARGO_LOG"
+shift 3; exec "$@"
+STUB
+cat >"$tmp/bin/gnutimeout" <<'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo "timeout (GNU coreutils) 9.7"; exit 0; fi
+printf 'gnutimeout %s\n' "$*" >>"$CARGO_LOG"
+shift 3; exec "$@"
+STUB
+chmod +x "$tmp/bin/timeout" "$tmp/bin/gtimeout" "$tmp/bin/gnutimeout"
+expect_rc 0
+grep_q 'gnutimeout --signal=TERM --kill-after=10s 45m' "$tmp/cargo.log"
+grep -q '^timeout ' "$tmp/cargo.log" && fail "uutils timeout wrapped the run"
 grep_q 'result=caught' "$tmp/output.txt"
 
 # Diff scope: changed Rust files only, intersected with files.

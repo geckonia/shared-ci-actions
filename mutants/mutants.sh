@@ -364,23 +364,26 @@ budget_minutes=${MUTANTS_BUDGET_MINUTES-45}
 [[ $budget_minutes =~ ^[1-9][0-9]*$ ]] || fail "budget-minutes '$budget_minutes' is not a positive number"
 [ "${#budget_minutes}" -le 9 ] || fail "budget-minutes '$budget_minutes' is too large"
 # The wall-clock budget wraps the run in GNU timeout: --signal
-# and --kill-after are GNU flags, so presence is not enough --
-# a non-GNU timeout passes a presence check and fails the run
-# as a cargo-mutants failure. timeout or gtimeout (the macOS
-# coreutils name) qualifies only when --version names GNU
-# coreutils. Resolved once the scope is known to run, below:
-# a no-scope shard needs no timeout at all.
+# and --kill-after are GNU flags, and the kill-after KILL must
+# reach the whole process group, so presence is not enough --
+# a non-GNU timeout passes a presence check and either fails
+# the run as a cargo-mutants failure or leaves TERM-ignoring
+# children running past the budget. timeout, gtimeout (the
+# macOS coreutils name) or gnutimeout (the GNU name where
+# uutils is the default timeout) qualifies only when
+# --version names GNU coreutils. Resolved once the scope is
+# known to run, below: a no-scope shard needs no timeout.
 timeout_bin=
 require_gnu_timeout() {
   local candidate version
-  for candidate in timeout gtimeout; do
+  for candidate in timeout gtimeout gnutimeout; do
     command -v "$candidate" > /dev/null 2>&1 || continue
     version=$("$candidate" --version 2>/dev/null) || continue
     case "$version" in
       *"(GNU coreutils)"*) timeout_bin=$candidate; return 0 ;;
     esac
   done
-  fail "budget-minutes needs GNU timeout (coreutils timeout or gtimeout); the shard did not run"
+  fail "budget-minutes needs GNU timeout (coreutils timeout, gtimeout or gnutimeout); the shard did not run"
 }
 # Default only when unset: an empty cache boolean is invalid,
 # not true, matching the action cache step's exact true check.
