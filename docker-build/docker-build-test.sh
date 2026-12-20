@@ -36,4 +36,59 @@ for bad in \
   fi
 done
 
+# A Dockerfile override names the file to build: the context
+# needs no Dockerfile of its own, a missing or directory
+# override fails even when the context has one, and an empty
+# override takes the context default.
+mkdir -p "$tmp/bare" "$tmp/elsewhere"
+printf 'FROM scratch\n' > "$tmp/elsewhere/Dockerfile.custom"
+INPUT_CONTEXT="$tmp/bare" INPUT_FILE="$tmp/elsewhere/Dockerfile.custom" \
+  bash "$here/validate.sh" > /dev/null || fail "Dockerfile override"
+INPUT_CONTEXT="$tmp/context" INPUT_FILE='' \
+  bash "$here/validate.sh" > /dev/null || fail "empty override default"
+for bad in \
+  "INPUT_CONTEXT=$tmp/context INPUT_FILE=$tmp/elsewhere/missing" \
+  "INPUT_CONTEXT=$tmp/context INPUT_FILE=$tmp/elsewhere" \
+  "INPUT_CONTEXT=$tmp/bare"; do
+  # shellcheck disable=SC2086
+  if env $bad bash "$here/validate.sh" > /dev/null 2>&1; then
+    fail "accepted: $bad"
+  fi
+done
+
+# Valid platform lists build every named platform; an empty
+# entry or a separator that is not a comma fails.
+for platforms in 'linux/amd64' 'linux/amd64,linux/arm64' \
+    'linux/amd64, linux/arm64' 'linux/arm/v7' \
+    'linux/amd64,linux/arm64,linux/arm/v7'; do
+  INPUT_CONTEXT="$tmp/context" INPUT_PLATFORMS="$platforms" \
+    bash "$here/validate.sh" > /dev/null \
+    || fail "valid platforms: $platforms"
+done
+for platforms in 'linux/amd64,' ',linux/amd64' \
+    'linux/amd64,,linux/arm64' 'linux/amd64 linux/arm64' \
+    'linux/amd64;linux/arm64' '/amd64' 'linux/'; do
+  if INPUT_CONTEXT="$tmp/context" INPUT_PLATFORMS="$platforms" \
+      bash "$here/validate.sh" > /dev/null 2>&1; then
+    fail "accepted platforms: $platforms"
+  fi
+done
+
+# The action forwards every build input and the layer cache.
+action="$here/action.yml"
+# shellcheck disable=SC2016
+for line in \
+    '        context: ${{ inputs.context }}' \
+    '        file: ${{ inputs.file }}' \
+    '        tags: ${{ inputs.tags }}' \
+    '        platforms: ${{ inputs.platforms }}' \
+    '        push: ${{ inputs.push }}' \
+    '        build-args: ${{ inputs.build-args }}' \
+    '        target: ${{ inputs.target }}' \
+    '        provenance: ${{ inputs.provenance }}' \
+    '        cache-from: type=gha,scope=${{ inputs.cache-scope }}' \
+    '        cache-to: type=gha,mode=max,scope=${{ inputs.cache-scope }}'; do
+  grep -qxF "$line" "$action" || fail "action does not forward: $line"
+done
+
 echo "docker-build tests passed"
