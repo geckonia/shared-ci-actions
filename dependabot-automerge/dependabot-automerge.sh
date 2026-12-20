@@ -14,38 +14,62 @@ repo=${REPOSITORY_INPUT:-${GITHUB_REPOSITORY:-}}
 disable_auto() {
   local state
   state=$(gh pr view "$PR_NUMBER" --repo "$repo" --json autoMergeRequest -q '.autoMergeRequest != null') \
-    || fail "cannot read auto-merge state of PR #$PR_NUMBER"
+    || return 1
   case "$state" in
     true) gh pr merge --disable-auto "$PR_NUMBER" --repo "$repo" ;;
     false) ;;
-    *) fail "unexpected auto-merge state '$state' for PR #$PR_NUMBER" ;;
+    *) return 1 ;;
   esac
 }
+# Clearing is not gated on reading the flag state back: when
+# that read fails, the disable still goes out directly.
+clear_flag() {
+  disable_auto || gh pr merge --disable-auto "$PR_NUMBER" \
+    --repo "$repo" >/dev/null 2>&1
+}
+clear_or_fail() {
+  clear_flag || fail "cannot clear auto-merge flag of PR #$PR_NUMBER"
+}
+# A failure after the flag may be set clears it before failing.
+fail_cleared() {
+  if clear_flag; then
+    fail "$1; flag cleared"
+  else
+    fail "$1; could not clear auto-merge flag"
+  fi
+}
 if [ "$MODE" = revoke ]; then
-  disable_auto
+  clear_or_fail
   exit 0
 fi
 # The PR identity, read whole: fetch-metadata describes the
 # dependencies, but only the PR itself says whose it is, where
-# its head lives, and whether it can merge at all. An
-# unreadable identity fails; a definite ineligible one leaves
-# the PR manual.
+# its head lives, and whether it can merge at all. An identity
+# that cannot be read or parsed returns non-zero with the
+# reason in identity_error, so the caller clears any flag
+# before failing; a definite ineligible one leaves the PR
+# manual. Every field is validated present and typed in jq:
+# a null head repository or author is unparsable, never an
+# empty field shifting the rest.
 read_identity() {
   local json fields
   json=$(gh pr view "$PR_NUMBER" --repo "$repo" \
     --json author,headRepository,isCrossRepository,isDraft,state,headRefOid) \
-    || fail "cannot read PR #$PR_NUMBER"
-  fields=$(printf '%s' "$json" | jq -r '
-    [(.author.login // ""), (.headRepository.nameWithOwner // ""),
-     (.isCrossRepository | tostring), (.isDraft | tostring),
-     (.state // ""), (.headRefOid // "")] | @tsv' 2>/dev/null) \
-    || fail "cannot parse PR #$PR_NUMBER identity"
+    || { identity_error="cannot read PR #$PR_NUMBER"; return 1; }
+  fields=$(printf '%s' "$json" | jq -er '
+    select((.author.login | type == "string" and length > 0)
+      and (.headRepository.nameWithOwner
+        | type == "string" and length > 0)
+      and (.isCrossRepository | type == "boolean")
+      and (.isDraft | type == "boolean")
+      and (.state | type == "string" and length > 0)
+      and (.headRefOid | type == "string" and length > 0))
+    | [.author.login, .headRepository.nameWithOwner,
+       (.isCrossRepository | tostring), (.isDraft | tostring),
+       .state, .headRefOid] | @tsv' 2>/dev/null) \
+    || { identity_error="cannot parse PR #$PR_NUMBER identity"; return 1; }
   IFS="$(printf '\t')" read -r pr_author head_repo cross draft state head_oid \
     <<<"$fields"
-  case "$cross" in true|false) ;; *) fail "cannot parse PR #$PR_NUMBER identity" ;; esac
-  case "$draft" in true|false) ;; *) fail "cannot parse PR #$PR_NUMBER identity" ;; esac
-  [ -n "$pr_author" ] && [ -n "$state" ] && [ -n "$head_oid" ] \
-    || fail "cannot parse PR #$PR_NUMBER identity"
 }
 head_in_repo() {
   # Repository names compare case-insensitively, as GitHub
@@ -66,11 +90,11 @@ identity_reason() {
     echo "PR is a draft"
   fi
 }
-read_identity
+read_identity || fail_cleared "$identity_error"
 reason=$(identity_reason)
 if [ -n "$reason" ]; then
   echo "$reason; leaving manual"
-  disable_auto
+  clear_or_fail
   exit 0
 fi
 before=$head_oid
@@ -87,22 +111,22 @@ ok=$(printf '%s' "${DEPS_JSON:-}" | jq -r --argjson excluded "$excluded_json" '
   then "true" else "false" end' 2>/dev/null || echo false)
 if [ "$ok" != true ]; then
   echo "dependency policy does not allow auto-merge; leaving manual"
-  disable_auto
+  clear_or_fail
   exit 0
 fi
 authors=$(gh api "repos/$repo/pulls/$PR_NUMBER/commits" --paginate \
   | jq -sr 'add | [.[] | (.author.login // "UNKNOWN")] | unique | join(",")' 2>/dev/null || echo UNKNOWN)
-read_identity
+read_identity || fail_cleared "$identity_error"
 after=$head_oid
 if [ "$before" != "$after" ]; then
   echo "HEAD moved during check; clearing any stale flag"
-  disable_auto
+  clear_or_fail
   exit 0
 fi
 reason=$(identity_reason)
 if [ -n "$reason" ]; then
   echo "$reason; leaving manual"
-  disable_auto
+  clear_or_fail
   exit 0
 fi
 if [ "$authors" = "dependabot[bot]" ]; then
@@ -111,17 +135,17 @@ if [ "$authors" = "dependabot[bot]" ]; then
   # clears the flag again and fails the step.
   gh pr merge --auto --rebase --match-head-commit "$after" \
     "$PR_NUMBER" --repo "$repo"
-  read_identity
+  read_identity || fail_cleared "$identity_error"
   if [ "$head_oid" != "$after" ] \
       || [ "$pr_author" != "dependabot[bot]" ] \
       || [ "$cross" != false ] || ! head_in_repo \
       || [ "$draft" != false ] \
       || { [ "$state" != OPEN ] && [ "$state" != MERGED ]; }; then
-    disable_auto
-    fail "PR #$PR_NUMBER identity changed while enabling auto-merge; flag cleared"
+    fail_cleared \
+      "PR #$PR_NUMBER identity changed while enabling auto-merge"
   fi
 else
   safe=$(printf '%s' "$authors" | tr '\r\n' '  ' | cut -c1-200)
   echo "non-Dependabot commits present ($safe); leaving manual"
-  disable_auto
+  clear_or_fail
 fi

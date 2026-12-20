@@ -8,10 +8,21 @@ cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
 case "$*" in
-  "pr view"*"autoMergeRequest"*) printf '%s' "${FAKE_AUTO:-false}" ;;
+  "pr view"*"autoMergeRequest"*)
+    [ -n "${FAKE_AUTO_READ_FAIL:-}" ] && exit 1
+    printf '%s' "${FAKE_AUTO:-false}" ;;
   "pr view"*"author"*)
     n=$(cat "$GH_COUNT" 2>/dev/null || echo 0); n=$((n + 1))
     printf '%s' "$n" >"$GH_COUNT"
+    # A raw identity payload replaces the shaped one: for every
+    # read, or only the post-enable recheck (the third read).
+    if [ "$n" -ge 3 ] && [ -n "${FAKE_IDENTITY_AFTER:-}" ]; then
+      [ "$FAKE_IDENTITY_AFTER" = __FAIL__ ] && exit 1
+      printf '%s' "$FAKE_IDENTITY_AFTER"; exit 0
+    fi
+    if [ -n "${FAKE_IDENTITY:-}" ]; then
+      printf '%s' "$FAKE_IDENTITY"; exit 0
+    fi
     head_repo=${FAKE_HEAD_REPO:-owner/repo}
     # The third identity read is the post-enable recheck.
     if [ "$n" -ge 3 ] && [ -n "${FAKE_HEAD_REPO_AFTER:-}" ]; then
@@ -91,4 +102,44 @@ grep -qx 'pr merge --disable-auto 7 --repo owner/repo' "$tmp/gh.log" \
   || fail "flag not cleared after head repo moved"
 grep -q 'identity changed while enabling auto-merge' "$tmp/log" \
   || fail "head repo move not named"
+# An identity that cannot be parsed on the post-enable recheck
+# clears the flag just enabled before failing: a null head
+# repository, a null author or cross flag, a non-JSON body, and
+# a failed read are all unparsable the same way.
+for payload in \
+  '{"author":{"login":"dependabot[bot]"},"headRepository":null,"isCrossRepository":false,"isDraft":false,"state":"OPEN","headRefOid":"abc123"}' \
+  '{"author":null,"headRepository":{"nameWithOwner":"owner/repo"},"isCrossRepository":false,"isDraft":false,"state":"OPEN","headRefOid":"abc123"}' \
+  '{"author":{"login":"dependabot[bot]"},"headRepository":{"nameWithOwner":"owner/repo"},"isCrossRepository":null,"isDraft":false,"state":"OPEN","headRefOid":"abc123"}' \
+  'not-json' '__FAIL__'; do
+  : >"$tmp/gh.log"; rm -f "$tmp/count"
+  if FAKE_IDENTITY_AFTER="$payload" FAKE_AUTO=true \
+      run >"$tmp/log" 2>&1; then
+    fail "unparsable post-enable identity accepted: $payload"
+  fi
+  grep -qx 'pr merge --auto --rebase --match-head-commit abc123 7 --repo owner/repo' \
+    "$tmp/gh.log" || fail "enable missing before the recheck: $payload"
+  grep -qx 'pr merge --disable-auto 7 --repo owner/repo' "$tmp/gh.log" \
+    || fail "flag not cleared on unparsable recheck: $payload"
+  grep -q 'flag cleared' "$tmp/log" \
+    || fail "recheck parse failure not named cleared: $payload"
+done
+# The clearing attempt is not gated on reading the flag state
+# back: when that read fails, the disable still goes out.
+: >"$tmp/gh.log"; rm -f "$tmp/count"
+if FAKE_IDENTITY_AFTER='not-json' FAKE_AUTO_READ_FAIL=1 \
+    run >"$tmp/log" 2>&1; then
+  fail "unparsable post-enable identity accepted (state read down)"
+fi
+grep -qx 'pr merge --disable-auto 7 --repo owner/repo' "$tmp/gh.log" \
+  || fail "disable not attempted when the state read failed"
+# An unparsable identity before the enable clears a stale flag
+# the same way and never enables.
+: >"$tmp/gh.log"; rm -f "$tmp/count"
+if FAKE_IDENTITY='not-json' FAKE_AUTO=true run >"$tmp/log" 2>&1; then
+  fail "unparsable identity accepted"
+fi
+grep -q 'pr merge --auto' "$tmp/gh.log" \
+  && fail "unparsable identity auto-merged" || true
+grep -qx 'pr merge --disable-auto 7 --repo owner/repo' "$tmp/gh.log" \
+  || fail "stale flag not cleared on unparsable identity"
 echo "dependabot-automerge tests passed"
