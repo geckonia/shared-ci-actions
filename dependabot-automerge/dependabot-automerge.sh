@@ -47,15 +47,18 @@ read_identity() {
   [ -n "$pr_author" ] && [ -n "$state" ] && [ -n "$head_oid" ] \
     || fail "cannot parse PR #$PR_NUMBER identity"
 }
-identity_reason() {
+head_in_repo() {
   # Repository names compare case-insensitively, as GitHub
   # resolves them.
   local repo_lc head_lc
   repo_lc=$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')
   head_lc=$(printf '%s' "$head_repo" | tr '[:upper:]' '[:lower:]')
+  [ "$head_lc" = "$repo_lc" ]
+}
+identity_reason() {
   if [ "$pr_author" != "dependabot[bot]" ]; then
     echo "PR author is not dependabot[bot]"
-  elif [ "$cross" != false ] || [ "$head_lc" != "$repo_lc" ]; then
+  elif [ "$cross" != false ] || ! head_in_repo; then
     echo "PR head is not in $repo"
   elif [ "$state" != OPEN ]; then
     echo "PR is not open"
@@ -111,7 +114,8 @@ if [ "$authors" = "dependabot[bot]" ]; then
   read_identity
   if [ "$head_oid" != "$after" ] \
       || [ "$pr_author" != "dependabot[bot]" ] \
-      || [ "$cross" != false ] || [ "$draft" != false ] \
+      || [ "$cross" != false ] || ! head_in_repo \
+      || [ "$draft" != false ] \
       || { [ "$state" != OPEN ] && [ "$state" != MERGED ]; }; then
     disable_auto
     fail "PR #$PR_NUMBER identity changed while enabling auto-merge; flag cleared"

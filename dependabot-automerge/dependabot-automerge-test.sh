@@ -10,9 +10,16 @@ printf '%s\n' "$*" >>"$GH_LOG"
 case "$*" in
   "pr view"*"autoMergeRequest"*) printf '%s' "${FAKE_AUTO:-false}" ;;
   "pr view"*"author"*)
+    n=$(cat "$GH_COUNT" 2>/dev/null || echo 0); n=$((n + 1))
+    printf '%s' "$n" >"$GH_COUNT"
+    head_repo=${FAKE_HEAD_REPO:-owner/repo}
+    # The third identity read is the post-enable recheck.
+    if [ "$n" -ge 3 ] && [ -n "${FAKE_HEAD_REPO_AFTER:-}" ]; then
+      head_repo=$FAKE_HEAD_REPO_AFTER
+    fi
     printf '{"author":{"login":"%s"},"headRepository":{"nameWithOwner":"%s"},"isCrossRepository":%s,"isDraft":%s,"state":"%s","headRefOid":"%s"}' \
       "${FAKE_PR_AUTHOR:-dependabot[bot]}" \
-      "${FAKE_HEAD_REPO:-owner/repo}" \
+      "$head_repo" \
       "${FAKE_CROSS:-false}" "${FAKE_DRAFT:-false}" \
       "${FAKE_STATE:-OPEN}" "${FAKE_HEAD:-abc123}" ;;
   "pr view"*"headRefOid"*) printf '%s' "${FAKE_HEAD:-abc123}" ;;
@@ -24,7 +31,8 @@ EOF
 chmod +x "$tmp/bin/gh"
 default_deps='[{"dependencyName":"serde","updateType":"version-update:semver-minor"}]'
 run() {
-  PATH="$tmp/bin:$PATH" GH_LOG="$tmp/gh.log" MODE="${MODE-enable}" PR_NUMBER=7 \
+  PATH="$tmp/bin:$PATH" GH_LOG="$tmp/gh.log" GH_COUNT="$tmp/count" \
+    MODE="${MODE-enable}" PR_NUMBER=7 \
     DEPS_JSON="${DEPS_JSON-$default_deps}" \
     EXCLUDED_DEPS="${EXCLUDED_DEPS-rmcp}" REPOSITORY_INPUT=owner/repo \
     bash "$here/dependabot-automerge.sh"
@@ -63,4 +71,24 @@ for fake in 'FAKE_PR_AUTHOR=human' 'FAKE_CROSS=true' \
 done
 : >"$tmp/gh.log"; MODE=revoke FAKE_AUTO=true run >"$tmp/log" 2>&1 || fail "revoke"
 grep -qx 'pr merge --disable-auto 7 --repo owner/repo' "$tmp/gh.log" || fail "revoke clears flag"
+# Repository names compare case-insensitively on the
+# post-enable recheck too.
+: >"$tmp/gh.log"; rm -f "$tmp/count"
+FAKE_HEAD_REPO=Owner/Repo run >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "head repo case run"; }
+grep -qx 'pr merge --auto --rebase --match-head-commit abc123 7 --repo owner/repo' \
+  "$tmp/gh.log" || fail "head repo case variant not auto-merged"
+# A head repository that moves under the enable clears the
+# flag again and fails the step, like a moved head or author.
+: >"$tmp/gh.log"; rm -f "$tmp/count"
+if FAKE_HEAD_REPO_AFTER=other/repo FAKE_AUTO=true \
+    run >"$tmp/log" 2>&1; then
+  fail "head repo moved under the enable accepted"
+fi
+grep -qx 'pr merge --auto --rebase --match-head-commit abc123 7 --repo owner/repo' \
+  "$tmp/gh.log" || fail "enable missing before the recheck"
+grep -qx 'pr merge --disable-auto 7 --repo owner/repo' "$tmp/gh.log" \
+  || fail "flag not cleared after head repo moved"
+grep -q 'identity changed while enabling auto-merge' "$tmp/log" \
+  || fail "head repo move not named"
 echo "dependabot-automerge tests passed"
