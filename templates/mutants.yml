@@ -2,11 +2,26 @@
 # replace the pin placeholders with the release SHA. The
 # scheduled run names its budget: shard count, mutants per
 # shard, wall clock per shard, and the job timeout above the
-# budget. A run over a cap fails with that named. Pull request
-# runs scope to changed Rust files with diff-base instead of
-# the whole workspace. setup-rust and mutants ship in the same
-# v3.0.0 release; copy this template from that release, not
-# from an earlier one.
+# budget. A run over a cap fails with that named.
+#
+# setup-rust and mutants ship in the same v3.0.0 release
+# (setup-rust is #13); copy this template from that
+# release, not from an earlier one. setup-rust owns the cargo
+# cache here, so mutants sets cache false: one cache per job.
+# Cache saves happen on main only (setup-rust by its
+# cache-save-if-main default); other branch refs restore
+# only and tag refs neither restore nor save.
+# Without setup-rust, install a toolchain another way and
+# drop cache false; the mutants cache default then applies,
+# with the same main-only saves.
+#
+# Pull request variant: add a pull_request trigger, check out
+# with fetch-depth: 0 so the base commit is present, and pass
+# diff-base: ${{ github.event.pull_request.base.sha }} to
+# mutants. The run then scopes to Rust files changed against
+# the base instead of the whole workspace; no changed Rust
+# file is a no-scope success. Size shards and caps for a diff,
+# not for the scheduled whole-workspace run.
 name: mutants
 on:
   schedule:

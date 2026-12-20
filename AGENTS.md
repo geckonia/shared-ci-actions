@@ -80,8 +80,9 @@ and prebuilt-tool pin, script pins against action pins, and
 the lld apt exemption shape), the release suites on macOS
 bash 3.2, plus
 fixture runs of the local
-`lockfile-crates`, `narration-check`, `read-rust-version`,
-`codeql`, `dependency-review`, `debug-rerun`, `setup-rust`,
+`lockfile-crates`, `mutants` (no-scope and nonempty diff),
+`narration-check`, `read-rust-version`, `codeql`,
+`dependency-review`, `debug-rerun`, `setup-rust`,
 `rust-checks`, `freshness`, `lint`, `docker-build`, and
 `toolchain-pin` actions, and a `negative-fixtures` job whose
 steps must all fail. The `freshness` and `assets-drift`

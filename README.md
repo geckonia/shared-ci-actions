@@ -820,7 +820,17 @@ after a grace; the caller job timeout bounds the rest); a run over a cap fails w
 spending without signal. The calling workflow
 keeps schedule, matrix, timeout and artifact upload;
 `templates/mutants.yml` is the scheduled shape with caps and
-a job timeout above the budget. The step summary opens with the
+a job timeout above the budget. It pairs mutants with
+`setup-rust` from the same v3.0.0 release (#13): setup-rust
+owns the cargo cache, so the template sets `cache: "false"`.
+Cache saves happen on main only, in setup-rust by its
+cache-save-if-main default and in the mutants cache alike;
+other branch refs restore only and tag refs neither
+restore nor save. For a pull
+request run, check out with `fetch-depth: 0` and pass
+`diff-base: ${{ github.event.pull_request.base.sha }}` so the
+base commit is present and the scope is the changed Rust
+files. The step summary opens with the
 per-file `--list` counts (the total for a whole-workspace run)
 and closes with the verdict: counts, and the missed, timeout
 and unviable lists. The exit code keeps cargo-mutants'
