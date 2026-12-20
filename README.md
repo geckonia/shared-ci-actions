@@ -1038,11 +1038,15 @@ where their checks run, and validate only when their check is
 selected.
 Dependency review runs on pull request events only and
 reports a skip on other events. The narration scan needs a
-full-history checkout. The standalone `actionlint`, `typos`,
-`narration-check`, and `dependency-review` actions keep their
-own job shapes for repositories that keep separate required
-checks; the pins repeat in `lint` and the CI pin guard checks
-each copy complete and holds the copies to one value.
+full-history checkout. The actionlint install needs a Linux
+x86_64 runner; other platforms fail that check while the
+other selected checks still run. The standalone
+`actionlint`, `typos`, `narration-check`, and
+`dependency-review` actions keep their own job shapes for
+repositories that keep separate required checks; the pins
+repeat in `lint` and the CI pin guard checks each copy
+complete, counts every occurrence so an incomplete copy
+fails, and holds the copies to one value.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/lint@<full-commit-sha> # v3.0.0
@@ -1094,7 +1098,7 @@ saves it; the MSRV leg restores and never saves.
           context: .
           tags: example/tool:smoke
           cache-scope: tool
-          cache-write: ${{ github.event_name != 'pull_request' }}
+          cache-save-if-main: "true"
           load: "true"
 ```
 

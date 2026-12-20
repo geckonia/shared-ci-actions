@@ -4,14 +4,14 @@
 # names one image; jobs building the image share the scope and
 # restore layers across runs. Load puts the image in the local
 # daemon so smoke steps after the build can run it. Only main
-# exports the layer cache; pull builds restore the scope and
-# do not export, so pull-ref entries do not spend the shared
-# cache pool. A workflow that also runs on tags passes
+# exports the layer cache; pull builds do not export, so
+# pull-ref entries do not spend the shared cache pool. A
+# workflow that also runs on tags passes
 # cache-restore: ${{ !startsWith(github.ref, 'refs/tags/') }}
 # so a tag run builds cold, off restored state. The pull
-# request trigger is not
-# paths-filtered: a source change that breaks the image build
-# builds on the pull request, not after it lands.
+# request trigger is not paths-filtered: a source change that
+# breaks the image build builds on the pull request, not
+# after it lands.
 name: docker
 on:
   push:
