@@ -131,6 +131,7 @@ export GH_TOKEN="$token"
 paths=()
 while IFS= read -r line; do
   line=${line#"${line%%[![:space:]]*}"}; line=${line%"${line##*[![:space:]]}"}
+  line=${line%/}
   [ -n "$line" ] && paths+=("$line")
 done <<<"${PIN_PATHS:-}"
 [ "${#paths[@]}" -gt 0 ] || fail "paths is empty"
