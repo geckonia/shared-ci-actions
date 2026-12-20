@@ -649,5 +649,12 @@ ACTION_PATH="$script_dir" CACHE=false \
 grep -q 'CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}' \
   "$script_dir/action.yml" \
   || fail "cache-workspaces not forwarded to validator"
+ACTION_PATH="$script_dir" CACHE_RESTORE_ONLY=true \
+  GITHUB_OUTPUT="$tmp/out" GITHUB_ENV="$tmp/env" \
+  bash "$script_dir/validate.sh" > /dev/null 2>&1 \
+  || fail "validate restore-only"
+ACTION_PATH="$script_dir" CACHE=false CACHE_RESTORE_ONLY=true \
+  bash "$script_dir/validate.sh" > /dev/null 2>&1 \
+  && fail "validate restore-only with cache off accepted"
 
 echo "assets-drift tests passed"

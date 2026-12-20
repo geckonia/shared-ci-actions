@@ -16,6 +16,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,12 +56,17 @@ jobs:
           bash pin-bump/pin-bump-test.sh
           bash toolchain-drift/toolchain-drift-test.sh
           bash cache-prune/cache-prune-test.sh
+          bash cache-audit/cache-audit-test.sh
           bash mutants/mutants-test.sh
           bash dependabot-automerge/dependabot-automerge-test.sh
           test "$(grep -c 'actions/attest-build-provenance@' release-publish/action.yml)" = "1"
           test "$(grep -c 'actions/attest-build-provenance@' attest-provenance/action.yml)" = "1"
           test "$(grep -ho 'actions/attest-build-provenance@[^ ]*' release-publish/action.yml attest-provenance/action.yml | sort -u | wc -l | tr -d ' ')" = "1"
           bash attest-provenance/attest-provenance-test.sh
+      - name: Cache audit of this repository
+        uses: ./cache-audit
+        with:
+          token: ${{ github.token }}
       - name: Fixture repository
         id: fixture
         run: |
@@ -419,6 +427,17 @@ jobs:
         uses: ./rust-checks
         with:
           test-runner: bogus
+      - id: setup-rust-sccache-stack
+        continue-on-error: true
+        uses: ./setup-rust
+        with:
+          sccache: "true"
+      - id: cache-audit-budget
+        continue-on-error: true
+        uses: ./cache-audit
+        with:
+          token: ${{ github.token }}
+          budget-gb: ten
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
@@ -443,6 +462,8 @@ jobs:
             setup-rust-linker=${{ steps.setup-rust-linker.outcome }}
             setup-rust-cache=${{ steps.setup-rust-cache.outcome }}
             rust-checks-runner=${{ steps.rust-checks-runner.outcome }}
+            setup-rust-sccache-stack=${{ steps.setup-rust-sccache-stack.outcome }}
+            cache-audit-budget=${{ steps.cache-audit-budget.outcome }}
         run: |
           set -euo pipefail
           for outcome in $OUTCOMES; do
@@ -495,17 +516,18 @@ jobs:
           toolchain: stable
           components: clippy,rustfmt
           sccache: "true"
+          cache: "false"
           linker: mold
           nextest: "true"
-          cache-workspaces: "fixture -> target"
           working-directory: fixture
       - name: Cache result is observable
         env:
           CACHE_HIT: ${{ steps.setup.outputs.cache-hit }}
           SHARED_KEY: ${{ steps.setup.outputs.shared-key }}
         run: |
-          echo "shared-key=$SHARED_KEY cache-hit=${CACHE_HIT:-false}"
+          echo "shared-key=$SHARED_KEY cache-hit=${CACHE_HIT:-empty}"
           test -n "$SHARED_KEY"
+          test -z "$CACHE_HIT"
       - name: sccache compiles the fixture twice
         working-directory: fixture
         run: |

@@ -18,11 +18,20 @@ CACHE=false run >/dev/null 2>&1 || fail "cache off"
 grep -qx 'CARGO_INCREMENTAL=0' "$tmp/env" || fail "cache off keeps incremental"
 
 : >"$tmp/out"; : >"$tmp/env"
-CACHE_KEY_EXTRA=abc123 SCCACHE=true run >/dev/null 2>&1 || fail "sccache"
+CACHE_KEY_EXTRA=abc123 run >/dev/null 2>&1 || fail "extra fragment run"
 grep -qx 'shared-key=rust-abc123' "$tmp/out" || fail "extra fragment"
+
+# sccache replaces rust-cache: cache off, wrapper exported.
+: >"$tmp/out"; : >"$tmp/env"
+CACHE=false SCCACHE=true run >/dev/null 2>&1 || fail "sccache"
+grep -qx 'shared-key=rust' "$tmp/out" || fail "sccache shared key"
 grep -qx 'RUSTC_WRAPPER=sccache' "$tmp/env" || fail "sccache wrapper"
 grep -qx 'SCCACHE_GHA_ENABLED=true' "$tmp/env" || fail "sccache backend"
 grep -qx 'CARGO_INCREMENTAL=0' "$tmp/env" || fail "sccache incremental"
+
+: >"$tmp/out"; : >"$tmp/env"
+CACHE_RESTORE_ONLY=true run >"$tmp/log" 2>&1 || fail "restore-only"
+grep -q 'cache-restore-only=true' "$tmp/log" || fail "restore-only log"
 
 case "$(uname -s)" in
   Linux)
@@ -37,6 +46,10 @@ for bad in \
   'TOOLCHAIN=stable;rm' \
   'CACHE=yes' \
   'SCCACHE=yes' \
+  'SCCACHE=true' \
+  'CACHE_RESTORE_ONLY=yes' \
+  'CACHE=false CACHE_RESTORE_ONLY=true' \
+  'CACHE_RESTORE_ONLY=true CACHE_SAVE_IF_MAIN=false' \
   'NEXTEST=yes' \
   'LINKER=gold' \
   'CACHE_SHARED_KEY=bad/key' \
@@ -121,29 +134,69 @@ for sep in 'gen serde' 'gen,serde' 'gen, serde' \
 done
 echo "setup-rust cache-key tests passed"
 
-# The tag-ref cache summary names the skip in both actions.
-for action in "$here/action.yml" "$here/../rust-checks/action.yml"; do
+# Every cache action forwards the ref, outcome, and save
+# policy to the shared cache report, and the save-if
+# expression honors restore-only before save-if-main.
+for action in "$here/action.yml" "$here/../rust-checks/action.yml" \
+              "$here/../assets-drift/action.yml"; do
   # shellcheck disable=SC2016
-  grep -q 'REF: ${{ github.ref }}' "$action" \
-    || fail "tag ref not forwarded to cache summary: $action"
-  grep -q 'cache skipped on tag ref' "$action" \
-    || fail "tag cache skip not named: $action"
+  for line in 'REF: ${{ github.ref }}' \
+              'CACHE_OUTCOME: ${{ steps.cache.outcome }}' \
+              'CACHE_RESTORE_ONLY: ${{ inputs.cache-restore-only }}'; do
+    # shellcheck disable=SC2016
+    grep -qF "$line" "$action" \
+      || fail "cache report input not forwarded: $line in $action"
+  done
+  grep -q "cache-restore-only != 'true'" "$action" \
+    || fail "save-if does not honor restore-only: $action"
 done
-# The rust-checks summary runs on always(): a cache step that
-# never ran names the skip instead of reporting a miss, and
-# the assets leg receives the timings input.
-# shellcheck disable=SC2016
-grep -q 'CACHE_OUTCOME: ${{ steps.cache.outcome }}' \
-  "$here/../rust-checks/action.yml" \
-  || fail "cache outcome not forwarded to cache summary"
-grep -q 'cache skipped (cache step did not run)' \
-  "$here/../rust-checks/action.yml" \
-  || fail "not-run cache skip not named"
+
+# The cache report names restore and save policy per ref in
+# the log and the step summary. The save field is the policy
+# for the ref: the save itself runs in the post step.
+report() {
+  GITHUB_STEP_SUMMARY="$tmp/summary.md" bash "$here/cache-report.sh"
+}
+: >"$tmp/summary.md"
+CACHE_HIT=true CACHE_OUTCOME=success SHARED_KEY=rust-default \
+  REF=refs/heads/main report >"$tmp/log" 2>&1 || fail "report hit main"
+grep -qx 'cache rust shared-key=rust-default restore=hit save=save-main ref=refs/heads/main' \
+  "$tmp/log" || fail "report hit main line"
+grep -qx -- '- cache rust shared-key=rust-default restore=hit save=save-main ref=refs/heads/main' \
+  "$tmp/summary.md" || fail "report hit main summary"
+: >"$tmp/summary.md"
+CACHE_HIT=false CACHE_OUTCOME=success SHARED_KEY=rust-default \
+  REF=refs/pull/7/merge report >"$tmp/log" 2>&1 || fail "report miss pull"
+grep -qx 'cache rust shared-key=rust-default restore=miss-or-partial save=restore-only ref=refs/pull/7/merge' \
+  "$tmp/log" || fail "report miss pull line"
+CACHE_HIT=true CACHE_OUTCOME=success SHARED_KEY=rust-default \
+  CACHE_RESTORE_ONLY=true REF=refs/heads/main report >"$tmp/log" 2>&1 \
+  || fail "report restore-only main"
+grep -q 'restore=hit save=restore-only' "$tmp/log" \
+  || fail "report restore-only main line"
+CACHE_OUTCOME=skipped SHARED_KEY=rust-default REF=refs/tags/v1.0.0 \
+  report >"$tmp/log" 2>&1 || fail "report tag"
+grep -q 'restore=skipped-tag save=none' "$tmp/log" \
+  || fail "report tag line"
+CACHE_OUTCOME=skipped SHARED_KEY=rust-default REF=refs/heads/main \
+  report >"$tmp/log" 2>&1 || fail "report not-run"
+grep -q 'restore=skipped-not-run save=none' "$tmp/log" \
+  || fail "report not-run line"
+CACHE=false SCCACHE=true REF=refs/heads/main report >"$tmp/log" 2>&1 \
+  || fail "report sccache"
+grep -q 'cache rust shared-key=unknown restore=off save=none' "$tmp/log" \
+  || fail "report sccache rust line"
+grep -q 'cache sccache backend=github-actions restore=per-object save=per-object' \
+  "$tmp/log" || fail "report sccache line"
+if CACHE_HIT=yes report >/dev/null 2>&1; then
+  fail "report accepted an invalid cache-hit"
+fi
+echo "setup-rust cache-report tests passed"
 # shellcheck disable=SC2016
 grep -q 'INPUT_TIMINGS: ${{ inputs.timings }}' \
   "$here/../rust-checks/action.yml" \
   || fail "timings not forwarded to the assets leg"
-echo "setup-rust tag summary tests passed"
+echo "setup-rust cache summary tests passed"
 
 # Pin guard: a minimal tree holding every required pin passes
 # with no docker pin anywhere; a vanished pin, a second value,

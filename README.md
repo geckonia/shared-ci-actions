@@ -288,7 +288,10 @@ if the committed assets drifted. The caller checks out the
 repository; `toolchain` installs and asserts a toolchain and
 the cargo cache is on by default with the shared generation, so
 an assets job restores the clippy and test cache for the same
-feature scope. Generator
+feature scope, saves only from `main`, and reports the cache
+restore and save policy in the step summary;
+`cache-restore-only: "true"` restores and never saves.
+Generator
 tests and lint stay as steps in the calling workflow. The asset
 directories must be clean in git. In `output-dir` mode (the
 default) the generator takes an output directory argument and
@@ -461,22 +464,36 @@ that runs its own cargo commands. The cache is on by default:
 one shared generation per feature scope (`cache-shared-key`
 plus `cache-key-extra`), saved only from `main`
 (`cache-save-if-main`) and saved on failure
-(`cache-on-failure`), so clippy, test, MSRV, and assets jobs
-restore one generation instead of one per job id. Tag refs
-neither restore nor save. Cache off sets `CARGO_INCREMENTAL=0`
-for the job. `toolchain` accepts `stable`, `beta`, `nightly`,
-or a version; pass a `read-rust-version` output for the
+(`cache-on-failure`), so clippy, test, and assets jobs
+restore one generation instead of one per job id. Pull
+request legs restore and do not save. The beta and MSRV
+legs set `cache-restore-only: "true"`: their toolchain hash
+names a separate generation, and saving it spends pool the
+stable generations need. Tag refs neither restore nor save.
+Cache off sets `CARGO_INCREMENTAL=0` for the job.
+`toolchain` accepts `stable`, `beta`, `nightly`, or a
+version; pass a `read-rust-version` output for the
 manifest-derived and MSRV legs, which cache under their own
 toolchain hash. `sccache: "true"` installs pinned sccache and
 compiles through it with the GitHub Actions cache backend
 (`RUSTC_WRAPPER`, `SCCACHE_GHA_ENABLED`,
-`CARGO_INCREMENTAL=0`); `linker: mold` or `linker: lld` links
+`CARGO_INCREMENTAL=0`). sccache replaces the rust cache in
+the one cache pool and requires `cache: "false"`; setting
+both fails validation. `linker: mold` or `linker: lld` links
 Linux legs with that linker through `RUSTFLAGS`, which
 replaces `.cargo/config.toml` rustflags for the job;
 `nextest: "true"` installs pinned cargo-nextest. The
-`cache-hit` and `shared-key` outputs and the step summary name
-the cache result; on a tag ref the summary names the cache
-skip and `cache-hit` is empty. A job that runs the shared
+`cache-hit` and `shared-key` outputs name the cache result,
+and the step summary carries one cache line per job:
+`cache rust shared-key=<key> restore=<hit, miss-or-partial,
+skipped-tag, skipped-not-run, or off> save=<save-main,
+restore-only, save-always, none-tag, or none> ref=<ref>`.
+The save field names the policy for the ref; the save itself
+runs in the cache action post step, after the summary, so
+no saved size is claimed. A `miss-or-partial` restore covers
+a partial restore and a full miss alike: the cache action
+output does not separate them. On a tag ref `cache-hit` is
+empty. A job that runs the shared
 check set uses `rust-checks`, which carries the same
 toolchain, cache,
 sccache, and linker inputs; a job uses one of the two, not
@@ -505,9 +522,12 @@ caller prefix. With `toolchain` set, the action installs it
 Swatinem/rust-cache; tag refs neither restore nor save): one
 shared generation per feature scope from the check arguments,
 saved only from `main` and saved on failure, with the
-`cache-hit` output and step summary naming the result. Cache
-off sets `CARGO_INCREMENTAL=0` for the job. `sccache`,
-`linker`, and `test-runner: nextest` carry the `setup-rust`
+`cache-hit` output and the step summary cache line naming
+restore and save policy. The beta and MSRV legs set
+`cache-restore-only: "true"`. Cache off sets
+`CARGO_INCREMENTAL=0` for the job. `sccache` (with
+`cache: "false"`; the two never stack), `linker`, and
+`test-runner: nextest` carry the `setup-rust`
 options; `timings: "true"` passes `--timings` to every
 compiling leg whose cargo command accepts it, the assets leg
 included (fmt and package reject it) and each leg logs its
@@ -712,6 +732,73 @@ calling workflow keeps the schedule and `actions: write`.
         with:
           token: ${{ github.token }}
 ```
+
+### `cache-audit`
+
+Reports the Actions cache pool for the calling repository in
+the log and the step summary: pool size against the budget
+(`budget-gb`, default 10, the default Actions cache limit),
+entries and size by cache class (rust, docker, sccache,
+apt-dod, other) and by ref class (main, pull, tag,
+other-branch), stale entries not accessed in `stale-days`
+(default 7), the top key prefixes with generation hashes
+stripped, and the largest entries with creation and
+last-access dates. Key classification is a bounded heuristic
+over the key shapes the shared actions and buildx emit; an
+unrecognized key reports as other. A list that stops at
+`limit` (default 1000) reports the pool total as a lower
+bound. Over budget warns; `fail-over-budget: "true"` fails
+the step after the report lands. The audit is read-only and
+never deletes: `cache-prune` owns deletion. The calling
+workflow keeps the schedule and `actions: read`;
+`templates/cache-audit.yml` is the weekly workflow template
+to copy in, with the cron staggered per repository. The
+`pool-bytes`, `pool-percent`, and `over-budget` outputs
+carry the headline numbers.
+
+```yaml
+      - uses: geckonia/shared-ci-actions/cache-audit@<full-commit-sha> # v3.0.0
+        with:
+          token: ${{ github.token }}
+```
+
+## Cache pool budget
+
+One cache pool serves each repository, 10 GB by default.
+The rust cache, the container layer cache, sccache, and
+apt and download caches all draw on the same pool; over the
+limit, GitHub evicts the least recently used entries, and a
+generation a job restored yesterday is gone without any job
+failing. The per-job summary cache line and the weekly
+`cache-audit` report make the pool observable: who restored,
+who may save, and which class and ref class hold the bytes.
+A pull share of the pool names save steps running on pull
+refs, where the entries serve no other branch. A stale share
+names generations no job restores. Raising the limit is a
+paid per-gigabyte decision and takes audit evidence: pool
+over budget with small stale and pull shares and restore
+hits on the saving legs.
+
+Who may save, by leg:
+
+| Leg | Restore | Save |
+|---|---|---|
+| `main`, stable, Linux/macOS/Windows | yes | yes, one generation per operating system, toolchain, and feature scope |
+| pull request | yes | no: `cache-save-if-main` defaults true, so pull legs are restore-only |
+| beta, MSRV | yes | no: `cache-restore-only: "true"`; the toolchain hash names a separate generation, and the check still runs in full on a partial restore |
+| container layer cache | yes, by scope | export from `main` only; pull builds restore the scope and do not export |
+| apt and download caches | yes | one job on `main` saves; every other job restores or sets no cache step |
+| sccache | per object | per object, and only with `cache: "false"`: sccache replaces the rust cache, never stacks with it |
+| tag ref | no | no |
+| repeat `setup-rust` or `rust-checks` call in one job | no | no: `cache: "false"` on the repeat |
+
+A beta or MSRV leg opts back into saving with
+`cache-save-if-main: "true"` and no `cache-restore-only`
+when the audit shows pool headroom and the leg sits on the
+critical path; the trade is one more saved generation per
+feature scope. A repository whose container job runs only on
+pull requests opts the layer cache back into exporting
+there, accepting pull-ref entries in the pool.
 
 ### `mutants`
 
@@ -950,7 +1037,7 @@ per-asset checksums, and `SHA256SUMS` included:
 | `dependency-review` | `allow-dependencies-licenses` | empty | Package URLs exempt from the license check. |
 | `dependency-review` | `config-file` | empty | Dependency review config file in the consuming repository. |
 | `assets-drift` | `toolchain` / `components` | empty / empty | Toolchain to install and assert; empty leaves installation to the caller. |
-| `assets-drift` | `cache` / `cache-workspaces` / `cache-shared-key` | `true` / `. -> target` / `rust` | Shared cargo cache generation for the generator feature scope; empty `features` shares the default generation. Tag refs neither restore nor save. |
+| `assets-drift` | `cache` / `cache-workspaces` / `cache-shared-key` / `cache-restore-only` | `true` / `. -> target` / `rust` / `false` | Shared cargo cache generation for the generator feature scope; empty `features` shares the default generation. Saves only from `main`; restore-only never saves. Tag refs neither restore nor save. |
 | `assets-drift` | `gen-bin` | required | Generator binary name. |
 | `assets-drift` | `package` | empty | Cargo package holding the generator binary. |
 | `assets-drift` | `features` | `gen` | Cargo features for the generator build. Empty builds without `--features`. |
@@ -991,13 +1078,13 @@ per-asset checksums, and `SHA256SUMS` included:
 | `lockfile-refresh` | `auto-merge` | `false` | Enable rebase auto-merge on the refresh PR: `true` or `false`. |
 | `lockfile-refresh` | `working-directory` | `.` | Directory holding the checkout. |
 | `setup-rust` | `toolchain` / `components` / `targets` | `stable` / empty / empty | Toolchain to install and assert; empty `toolchain` leaves installation to the caller. |
-| `setup-rust` | `cache` / `cache-workspaces` / `cache-prefix-key` / `cache-shared-key` / `cache-key-extra` / `cache-on-failure` / `cache-save-if-main` / `cache-targets` | `true` / `. -> target` / empty / `rust` / empty / `true` / `true` / `true` | Shared rust-cache generation. Tag refs neither restore nor save; cache off sets `CARGO_INCREMENTAL=0`. |
-| `setup-rust` | `sccache` / `linker` / `nextest` | `false` / `none` / `false` | sccache with the GitHub Actions cache backend; `mold` or `lld` linker on Linux; pinned cargo-nextest install. |
+| `setup-rust` | `cache` / `cache-workspaces` / `cache-prefix-key` / `cache-shared-key` / `cache-key-extra` / `cache-on-failure` / `cache-save-if-main` / `cache-restore-only` / `cache-targets` | `true` / `. -> target` / empty / `rust` / empty / `true` / `true` / `false` / `true` | Shared rust-cache generation. Pull legs restore-only; beta and MSRV legs set restore-only. Tag refs neither restore nor save; cache off sets `CARGO_INCREMENTAL=0`. |
+| `setup-rust` | `sccache` / `linker` / `nextest` | `false` / `none` / `false` | sccache with the GitHub Actions cache backend, replacing the rust cache (`cache: "false"` required); `mold` or `lld` linker on Linux; pinned cargo-nextest install. |
 | `setup-rust` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `rust-checks` | `checks` | `fmt,clippy,test` | Checks to run, fixed order. Unknown, empty, or repeated checks fail. |
 | `rust-checks` | `toolchain` / `components` | empty / empty | Toolchain to install and assert; empty leaves installation to the caller. |
-| `rust-checks` | `cache` / `cache-workspaces` / `cache-prefix-key` / `cache-shared-key` / `cache-on-failure` / `cache-save-if-main` / `cache-targets` | `true` / `. -> target` / empty / `rust` / `true` / `true` / `true` | Shared rust-cache generation; the feature scope from the check arguments joins the key. Tag refs neither restore nor save. |
-| `rust-checks` | `sccache` / `linker` / `test-runner` / `timings` | `false` / `none` / `cargo` / `false` | sccache backend; `mold` or `lld` on Linux; `nextest` test leg; `--timings` on every compiling leg whose cargo command accepts it. |
+| `rust-checks` | `cache` / `cache-workspaces` / `cache-prefix-key` / `cache-shared-key` / `cache-on-failure` / `cache-save-if-main` / `cache-restore-only` / `cache-targets` | `true` / `. -> target` / empty / `rust` / `true` / `true` / `false` / `true` | Shared rust-cache generation; the feature scope from the check arguments joins the key. Pull legs restore-only; beta and MSRV legs set restore-only. Tag refs neither restore nor save. |
+| `rust-checks` | `sccache` / `linker` / `test-runner` / `timings` | `false` / `none` / `cargo` / `false` | sccache backend replacing the rust cache (`cache: "false"` required); `mold` or `lld` on Linux; `nextest` test leg; `--timings` on every compiling leg whose cargo command accepts it. |
 | `rust-checks` | `assets-gen-bin` / `assets-package` / `assets-features` / `assets-dirs` / `assets-mode` / `assets-output-dir` | empty / empty / `gen` / `man completions` / `output-dir` / empty | Assets-drift leg in this job; empty `assets-gen-bin` skips it and set-but-ungated assets inputs fail. |
 | `rust-checks` | `fmt-args` / `clippy-args` / `check-args` / `doc-args` / `test-args` / `doctest-args` / `bench-args` / `package-args` | workspace defaults | Per-check cargo arguments carrying repository scope and features. |
 | `rust-checks` | `extra-clippy-args` / `extra-check-args` / `extra-doc-args` | empty | Second scoped run; empty skips it. |
@@ -1051,6 +1138,7 @@ per-asset checksums, and `SHA256SUMS` included:
 | `attest-provenance` | `subject-name` / `subject-digest` | empty | Registry subject, alternative to `subject-path`. |
 | `toolchain-drift` | `dockerfile` / `toolchain-file` / `image` / `working-directory` | `Dockerfile` / `rust-toolchain.toml` / `rust` / `.` | Drift pair. |
 | `cache-prune` | `token` / `repository` / `limit` | required / calling repo / `1000` | Prune target. |
+| `cache-audit` | `token` / `repository` / `limit` / `budget-gb` / `stale-days` / `fail-over-budget` | required / calling repo / `1000` / `10` / `7` / `false` | Weekly pool report against the budget; read-only, over budget warns unless fail-over-budget is true. |
 | `mutants` | `version` / `shard` / `shards` / `files` / `args` / `working-directory` | `25.3.1` / required / required / empty / `--no-shuffle` / `.` | Shard run. |
 | `dependabot-automerge` | `mode` / `token` / `pr-number` / `dependencies-json` / `excluded-dependencies` / `repository` | required / required / required / empty / empty / calling repo | Policy inputs. |
 
@@ -1074,6 +1162,7 @@ cannot request permissions themselves.
 | `pin-bump` | `contents: read`; writes use the PAT input |
 | `toolchain-drift`, `mutants` | `contents: read` |
 | `cache-prune` | `actions: write` |
+| `cache-audit` | `actions: read` |
 | `dependabot-automerge` | `contents: write`, `pull-requests: write` |
 | `toolchain-pin` | `contents: read` when the token reads a private upstream repository; a public upstream needs no permission |
 

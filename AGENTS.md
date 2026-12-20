@@ -8,8 +8,11 @@ Composite GitHub Actions shared by the Geckonia repositories:
 `sign-artifacts/`, `attest-provenance/`, `crates-publish/`, `release-package/`,
 `release-checksums/`, `release-publish/`,
 `pat-check/`, `check-version/`, `pin-bump/`,
-`toolchain-drift/`, `cache-prune/`, `mutants/`,
-`setup-rust/`, and `dependabot-automerge/`. Every action is a composite action: the calling
+`toolchain-drift/`, `cache-prune/`, `cache-audit/`,
+`mutants/`, `setup-rust/`, and `dependabot-automerge/`.
+The `templates/` directory holds workflow templates the
+consuming repository copies in, schedule triggers included.
+Every action is a composite action: the calling
 repository keeps its workflow triggers, job names, permissions,
 matrix, and concurrency, so required status checks keep their
 names and a `workflow_run` or schedule trigger stays where GitHub
@@ -48,6 +51,7 @@ bash check-version/check-version-test.sh
 bash pin-bump/pin-bump-test.sh
 bash toolchain-drift/toolchain-drift-test.sh
 bash cache-prune/cache-prune-test.sh
+bash cache-audit/cache-audit-test.sh
 bash mutants/mutants-test.sh
 bash dependabot-automerge/dependabot-automerge-test.sh
 bash attest-provenance/attest-provenance-test.sh
@@ -113,7 +117,12 @@ shared repository has no Cargo project for them to check.
   `Cargo.lock` exit non-zero; an already-fresh lockfile is a no-op success that deletes the reused
   branch. An unknown, empty, or repeated `rust-checks` check, an
   invalid `rust-checks` toolchain, components, or cache boolean,
-  cache inputs set with cache off, a set-but-ungated extra or
+  cache inputs set with cache off, sccache set with the rust
+  cache on, cache-restore-only contradicting
+  cache-save-if-main false, an invalid `cache-audit`
+  repository, limit, budget, stale-days, or fail-over-budget
+  value, an empty `cache-audit` token, a malformed cache
+  list, a set-but-ungated extra or
   generator leg, an invalid generator name, feature, or extra-test
   line, an invalid `rust-deny` audit or all-features value, a
   `mutants` args token naming the shard, scope, output or

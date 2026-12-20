@@ -30,6 +30,12 @@ inputs:
     description: rust-cache workspaces input.
     required: false
     default: ". -> target"
+  cache-restore-only:
+    description: >-
+      Restore the cache and never save it, on any ref. The
+      default saves only from refs/heads/main.
+    required: false
+    default: "false"
   gen-bin:
     description: Generator binary name, run with cargo run --locked.
     required: true
@@ -90,6 +96,7 @@ runs:
         CACHE: ${{ inputs.cache }}
         CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}
         CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
+        CACHE_RESTORE_ONLY: ${{ inputs.cache-restore-only }}
         ASSETS_FEATURES: ${{ inputs.features }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
@@ -126,7 +133,7 @@ runs:
         shared-key: ${{ steps.validate.outputs.shared-key }}
         cache-on-failure: "true"
         cache-targets: "true"
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ inputs.cache-restore-only != 'true' && github.ref == 'refs/heads/main' }}
     - name: Regenerate assets and fail on drift
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -141,6 +148,27 @@ runs:
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
         bash "$action_path/assets-drift.sh"
+    - name: Cache result
+      if: ${{ always() && inputs.cache == 'true' }}
+      shell: bash
+      env:
+        CACHE: ${{ inputs.cache }}
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        CACHE_OUTCOME: ${{ steps.cache.outcome }}
+        SHARED_KEY: ${{ steps.validate.outputs.shared-key }}
+        CACHE_SAVE_IF_MAIN: "true"
+        CACHE_RESTORE_ONLY: ${{ inputs.cache-restore-only }}
+        SCCACHE: "false"
+        REF: ${{ github.ref }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\\' '/')
+        sibling="$action_path/../setup-rust/cache-report.sh"
+        if [ ! -f "$sibling" ]; then
+          echo "setup-rust sibling script not found: $sibling" >&2
+          exit 2
+        fi
+        bash "$sibling"
 branding:
   icon: file-text
   color: yellow

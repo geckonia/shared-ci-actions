@@ -1,0 +1,29 @@
+# Weekly cache audit template. Copy into .github/workflows/
+# and replace the pin placeholder with the release SHA. The
+# schedule trigger lives in the consuming repository, where
+# GitHub requires it, on the default branch. Stagger the cron
+# minute and hour per repository so the audits do not herd
+# onto the runners at one time. The audit is read-only: it
+# reports the pool against the budget in the step summary
+# and never deletes; cache-prune owns deletion.
+name: cache-audit
+on:
+  schedule:
+    - cron: "17 4 * * 3"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cache-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: geckonia/shared-ci-actions/cache-audit@<full-commit-sha> # v3.0.0
+        with:
+          token: ${{ github.token }}
