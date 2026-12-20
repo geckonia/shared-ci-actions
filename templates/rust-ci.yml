@@ -4,7 +4,11 @@
 # documentation-only changes behind the always-run gate job,
 # which carries the required status check name. Live and
 # end-to-end jobs stay unconditional: they do not consume the
-# paths-filter output.
+# paths-filter output. The lint checks run in the one lint
+# job; cargo-deny and the assets-drift leg run in the test
+# job, not as separate jobs. A repository without checked-in
+# generated assets drops the assets-gen-bin input; one
+# without a deny.toml drops the rust-deny step.
 name: ci
 on:
   push:
@@ -56,11 +60,13 @@ jobs:
       - uses: actions/checkout@<full-commit-sha> # v7.0.1
         with:
           persist-credentials: false
+      - uses: geckonia/shared-ci-actions/rust-deny@<full-commit-sha> # v3.0.0
       - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v3.0.0
         with:
           toolchain: stable
           components: clippy,rustfmt
           checks: fmt,clippy,test,doc
+          assets-gen-bin: example-gen
           cache: "true"
           cache-save-if-main: "true"
 

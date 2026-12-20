@@ -91,6 +91,8 @@ test "$(grep -c 'shared-ci-actions/read-rust-version@<full-commit-sha> # v3.0.0'
   || fail "rust template read-rust-version pin"
 test "$(grep -c 'shared-ci-actions/gate@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "1" \
   || fail "rust template gate pin"
+test "$(grep -c 'shared-ci-actions/rust-deny@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "1" \
+  || fail "rust template rust-deny pin"
 test "$(grep -c 'shared-ci-actions/docker-build@<full-commit-sha> # v3.0.0' "$here/docker.yml")" = "1" \
   || fail "docker template docker-build pin"
 test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' "$here/rust-ci.yml")" = "6" \
@@ -207,7 +209,19 @@ assert_job_lines test rust-ci.yml \
   '    timeout-minutes: 30' \
   '          toolchain: stable' \
   '          components: clippy,rustfmt' \
-  '          checks: fmt,clippy,test,doc'
+  '          checks: fmt,clippy,test,doc' \
+  '          assets-gen-bin: example-gen'
+# Deny and assets run in the test job, not as separate jobs:
+# the deny step sits in the test job and no deny or assets
+# job exists beside it.
+block=$(step_block test 'shared-ci-actions/rust-deny@' \
+  "$here/rust-ci.yml")
+[ -n "$block" ] || fail "rust template test has no rust-deny step"
+for job in deny assets-drift; do
+  if grep -qx "  $job:" "$here/rust-ci.yml"; then
+    fail "rust template carries a separate $job job"
+  fi
+done
 # shellcheck disable=SC2016
 assert_job_lines msrv rust-ci.yml \
   '    runs-on: ubuntu-latest' \
@@ -296,7 +310,7 @@ done
 # the exact fail-closed form (a non-pull-request event, or any
 # classification other than an explicit code=false, scans; the
 # status function is !cancelled(), so a cancelled superseded
-# run does not start the scan), the actions scan has no
+# run does not start the scan), the actions job has no
 # condition, and each scan carries its language, build mode,
 # query suite, and the security-events write permission the
 # upload needs.
@@ -312,8 +326,8 @@ assert_job_lines changes codeql.yml \
   '      - id: filter'
 assert_no_job_line changes codeql.yml '^    needs:'
 assert_no_job_line changes codeql.yml '^    permissions:'
-assert_job_lines scan-rust codeql.yml \
-  '    name: CodeQL scan (rust, none)' \
+assert_job_lines analyze-rust codeql.yml \
+  '    name: Analyze (rust, none)' \
   '    needs: changes' \
   '    if: >-' \
   "      !cancelled() && (github.event_name != 'pull_request' ||" \
@@ -327,8 +341,8 @@ assert_job_lines scan-rust codeql.yml \
   '          language: rust' \
   '          build-mode: none' \
   '          queries: security-and-quality'
-assert_job_lines scan-actions codeql.yml \
-  '    name: CodeQL scan (actions, none)' \
+assert_job_lines analyze-actions codeql.yml \
+  '    name: Analyze (actions, none)' \
   '    runs-on: ubuntu-latest' \
   '    timeout-minutes: 30' \
   '    permissions:' \
@@ -338,8 +352,8 @@ assert_job_lines scan-actions codeql.yml \
   '          language: actions' \
   '          build-mode: none' \
   '          queries: security-and-quality'
-assert_no_job_line scan-actions codeql.yml '^    if:'
-assert_no_job_line scan-actions codeql.yml '^    needs:'
+assert_no_job_line analyze-actions codeql.yml '^    if:'
+assert_no_job_line analyze-actions codeql.yml '^    needs:'
 # The scan inputs sit on the codeql step itself and the
 # classification inputs on their own steps, not on another
 # step of the job.
@@ -356,7 +370,7 @@ block=$(step_block changes 'shared-ci-actions/paths-filter@' \
 [ -n "$block" ] || fail "codeql template changes has no paths-filter step"
 grep -qxF '      - id: filter' <<< "$block" \
   || fail "codeql template paths-filter step does not carry the filter id"
-for job in scan-rust scan-actions; do
+for job in analyze-rust analyze-actions; do
   block=$(step_block "$job" 'shared-ci-actions/codeql@' \
     "$here/codeql.yml")
   [ -n "$block" ] || fail "codeql template $job has no codeql step"
@@ -367,29 +381,22 @@ for job in scan-rust scan-actions; do
       || fail "codeql template $job codeql step does not wire: $line"
   done
 done
-block=$(step_block scan-rust 'shared-ci-actions/codeql@' \
+block=$(step_block analyze-rust 'shared-ci-actions/codeql@' \
   "$here/codeql.yml")
 grep -qxF '          language: rust' <<< "$block" \
-  || fail "codeql template scan-rust codeql step does not wire language"
-block=$(step_block scan-actions 'shared-ci-actions/codeql@' \
+  || fail "codeql template analyze-rust codeql step does not wire language"
+block=$(step_block analyze-actions 'shared-ci-actions/codeql@' \
   "$here/codeql.yml")
 grep -qxF '          language: actions' <<< "$block" \
-  || fail "codeql template scan-actions codeql step does not wire language"
-# Each gate job carries one required check name over its own
-# scan result and checks out nothing.
-gate_check() {
-  assert_job_lines "$1" codeql.yml \
-    "    name: $2" \
-    "    needs: $3" \
-    '    if: always()' \
-    '    runs-on: ubuntu-latest' \
-    '    timeout-minutes: 5' \
-    "          results: \${{ needs.$3.result }}"
-  assert_no_job_line "$1" codeql.yml 'actions/checkout@'
-  assert_no_job_line "$1" codeql.yml '^    permissions:'
-}
-gate_check gate-rust 'Analyze (rust, none)' scan-rust
-gate_check gate-actions 'Analyze (actions, none)' scan-actions
+  || fail "codeql template analyze-actions codeql step does not wire language"
+# The analyze jobs carry the required check names directly:
+# no gate job sits behind either scan.
+if grep -Eq '^  gate' "$here/codeql.yml"; then
+  fail "codeql template carries a gate job"
+fi
+if grep -q 'shared-ci-actions/gate@' "$here/codeql.yml"; then
+  fail "codeql template pins the gate action"
+fi
 # Triggers, permissions, and concurrency carry the documented
 # shape: push to main and the weekly schedule stay, the pull
 # request trigger carries no branch or path filter, the
@@ -429,8 +436,6 @@ test "$(grep -c 'shared-ci-actions/paths-filter@<full-commit-sha> # v3.0.0' \
   "$here/codeql.yml")" = "1" || fail "codeql template paths-filter pin"
 test "$(grep -c 'shared-ci-actions/codeql@<full-commit-sha> # v3.0.0' \
   "$here/codeql.yml")" = "2" || fail "codeql template codeql pins"
-test "$(grep -c 'shared-ci-actions/gate@<full-commit-sha> # v3.0.0' \
-  "$here/codeql.yml")" = "2" || fail "codeql template gate pins"
 test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' \
   "$here/codeql.yml")" = "3" || fail "codeql template checkout pins"
 echo "templates tests passed"
