@@ -2,8 +2,8 @@
 name: cache-prune
 description: >-
   Delete superseded Actions cache generations, keeping the
-  newest entry per key prefix. The calling job grants
-  actions write.
+  newest entry per key prefix, ref, and cache version. The
+  calling job grants actions write.
 author: Tomáš Chvátal
 inputs:
   token:
