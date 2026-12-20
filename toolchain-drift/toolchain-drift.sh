@@ -37,8 +37,9 @@ PYEOF
 # continuation, an escaped backslash at the end of a line, a
 # FROM split across a continuation, a FROM line outside the
 # plain shape (a quoted or bracketed ref, platform, or stage
-# included), a COPY --from naming anything but a stage
-# defined earlier by alias or index (an image pulled that
+# included), a COPY --from or RUN --mount from= naming
+# anything but a stage defined earlier by alias or index
+# (an image pulled that
 # way has no FROM line to check), a heredoc marker outside
 # a comment, and a
 # directive in the leading directive block outside the plain
@@ -277,6 +278,14 @@ for line in concatenated.split("\n"):
         )
         stages.append(alias.group(1).lower() if alias else "")
         continue
+    for token in re.split(r"[ \t]+", line.strip(" \t")):
+        if token.startswith("--") and any(
+            char in token for char in "\"'\\"
+        ):
+            refuse(
+                f"flag '{token}' is not in the plain spelling "
+                "and cannot be checked exactly"
+            )
     for value in re.findall(r"(?:^|[ \t])--from=(\S+)", line):
         plain_stage = value.lower() in stages or (
             value.isdigit() and int(value) < len(stages)
@@ -300,7 +309,10 @@ for line in concatenated.split("\n"):
                     "defined earlier in the file and cannot be "
                     "checked exactly"
                 )
-print(joined)
+# The tag comparison reads the concatenated form, so a FROM
+# instruction token split across a continuation compares
+# like any other stage.
+print(concatenated)
 PYEOF
 ) || exit 1
 tags=$(printf '%s\n' "$joined" | awk -v image="$image" '
