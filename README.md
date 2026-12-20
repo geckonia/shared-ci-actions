@@ -23,7 +23,11 @@ with spaces in their names. An empty `shellcheck-globs` skips the
 shellcheck step. Linux x86_64 runners only: the pinned tarball is
 the `linux_amd64` build, and another platform fails with that
 named. Dependabot does not track the actionlint pin; it moves by
-hand with its digest.
+hand with its digest. The pinned actionlint schema has no
+concurrency `queue` key, so the `actionlint` and `lint` actions
+ignore that exact diagnostic only; GitHub accepts `queue: max`
+with `cancel-in-progress: false`, and every other unexpected
+key still fails.
 
 ```yaml
       - uses: actions/checkout@<full-commit-sha> # v7.0.1
@@ -769,9 +773,11 @@ the step after the report lands. The audit is read-only and
 never deletes: `cache-prune` owns deletion. The calling
 workflow keeps the schedule and `actions: read`;
 `templates/cache-audit.yml` is the weekly workflow template
-to copy in, with the cron staggered per repository. The
-`pool-bytes`, `pool-percent`, and `over-budget` outputs
-carry the headline numbers.
+to copy in, with the cron staggered per repository. Its
+concurrency group carries `queue: max`, so a manual
+dispatch queues behind a pending weekly run instead of
+replacing it. The `pool-bytes`, `pool-percent`, and
+`over-budget` outputs carry the headline numbers.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/cache-audit@<full-commit-sha> # v3.0.0
@@ -860,7 +866,11 @@ per night (UTC): rpmcrab Monday 02:17, bugwarden Tuesday
 02:23, freshcrab Wednesday 02:29, geectl Thursday 02:37,
 buildcrab Friday 02:43, ruprogress-mcp Saturday 02:53,
 Sunday free for a manual re-run, so scheduled mutants
-never stack across repositories. The scheduled scope is
+never stack across repositories. Scheduled and manual runs
+share one concurrency group on main with `queue: max`, so
+a dispatch queues behind a pending weekly run instead of
+replacing it; `cancel-in-progress: false` alone protects
+only the running run. The scheduled scope is
 a rotating slice of at most 8 x 12 mutants, rotated as
 slices go green; an exhaustive whole-workspace run over
 thousands of mutants does not fit hosted runners at this

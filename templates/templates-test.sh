@@ -128,6 +128,27 @@ for line in \
   grep -qxF "$line" "$here/mutants.yml" \
     || fail "mutants template does not wire: $line"
 done
+# Scheduled templates queue rather than replace: schedule and
+# dispatch share one group on main, and cancel-in-progress
+# false alone lets a second dispatch replace a pending
+# scheduled run. queue: max keeps every queued run. The
+# cache-audit workflow in this repository is a copy of its
+# template and carries the same queue.
+for template in mutants.yml cache-audit.yml; do
+  # shellcheck disable=SC2016
+  for line in \
+      '  schedule:' \
+      '  workflow_dispatch:' \
+      'concurrency:' \
+      '  group: ${{ github.workflow }}-${{ github.ref }}' \
+      '  cancel-in-progress: false' \
+      '  queue: max'; do
+    grep -qxF "$line" "$here/$template" \
+      || fail "$template does not wire: $line"
+  done
+done
+grep -qxF '  queue: max' "$here/../.github/workflows/cache-audit.yml" \
+  || fail "cache-audit workflow does not wire:   queue: max"
 # Job wiring is asserted per job: the templates have no CI
 # fixture, so this test is the only guard on the shape a
 # copying repository gets. A flipped changes output or gate

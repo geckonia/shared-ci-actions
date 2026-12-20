@@ -51,8 +51,13 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       # Pyflakes integration is off explicitly: what the runner
-      # ships must not change the check set.
-      run: '"${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes='
+      # ships must not change the check set. The pinned
+      # actionlint schema has no concurrency queue key; GitHub
+      # accepts queue: max with cancel-in-progress: false.
+      # Ignore that exact diagnostic only; every other
+      # unexpected key still fails.
+      run: |
+        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes= -ignore 'unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'
     - name: shellcheck scripts
       if: inputs.shellcheck-globs != ''
       shell: bash

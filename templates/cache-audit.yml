@@ -3,7 +3,11 @@
 # schedule trigger lives in the consuming repository, where
 # GitHub requires it, on the default branch. Stagger the cron
 # minute and hour per repository so the audits do not herd
-# onto the runners at one time. The audit is read-only: it
+# onto the runners at one time. Scheduled and manual runs
+# share one concurrency group with queue: max, so a dispatch
+# queues behind a pending weekly run instead of replacing
+# it; cancel-in-progress: false alone protects only the
+# running run. The audit is read-only: it
 # reports the pool against the budget in the step summary
 # and never deletes; cache-prune owns deletion.
 name: cache-audit
@@ -18,6 +22,7 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   cache-audit:

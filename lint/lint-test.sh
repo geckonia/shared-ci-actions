@@ -230,7 +230,15 @@ assert_lines "$(step_lines '      id: actionlint')" \
   '      working-directory: ${{ inputs.working-directory }}' \
   '        INPUT_SHELLCHECK_GLOBS: ${{ inputs.shellcheck-globs }}' \
   '        ACTION_PATH: ${{ github.action_path }}' \
+  '        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes= -ignore '\''unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'\''' \
   '          sibling="$action_path/../actionlint/shellcheck.sh"'
+# The actionlint action carries the same invocation: its
+# schema has no concurrency queue key, and the ignore names
+# that exact diagnostic only.
+# shellcheck disable=SC2016
+grep -qxF '        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes= -ignore '\''unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'\''' \
+  "$here/../actionlint/action.yml" \
+  || fail "actionlint action does not ignore the queue diagnostic"
 # The typos and dependency-review steps forward every input
 # and pin a full SHA with its version comment.
 typos_block=$(step_lines '      id: typos')
