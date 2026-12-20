@@ -723,9 +723,12 @@ compares by its version part.
 ### `cache-prune`
 
 Deletes superseded Actions cache generations, keeping the
-newest entry per key prefix (the trailing hash segment groups
-generations). `limit` lists 1000 entries by default. The
-calling workflow keeps the schedule and `actions: write`.
+newest entry per key prefix, ref, and cache version (the
+trailing hash segment groups generations; another ref's or
+version's newest is never superseded by this one's).
+`limit` lists 1000 entries by default, and a list that stops
+at the limit warns that older generations were not grouped.
+The calling workflow keeps the schedule and `actions: write`.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/cache-prune@<full-commit-sha> # v3.0.0
