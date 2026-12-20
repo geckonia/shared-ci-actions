@@ -97,4 +97,166 @@ test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' "$here/rust-ci.yml
   || fail "rust template checkout pins"
 test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' "$here/docker.yml")" = "1" \
   || fail "docker template checkout pin"
+# Job wiring is asserted per job: the templates have no CI
+# fixture, so this test is the only guard on the shape a
+# copying repository gets. A flipped changes output or gate
+# result passes the required check with every heavy job
+# skipped.
+assert_job_lines() {
+  local job=$1 template=$2
+  shift 2
+  local block line
+  block=$(job_block "$job" "$here/$template")
+  [ -n "$block" ] || fail "$template has no $job job"
+  for line in "$@"; do
+    grep -qxF "$line" <<< "$block" \
+      || fail "$template $job does not wire: $line"
+  done
+}
+assert_no_job_line() {
+  local block
+  block=$(job_block "$1" "$here/$2")
+  if grep -q "$3" <<< "$block"; then
+    fail "$2 $1 must not carry: $3"
+  fi
+}
+# Triggers, permissions, and concurrency carry the documented
+# shape in both templates.
+for template in rust-ci.yml docker.yml; do
+  # shellcheck disable=SC2016
+  for line in \
+      '  push:' \
+      '    branches: [main]' \
+      '  pull_request:' \
+      'permissions:' \
+      '  contents: read' \
+      'concurrency:' \
+      '  group: ${{ github.workflow }}-${{ github.ref }}' \
+      "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}"; do
+    grep -qxF "$line" "$here/$template" \
+      || fail "$template does not wire: $line"
+  done
+done
+grep -qx 'name: ci' "$here/rust-ci.yml" || fail "rust template name"
+grep -qx 'name: docker' "$here/docker.yml" || fail "docker template name"
+# The changes job publishes the filter code output from a
+# full-history checkout and gates on nothing.
+# shellcheck disable=SC2016
+assert_job_lines changes rust-ci.yml \
+  '    runs-on: ubuntu-latest' \
+  '    timeout-minutes: 5' \
+  '    outputs:' \
+  '      code: ${{ steps.filter.outputs.code }}' \
+  '      - id: filter' \
+  '          persist-credentials: false' \
+  '          fetch-depth: 0'
+assert_no_job_line changes rust-ci.yml '^    needs:'
+assert_no_job_line changes rust-ci.yml '^    if:'
+# The lint job is unconditional, holds the pull-request write
+# permission dependency review needs, and checks out full
+# history for the narration scan.
+assert_job_lines lint rust-ci.yml \
+  '    runs-on: ubuntu-latest' \
+  '    timeout-minutes: 10' \
+  '    permissions:' \
+  '      contents: read' \
+  '      pull-requests: write' \
+  '          persist-credentials: false' \
+  '          fetch-depth: 0' \
+  '          shellcheck-globs: "scripts/*.sh"'
+assert_no_job_line lint rust-ci.yml '^    needs:'
+assert_no_job_line lint rust-ci.yml '^    if:'
+# Every heavy job needs changes and runs only on code.
+for job in test msrv rust-macos rust-windows; do
+  assert_job_lines "$job" rust-ci.yml \
+    '    needs: changes' \
+    "    if: needs.changes.outputs.code == 'true'" \
+    '          persist-credentials: false'
+done
+assert_job_lines test rust-ci.yml \
+  '    runs-on: ubuntu-latest' \
+  '    timeout-minutes: 30' \
+  '          toolchain: stable' \
+  '          components: clippy,rustfmt' \
+  '          checks: fmt,clippy,test,doc'
+# shellcheck disable=SC2016
+assert_job_lines msrv rust-ci.yml \
+  '    runs-on: ubuntu-latest' \
+  '    timeout-minutes: 20' \
+  '      - id: toolchain' \
+  '          toolchain: ${{ steps.toolchain.outputs.value }}' \
+  '          checks: check,test'
+assert_job_lines rust-macos rust-ci.yml \
+  '    runs-on: macos-latest' \
+  '    timeout-minutes: 30' \
+  '          toolchain: stable' \
+  '          components: clippy,rustfmt' \
+  '          checks: clippy,test'
+assert_job_lines rust-windows rust-ci.yml \
+  '    runs-on: windows-latest' \
+  '    timeout-minutes: 30' \
+  '          toolchain: stable' \
+  '          components: clippy,rustfmt' \
+  '          checks: clippy,test'
+# The gate needs every job, always runs, and aggregates the
+# needs results; it checks out nothing.
+# shellcheck disable=SC2016
+assert_job_lines gate rust-ci.yml \
+  '    needs: [changes, lint, test, msrv, rust-macos, rust-windows]' \
+  '    if: always()' \
+  '    runs-on: ubuntu-latest' \
+  '    timeout-minutes: 5' \
+  "          results: \${{ join(needs.*.result, ',') }}"
+assert_no_job_line gate rust-ci.yml 'actions/checkout@'
+# The docker job builds the smoke image: context, tags, scope,
+# load, and no push, on the docker-build step itself.
+assert_job_lines docker docker.yml \
+  '    runs-on: ubuntu-latest' \
+  '    timeout-minutes: 30' \
+  '          persist-credentials: false'
+block=$(step_block docker 'shared-ci-actions/docker-build@' \
+  "$here/docker.yml")
+[ -n "$block" ] || fail "docker template has no docker-build step"
+for line in \
+    '          context: .' \
+    '          tags: example/tool:smoke' \
+    '          cache-scope: tool' \
+    '          cache-save-if-main: "true"' \
+    '          load: "true"' \
+    '          push: "false"'; do
+  grep -qxF "$line" <<< "$block" \
+    || fail "docker template step does not wire: $line"
+done
+# Every input a template passes exists on the action it names:
+# an unknown input only warns, so a renamed or not-yet-landed
+# input silently stops applying in the copying repository.
+template_inputs() {
+  awk '
+    /^      - uses: geckonia\/shared-ci-actions\// {
+      action = $3
+      sub(/^geckonia\/shared-ci-actions\//, "", action)
+      sub(/@.*/, "", action)
+      in_with = 0
+      next
+    }
+    /^      - / { action = ""; in_with = 0 }
+    action != "" && /^        with:$/ { in_with = 1; next }
+    in_with && /^          [a-z][a-z-]*:/ {
+      key = $1
+      sub(/:$/, "", key)
+      print action, key
+      next
+    }
+    in_with && !/^          / { in_with = 0 }
+  ' "$1"
+}
+for template in rust-ci.yml docker.yml; do
+  inputs=$(template_inputs "$here/$template")
+  [ -n "$inputs" ] || fail "$template passes no action inputs"
+  while read -r action key; do
+    grep -qx "  $key:" "$here/../$action/action.yml" \
+      || fail "$template passes unknown $action input: $key"
+  done <<< "$inputs"
+done
+
 echo "templates tests passed"

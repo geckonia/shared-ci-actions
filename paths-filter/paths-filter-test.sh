@@ -134,4 +134,41 @@ fi
 [ ! -e "$tmp/pwn" ] || fail "option-like base wrote $tmp/pwn"
 [ ! -e "$tmp/pwn...HEAD" ] || fail "option-like base wrote $tmp/pwn...HEAD"
 
+# Input defaults, output values, and step wiring are asserted
+# where they sit: a widened ignore default or a flipped code
+# output skips every heavy job behind the gate, and the
+# classifier tests above drive the script, not the action.
+action="$here/action.yml"
+input_default() {
+  awk -v input="  $1:" '
+    $0 == input { in_input = 1; next }
+    in_input && /^  [a-z]/ { exit }
+    in_input && /^    default:/ {
+      sub(/^    default: ?/, ""); print; exit
+    }
+  ' "$action"
+}
+assert_default() {
+  local got
+  got=$(input_default "$1")
+  test "$got" = "$2" || fail "$1 default is '$got', want '$2'"
+}
+assert_default base '""'
+assert_default ignore-patterns '""'
+assert_default working-directory .
+# shellcheck disable=SC2016
+for line in \
+    '    value: ${{ steps.filter.outputs.docs-only }}' \
+    '    value: ${{ steps.filter.outputs.code }}' \
+    '    value: ${{ steps.filter.outputs.changed-count }}' \
+    '      id: filter' \
+    '      working-directory: ${{ inputs.working-directory }}' \
+    '        INPUT_BASE: ${{ inputs.base }}' \
+    '        INPUT_IGNORE_PATTERNS: ${{ inputs.ignore-patterns }}' \
+    '        EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}' \
+    '        ACTION_PATH: ${{ github.action_path }}' \
+    '        python3 "$action_path/paths-filter.py"'; do
+  grep -qxF "$line" "$action" || fail "action does not wire: $line"
+done
+
 echo "paths-filter tests passed"

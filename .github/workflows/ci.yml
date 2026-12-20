@@ -90,16 +90,33 @@ jobs:
           test "$(grep -cE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' actionlint/action.yml)" = "1"
           test "$(grep -cE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' lint/action.yml)" = "1"
           test "$(grep -hoE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' actionlint/action.yml lint/action.yml | sed 's|^[[:space:]]*||' | sort -u | wc -l | tr -d ' ')" = "1"
-          # No third copy hides in another action, and the
-          # checkout pin repeated through this workflow is one
-          # complete value in every job.
+          # No third copy hides in another action: every
+          # occurrence counts, so an incomplete copy (a
+          # mutable tag, a missing version comment) fails
+          # instead of hiding behind the complete forms. The
+          # checkout pin repeated through the workflows is
+          # one complete value in every job.
           test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: crate-ci/typos@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
           test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/dependency-review-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
           test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/attest-build-provenance@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
           test "$(grep -hcE '^[[:space:]]+ACTIONLINT_VERSION: [0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
           test "$(grep -hcE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
-          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml)" = "14"
-          test "$(grep -hoE 'actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml | sort -u | wc -l | tr -d ' ')" = "1"
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: crate-ci/typos@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/dependency-review-action@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/attest-build-provenance@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -hcE '^[[:space:]]+ACTIONLINT_VERSION:' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -hcE '^[[:space:]]+ACTIONLINT_SHA256:' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: github/codeql-action/init@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: github/codeql-action/analyze@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/setup-buildx-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/setup-buildx-action@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/build-push-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
+          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/build-push-action@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml)" = "15"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@' .github/workflows/ci.yml)" = "15"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/cache-audit.yml)" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@' .github/workflows/cache-audit.yml)" = "1"
+          test "$(grep -hoE 'actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml .github/workflows/cache-audit.yml | sort -u | wc -l | tr -d ' ')" = "1"
           bash attest-provenance/attest-provenance-test.sh
       - name: Cache audit of this repository
         uses: ./cache-audit
