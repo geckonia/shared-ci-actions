@@ -59,6 +59,7 @@ runs:
         TITLE: ${{ inputs.title }}
         AUTO_MERGE: ${{ inputs.auto-merge }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        PAT_CHECK_API: "https://api.github.com"
       run: bash "$GITHUB_ACTION_PATH/lockfile-refresh.sh"
 branding:
   icon: refresh-cw

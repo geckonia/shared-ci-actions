@@ -1097,5 +1097,8 @@ grep -qF "validate.outputs.result == 'budget-exceeded'" "$here/action.yml" \
   || fail "validate step does not pin validate-only on"
 [ "$(grep -cF 'MUTANTS_VALIDATE_ONLY: "0"' "$here/action.yml")" -eq 1 ] \
   || fail "run step does not pin validate-only off against inherited job env"
+reset_case; VALIDATE_ONLY=yes expect_rc 1
+grep_q 'result=tool-failed' "$tmp/output.txt"
+grep_q 'invalid MUTANTS_VALIDATE_ONLY' "$tmp/log"
 
 echo "mutants tests passed"

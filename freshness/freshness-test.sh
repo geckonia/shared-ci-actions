@@ -250,4 +250,20 @@ GITHUB_OUTPUT="$tmp/out" FRESHNESS_VALIDATE_ONLY=1 \
 grep -qx 'audit=true' "$tmp/out" || fail "validate output audit"
 grep -qx 'deny=false' "$tmp/out" || fail "validate output deny"
 
+# The run step pins validate-only off against an inherited job
+# environment, and an unknown value fails instead of running.
+[ "$(grep -cF 'FRESHNESS_VALIDATE_ONLY: "1"' "$script_dir/action.yml")" -eq 1 ] \
+  || fail "validate step does not pin validate-only on"
+[ "$(grep -cF 'FRESHNESS_VALIDATE_ONLY: "0"' "$script_dir/action.yml")" -eq 1 ] \
+  || fail "run step does not pin validate-only off against inherited job env"
+if FRESHNESS_VALIDATE_ONLY=yes INPUT_CHECKS="lockfile" \
+    bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
+  fail "unknown validate-only value accepted"
+fi
+: > "$CARGO_LOG"
+FRESHNESS_VALIDATE_ONLY=0 INPUT_CHECKS="lockfile" \
+  bash "$script_dir/freshness.sh" > /dev/null
+grep -qx 'cargo metadata --locked --format-version 1' "$CARGO_LOG" \
+  || fail "validate-only 0 did not run the check"
+
 echo "freshness tests passed"

@@ -49,6 +49,7 @@ runs:
         INPUT_MAX_AGE_DAYS: ${{ inputs.max-age-days }}
         INPUT_BRANCH: ${{ inputs.branch }}
         INPUT_UPSTREAM_REPOSITORY: ${{ inputs.upstream-repository }}
+        TOOLCHAIN_PIN_NOW_EPOCH: ""
         INPUT_TOKEN: ${{ inputs.token }}
         ACTION_PATH: ${{ github.action_path }}
       run: |

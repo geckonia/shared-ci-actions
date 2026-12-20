@@ -118,6 +118,13 @@ audit_version=0.23.0
 deny_version=0.21.0
 outdated_version=0.19.0
 
+case "${FRESHNESS_VALIDATE_ONLY:-}" in
+  ""|0|1) ;;
+  *)
+    echo "invalid FRESHNESS_VALIDATE_ONLY value (want 0 or 1)" >&2
+    exit 2
+    ;;
+esac
 if [ "${FRESHNESS_VALIDATE_ONLY:-}" = 1 ]; then
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
     for pair in "machete $want_machete" "audit $want_audit" "deny $want_deny"; do
