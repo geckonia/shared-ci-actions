@@ -832,10 +832,10 @@ caps bound the spend: `max-shards` (default 16) caps the
 shard count, `max-mutants` (default 12) caps the mutants
 in this shard from the shard list count, and
 `budget-minutes` (default 45) caps the shard wall clock
-(GNU timeout -- coreutils `timeout` or `gtimeout`, verified
-in validate for a run scope, TERM at the budget and KILL
-after a grace; the caller job timeout bounds the rest; a
-no-scope diff needs no timeout). The defaults size
+(GNU timeout -- coreutils `timeout`, `gtimeout` or
+`gnutimeout`, verified in validate for a run scope, TERM at
+the budget and KILL after a grace; the caller job timeout
+bounds the rest; a no-scope diff needs no timeout). The defaults size
 a shard to finish: at the measured 80-150 seconds a mutant
 on a large suite, 12 mutants plus the unmutated baseline
 complete inside 45 minutes. A run over a cap fails with
@@ -1426,8 +1426,9 @@ exceptions are stated per action: `actionlint` needs a Linux
 x86_64 runner, and `freshness` and `assets-drift` need the
 caller's Rust toolchain. `codeql` with `language: swift` needs
 a macOS runner, as CodeQL does. `mutants` needs GNU timeout
-(coreutils `timeout`, or `gtimeout` as Homebrew coreutils
-names it on macOS) for a run scope; stock macOS and Windows
+(coreutils `timeout`, `gtimeout` as Homebrew coreutils names
+it on macOS, or `gnutimeout` where uutils is the default
+`timeout`) for a run scope; stock macOS and Windows
 runners have neither, so a run scope fails validation naming
 it there, while a no-scope diff still succeeds.
 `release-publish`, `check-version`, and the mutants report
