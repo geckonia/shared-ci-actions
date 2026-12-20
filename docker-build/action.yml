@@ -77,9 +77,9 @@ inputs:
   cache-save-if-main:
     description: >-
       Export the layer cache only on refs/heads/main. Pull
-      builds restore the scope and do not export, so pull-ref
-      entries do not spend the shared cache pool. A job that
-      runs only on pull requests sets false. Empty fails.
+      builds do not export, so pull-ref entries do not spend
+      the shared cache pool. A job that runs only on pull
+      requests sets false. Empty fails.
     required: false
     default: "true"
   provenance:

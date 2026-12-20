@@ -11,11 +11,13 @@ set -euo pipefail
 
 fail() { echo "::error::$*" >&2; exit 2; }
 
-scope=${CACHE_SCOPE:-docker}
-mode=${CACHE_MODE:-max}
-write=${CACHE_WRITE:-true}
-restore_input=${CACHE_RESTORE:-true}
-save_if_main=${CACHE_SAVE_IF_MAIN:-true}
+# An explicitly empty input fails like an invalid one below;
+# unset takes the action default.
+scope=${CACHE_SCOPE-docker}
+mode=${CACHE_MODE-max}
+write=${CACHE_WRITE-true}
+restore_input=${CACHE_RESTORE-true}
+save_if_main=${CACHE_SAVE_IF_MAIN-true}
 ref=${REF:-unknown}
 outcome=${BUILD_OUTCOME:-unknown}
 

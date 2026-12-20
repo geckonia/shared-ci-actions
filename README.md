@@ -1060,11 +1060,11 @@ intermediate layer, which is what makes a multi-stage builder
 stage reusable; `min` exports only the final image layers
 and spends less of the shared cache pool. Only `main`
 exports the layer cache (`cache-save-if-main`, default
-true): pull builds restore the scope and do not export, so
-pull-ref entries do not spend the shared cache pool; a job
-that runs only on pull requests sets it false.
-`cache-write: "false"` restores without writing on any ref,
-for a job that never owns the cache generation.
+true): pull builds do not export, so pull-ref entries do
+not spend the shared cache pool; a job that runs only on
+pull requests sets it false.
+`cache-write: "false"` exports nothing on any ref, for a
+job that never owns the cache generation.
 `cache-restore: "false"` builds without `cache-from`, off
 restored build state; a workflow that also runs on tags
 passes `cache-restore: ${{ !startsWith(github.ref, 'refs/tags/') }}`

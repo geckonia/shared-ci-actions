@@ -98,17 +98,80 @@ for platforms in 'linux/amd64,' ',linux/amd64' \
   fi
 done
 
+# Input defaults and step env wiring are asserted where they
+# sit: a deleted env line or a flipped default changes what a
+# caller who sets nothing gets, and the CI fixtures pass
+# explicit values, so they do not see it.
+action="$here/action.yml"
+input_default() {
+  awk -v input="  $1:" '
+    $0 == input { in_input = 1; next }
+    in_input && /^  [a-z]/ { exit }
+    in_input && /^    default:/ {
+      sub(/^    default: ?/, ""); print; exit
+    }
+  ' "$action"
+}
+assert_default() {
+  local got
+  got=$(input_default "$1")
+  test "$got" = "$2" || fail "$1 default is '$got', want '$2'"
+}
+assert_default context .
+assert_default file '""'
+assert_default tags '""'
+assert_default platforms '""'
+assert_default push '"false"'
+assert_default load '"false"'
+assert_default build-args '""'
+assert_default target '""'
+assert_default cache-scope docker
+assert_default cache-mode max
+assert_default cache-write '"true"'
+assert_default cache-restore '"true"'
+assert_default cache-save-if-main '"true"'
+assert_default provenance '"false"'
+
+step_lines() {
+  # The block starts at the step name line, so a condition or
+  # env entry anywhere in the step is that step's own.
+  awk -v marker="$1" '
+    /^    - name:/ {
+      if (found) { printf "%s", block; exit }
+      block = ""; found = 0
+    }
+    { block = block $0 "\n"; if ($0 == marker) found = 1 }
+    END { if (found) printf "%s", block }
+  ' "$action"
+}
+
+# The validate step receives every input validate.sh reads
+# through the environment.
+validate_block=$(step_lines '    - name: Validate docker-build inputs')
+[ -n "$validate_block" ] || fail "missing Validate step"
+# shellcheck disable=SC2016
+for line in \
+    '        INPUT_PUSH: ${{ inputs.push }}' \
+    '        INPUT_LOAD: ${{ inputs.load }}' \
+    '        INPUT_CACHE_MODE: ${{ inputs.cache-mode }}' \
+    '        INPUT_CACHE_WRITE: ${{ inputs.cache-write }}' \
+    '        INPUT_CACHE_RESTORE: ${{ inputs.cache-restore }}' \
+    '        INPUT_TAGS: ${{ inputs.tags }}' \
+    '        INPUT_CACHE_SCOPE: ${{ inputs.cache-scope }}' \
+    '        INPUT_CACHE_SAVE_IF_MAIN: ${{ inputs.cache-save-if-main }}' \
+    '        INPUT_PLATFORMS: ${{ inputs.platforms }}' \
+    '        INPUT_CONTEXT: ${{ inputs.context }}' \
+    '        INPUT_FILE: ${{ inputs.file }}' \
+    '        INPUT_PROVENANCE: ${{ inputs.provenance }}' \
+    '        ACTION_PATH: ${{ github.action_path }}' \
+    '        bash "$action_path/validate.sh"'; do
+  grep -qxF "$line" <<< "$validate_block" \
+    || fail "Validate step does not wire: $line"
+done
+
 # The Build step forwards every build input and the layer
 # cache; a line on another step does not build the image.
-action="$here/action.yml"
-build_block=$(awk '
-  /^    - name:/ {
-    if (found) { printf "%s", block; exit }
-    block = ""; found = 0
-  }
-  { block = block $0 "\n"; if ($0 == "      id: build") found = 1 }
-  END { if (found) printf "%s", block }
-' "$action")
+build_block=$(step_lines '      id: build')
 [ -n "$build_block" ] || fail "missing Build step"
 # shellcheck disable=SC2016
 for line in \
@@ -126,6 +189,27 @@ for line in \
     "        cache-to: \${{ inputs.cache-write == 'true' && (inputs.cache-save-if-main != 'true' || github.ref == 'refs/heads/main') && format('type=gha,mode={0},scope={1},ignore-error=true', inputs.cache-mode, inputs.cache-scope) || '' }}"; do
   grep -qxF "$line" <<< "$build_block" \
     || fail "Build step does not forward: $line"
+done
+
+# The report step runs always() and receives every cache
+# input cache-report.sh reads, so its line labels the build
+# that ran, cold tag builds included.
+report_block=$(step_lines '    - name: Cache result')
+[ -n "$report_block" ] || fail "missing Cache result step"
+# shellcheck disable=SC2016
+for line in \
+    '      if: ${{ always() }}' \
+    '        CACHE_SCOPE: ${{ inputs.cache-scope }}' \
+    '        CACHE_MODE: ${{ inputs.cache-mode }}' \
+    '        CACHE_WRITE: ${{ inputs.cache-write }}' \
+    '        CACHE_RESTORE: ${{ inputs.cache-restore }}' \
+    '        CACHE_SAVE_IF_MAIN: ${{ inputs.cache-save-if-main }}' \
+    '        BUILD_OUTCOME: ${{ steps.build.outcome }}' \
+    '        REF: ${{ github.ref }}' \
+    '        ACTION_PATH: ${{ github.action_path }}' \
+    '        bash "$action_path/cache-report.sh"'; do
+  grep -qxF "$line" <<< "$report_block" \
+    || fail "Cache result step does not wire: $line"
 done
 
 # The cache report names scope, restore, and export policy
@@ -166,14 +250,21 @@ CACHE_SCOPE=tool CACHE_RESTORE=false CACHE_WRITE=false \
   || fail "report no cache"
 grep -q 'restore=none save=none outcome=success' \
   "$tmp/log" || fail "report no cache line"
-if CACHE_RESTORE=yes bash "$here/cache-report.sh" >/dev/null 2>&1; then
-  fail "report accepted a bad cache-restore"
-fi
-if CACHE_SCOPE='bad/scope' bash "$here/cache-report.sh" >/dev/null 2>&1; then
-  fail "report accepted a bad scope"
-fi
-if CACHE_SAVE_IF_MAIN=yes bash "$here/cache-report.sh" >/dev/null 2>&1; then
-  fail "report accepted a bad cache-save-if-main"
-fi
+for bad in 'CACHE_RESTORE=yes' 'CACHE_WRITE=yes' \
+    'CACHE_MODE=full' 'CACHE_SCOPE=bad/scope' \
+    'CACHE_SAVE_IF_MAIN=yes'; do
+  if env "$bad" bash "$here/cache-report.sh" >/dev/null 2>&1; then
+    fail "report accepted: $bad"
+  fi
+done
+# An explicitly empty report input fails like an invalid one:
+# the report step runs always(), so masking empty as the
+# default labels a failed validation as a restore.
+for var in CACHE_SCOPE CACHE_MODE CACHE_WRITE CACHE_RESTORE \
+    CACHE_SAVE_IF_MAIN; do
+  if env "$var=" bash "$here/cache-report.sh" >/dev/null 2>&1; then
+    fail "report accepted an empty $var"
+  fi
+done
 
 echo "docker-build tests passed"
