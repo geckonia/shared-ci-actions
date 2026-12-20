@@ -1,0 +1,121 @@
+# CodeQL template. Copy into .github/workflows/codeql.yml and
+# replace the pin placeholders with the release SHA: every
+# shared-ci pin names the same release.
+#
+# The gate jobs carry the required status check names. Set each
+# gate job name to the exact required context the repository
+# already requires (for example "Analyze (rust)" or
+# "analyze (rust, none)"); the scan job names are not required
+# checks. The rust scan skips a documentation-only pull request
+# and its gate passes on the skipped result. The actions scan
+# runs on every event, so code scanning still reports its
+# CodeQL check on a documentation-only pull request. Push and
+# scheduled runs scan both languages unconditionally. A mixed
+# or unclassified diff scans: only an explicit code=false from
+# paths-filter skips the rust scan, and a failed classification
+# leaves the output empty, which scans. The scan condition is
+# !cancelled(), not always(): a cancelled superseded run must
+# not start the scan, while a failed or skipped classification
+# still scans. The gate jobs keep always() so they report.
+#
+# The queries value is the suite the repository already runs.
+# This template names security-and-quality; a repository on the
+# CodeQL default suite keeps queries: "" instead. Adoption does
+# not change the query suite.
+name: CodeQL
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly, Mondays 05:00 UTC. Keep the repository schedule.
+    - cron: "0 5 * * 1"
+
+permissions:
+  contents: read
+
+# A newer pull request run cancels the superseded run on the
+# same ref. Push and scheduled runs get a per-run group, so
+# they never cancel or queue behind another run.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}-${{
+    github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: filter
+        uses: geckonia/shared-ci-actions/paths-filter@<full-commit-sha> # v3.0.0
+
+  scan-rust:
+    name: CodeQL scan (rust, none)
+    needs: changes
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request' ||
+      needs.changes.outputs.code != 'false')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: geckonia/shared-ci-actions/codeql@<full-commit-sha> # v3.0.0
+        with:
+          language: rust
+          build-mode: none
+          queries: security-and-quality
+
+  scan-actions:
+    name: CodeQL scan (actions, none)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: geckonia/shared-ci-actions/codeql@<full-commit-sha> # v3.0.0
+        with:
+          language: actions
+          build-mode: none
+          queries: security-and-quality
+
+  # The required status checks. A skipped scan passes its gate;
+  # a failed or cancelled scan fails it.
+  gate-rust:
+    name: Analyze (rust, none)
+    needs: scan-rust
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: geckonia/shared-ci-actions/gate@<full-commit-sha> # v3.0.0
+        with:
+          results: ${{ needs.scan-rust.result }}
+
+  gate-actions:
+    name: Analyze (actions, none)
+    needs: scan-actions
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: geckonia/shared-ci-actions/gate@<full-commit-sha> # v3.0.0
+        with:
+          results: ${{ needs.scan-actions.result }}
