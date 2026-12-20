@@ -506,6 +506,13 @@ jobs:
         uses: ./docker-build
         with:
           push: ""
+      - id: docker-load-push
+        continue-on-error: true
+        uses: ./docker-build
+        with:
+          load: "true"
+          push: "true"
+          tags: fixture/tool:latest
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
@@ -538,6 +545,7 @@ jobs:
             paths-filter-base=${{ steps.paths-filter-base.outcome }}
             paths-filter-option-base=${{ steps.paths-filter-option-base.outcome }}
             docker-empty-push=${{ steps.docker-empty-push.outcome }}
+            docker-load-push=${{ steps.docker-load-push.outcome }}
         run: |
           set -euo pipefail
           for outcome in $OUTCOMES; do
@@ -678,6 +686,12 @@ jobs:
           context: fixture-image
           tags: fixture/tool:latest
           cache-scope: shared-ci-fixture
+          cache-write: ${{ github.event_name != 'pull_request' }}
+          load: "true"
+      # Load put the image in the local daemon: a smoke step
+      # can inspect (and for a runnable image, run) it.
+      - name: Loaded fixture image is in the local daemon
+        run: docker image inspect fixture/tool:latest > /dev/null
 
   macos-tests:
     runs-on: macos-latest

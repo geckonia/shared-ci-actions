@@ -2,7 +2,11 @@
 # replace the pin placeholders with the release SHA: every
 # shared-ci pin names the same release. The layer cache scope
 # names one image; jobs building the image share the scope and
-# restore layers across runs. The pull request trigger is not
+# restore layers across runs. Load puts the image in the local
+# daemon so smoke steps after the build can run it. Pull
+# request runs restore the cache without writing it: a
+# pull-request-scoped generation is invisible to main and
+# evicts the shared pool. The pull request trigger is not
 # paths-filtered: a source change that breaks the image build
 # builds on the pull request, not after it lands.
 name: docker
@@ -29,6 +33,8 @@ jobs:
       - uses: geckonia/shared-ci-actions/docker-build@<full-commit-sha> # v3.0.0
         with:
           context: .
-          tags: example/tool:latest
+          tags: example/tool:smoke
           cache-scope: tool
+          cache-write: ${{ github.event_name != 'pull_request' }}
+          load: "true"
           push: "false"

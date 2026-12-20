@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Validate docker-build inputs before buildx runs: push needs
-# tags, the cache scope names one cache generation, and the
-# Dockerfile must exist. An explicitly empty push, provenance,
-# cache-scope, or context fails: the action forwards the raw
-# value to build-push-action, where empty is not the default.
+# Validate docker-build inputs before buildx runs: push and
+# load need tags, load takes one platform and no push, the
+# cache scope names one cache generation, and the Dockerfile
+# must exist. An explicitly empty push, load, provenance,
+# cache-scope, cache-mode, cache-write, or context fails: the
+# action forwards the raw value to build-push-action, where
+# empty is not the default.
 # An unset variable takes the action default, for standalone
 # runs of this script.
 set -euo pipefail
@@ -16,6 +18,30 @@ case "$push" in
     exit 2
     ;;
 esac
+load="${INPUT_LOAD-false}"
+case "$load" in
+  true|false) ;;
+  *)
+    echo "invalid load input: $load (want true or false)" >&2
+    exit 2
+    ;;
+esac
+cache_mode="${INPUT_CACHE_MODE-max}"
+case "$cache_mode" in
+  max|min) ;;
+  *)
+    echo "invalid cache-mode input: $cache_mode (want max or min)" >&2
+    exit 2
+    ;;
+esac
+cache_write="${INPUT_CACHE_WRITE-true}"
+case "$cache_write" in
+  true|false) ;;
+  *)
+    echo "invalid cache-write input: $cache_write (want true or false)" >&2
+    exit 2
+    ;;
+esac
 provenance="${INPUT_PROVENANCE-false}"
 case "$provenance" in
   true|false) ;;
@@ -24,11 +50,25 @@ case "$provenance" in
     exit 2
     ;;
 esac
-if [ "$push" = true ]; then
+if [ "$push" = true ] && [ "$load" = true ]; then
+  echo "push and load are both true: publish from the registry or load for smoke steps, not both" >&2
+  exit 2
+fi
+if [ "$push" = true ] || [ "$load" = true ]; then
   case "${INPUT_TAGS:-}" in
     *[![:space:]]*) ;;
     *)
-      echo "tags is empty but push is true" >&2
+      echo "tags is empty but push or load is true" >&2
+      exit 2
+      ;;
+  esac
+fi
+# The docker exporter loads one platform; a multi-platform
+# load would silently drop legs, so it fails here instead.
+if [ "$load" = true ]; then
+  case "${INPUT_PLATFORMS:-}" in
+    *,*)
+      echo "load is true but platforms names more than one platform: ${INPUT_PLATFORMS}" >&2
       exit 2
       ;;
   esac

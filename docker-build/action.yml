@@ -2,8 +2,9 @@
 name: docker-build
 description: >-
   Build a container image with buildx and the GitHub Actions
-  layer cache in mode=max, so layers restore across runs
-  instead of recompiling in the image build. The calling job
+  layer cache, so layers restore across runs instead of
+  recompiling in the image build. Load exports the image to
+  the local daemon for smoke steps in the calling job, which
   keeps its name, runner, timeout, and registry login.
 author: Tomáš Chvátal
 inputs:
@@ -27,6 +28,13 @@ inputs:
     description: Push the image after building, true or false. Empty fails. The caller logs in first.
     required: false
     default: "false"
+  load:
+    description: >-
+      Load the image into the local daemon after building, true
+      or false, so later steps can run it. Requires tags, one
+      platform, and push false. Empty fails.
+    required: false
+    default: "false"
   build-args:
     description: Build arguments, one KEY=value per line.
     required: false
@@ -42,6 +50,24 @@ inputs:
       fails.
     required: false
     default: docker
+  cache-mode:
+    description: >-
+      Layer cache export mode, max or min. Max exports every
+      intermediate layer, which is what makes a multi-stage
+      builder stage reusable; min exports only the final
+      image layers and spends less of the shared cache pool.
+      Empty fails.
+    required: false
+    default: max
+  cache-write:
+    description: >-
+      Export layers to the cache after building, true or
+      false. False restores without writing: pull request
+      runs restore the main cache instead of writing a
+      pull-request-scoped generation that no main run can
+      read and that evicts the shared pool. Empty fails.
+    required: false
+    default: "true"
   provenance:
     description: Generate a provenance attestation for the image, true or false. Empty fails.
     required: false
@@ -60,6 +86,9 @@ runs:
       shell: bash
       env:
         INPUT_PUSH: ${{ inputs.push }}
+        INPUT_LOAD: ${{ inputs.load }}
+        INPUT_CACHE_MODE: ${{ inputs.cache-mode }}
+        INPUT_CACHE_WRITE: ${{ inputs.cache-write }}
         INPUT_TAGS: ${{ inputs.tags }}
         INPUT_CACHE_SCOPE: ${{ inputs.cache-scope }}
         INPUT_PLATFORMS: ${{ inputs.platforms }}
@@ -81,12 +110,15 @@ runs:
         tags: ${{ inputs.tags }}
         platforms: ${{ inputs.platforms }}
         push: ${{ inputs.push }}
+        load: ${{ inputs.load }}
         build-args: ${{ inputs.build-args }}
         target: ${{ inputs.target }}
         provenance: ${{ inputs.provenance }}
         sbom: "false"
         cache-from: type=gha,scope=${{ inputs.cache-scope }}
-        cache-to: type=gha,mode=max,scope=${{ inputs.cache-scope }}
+        # A cache export failure (pool pressure, rate limit)
+        # must not fail the build it only speeds up.
+        cache-to: ${{ inputs.cache-write == 'true' && format('type=gha,mode={0},scope={1},ignore-error=true', inputs.cache-mode, inputs.cache-scope) || '' }}
 branding:
   icon: package
   color: blue

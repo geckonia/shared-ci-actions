@@ -10,12 +10,26 @@ INPUT_CONTEXT="$tmp/context" bash "$here/validate.sh" > /dev/null \
   || fail "valid inputs"
 INPUT_CONTEXT="$tmp/context" INPUT_PUSH=true INPUT_TAGS='example/tool:latest' \
   bash "$here/validate.sh" > /dev/null || fail "push with tags"
+# Load is the smoke shape: one platform, tagged, no push.
+# Cache mode and write take their documented values.
+INPUT_CONTEXT="$tmp/context" INPUT_LOAD=true \
+  INPUT_TAGS='example/tool:smoke' INPUT_PLATFORMS='linux/amd64' \
+  bash "$here/validate.sh" > /dev/null || fail "load with tags"
+INPUT_CONTEXT="$tmp/context" INPUT_CACHE_MODE=min \
+  INPUT_CACHE_WRITE=false \
+  bash "$here/validate.sh" > /dev/null || fail "cache min, no write"
 for bad in \
   "INPUT_CONTEXT=$tmp/context INPUT_PUSH=yes" \
   "INPUT_CONTEXT=$tmp/context INPUT_PUSH=true" \
   "INPUT_CONTEXT=$tmp/context INPUT_CACHE_SCOPE=bad/scope" \
   "INPUT_CONTEXT=$tmp/missing" \
-  "INPUT_CONTEXT=$tmp/context INPUT_PLATFORMS=linux/amd64;rm"; do
+  "INPUT_CONTEXT=$tmp/context INPUT_PLATFORMS=linux/amd64;rm" \
+  "INPUT_CONTEXT=$tmp/context INPUT_LOAD=yes INPUT_TAGS=example/tool:smoke" \
+  "INPUT_CONTEXT=$tmp/context INPUT_LOAD=true" \
+  "INPUT_CONTEXT=$tmp/context INPUT_LOAD=true INPUT_PUSH=true INPUT_TAGS=example/tool:smoke" \
+  "INPUT_CONTEXT=$tmp/context INPUT_LOAD=true INPUT_TAGS=example/tool:smoke INPUT_PLATFORMS=linux/amd64,linux/arm64" \
+  "INPUT_CONTEXT=$tmp/context INPUT_CACHE_MODE=full" \
+  "INPUT_CONTEXT=$tmp/context INPUT_CACHE_WRITE=yes"; do
   # shellcheck disable=SC2086
   if env $bad bash "$here/validate.sh" > /dev/null 2>&1; then
     fail "accepted: $bad"
@@ -26,6 +40,9 @@ done
 # the action forwards the raw value to build-push-action.
 for bad in \
   "INPUT_CONTEXT=$tmp/context INPUT_PUSH=" \
+  "INPUT_CONTEXT=$tmp/context INPUT_LOAD=" \
+  "INPUT_CONTEXT=$tmp/context INPUT_CACHE_MODE=" \
+  "INPUT_CONTEXT=$tmp/context INPUT_CACHE_WRITE=" \
   "INPUT_CONTEXT=$tmp/context INPUT_PROVENANCE=" \
   "INPUT_CONTEXT=$tmp/context INPUT_CACHE_SCOPE=" \
   "INPUT_CONTEXT= INPUT_FILE=$tmp/context/Dockerfile" \
@@ -93,12 +110,13 @@ for line in \
     '        tags: ${{ inputs.tags }}' \
     '        platforms: ${{ inputs.platforms }}' \
     '        push: ${{ inputs.push }}' \
+    '        load: ${{ inputs.load }}' \
     '        build-args: ${{ inputs.build-args }}' \
     '        target: ${{ inputs.target }}' \
     '        provenance: ${{ inputs.provenance }}' \
     '        sbom: "false"' \
     '        cache-from: type=gha,scope=${{ inputs.cache-scope }}' \
-    '        cache-to: type=gha,mode=max,scope=${{ inputs.cache-scope }}'; do
+    "        cache-to: \${{ inputs.cache-write == 'true' && format('type=gha,mode={0},scope={1},ignore-error=true', inputs.cache-mode, inputs.cache-scope) || '' }}"; do
   grep -qxF "$line" <<< "$build_block" \
     || fail "Build step does not forward: $line"
 done

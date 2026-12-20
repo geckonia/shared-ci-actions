@@ -1053,12 +1053,22 @@ each copy complete and holds the copies to one value.
 ### `docker-build`
 
 Builds a container image with buildx and the GitHub Actions
-layer cache (`cache-from`/`cache-to: type=gha,mode=max`) under
-one `cache-scope` per image, so layers restore across runs
-instead of recompiling in the image build. The calling job
+layer cache under one `cache-scope` per image, so layers
+restore across runs instead of recompiling in the image
+build. `cache-mode: max` (the default) exports every
+intermediate layer, which is what makes a multi-stage builder
+stage reusable; `min` exports only the final image layers
+and spends less of the shared cache pool. `cache-write:
+"false"` restores without writing, for pull request runs: a
+pull-request-scoped generation is invisible to main and
+evicts the pool. A cache export failure never fails the
+build. `load: "true"` exports the image to the local daemon
+so smoke steps in the calling job can run it; it requires
+`tags`, one platform, and `push: "false"`. The calling job
 keeps registry login; `push: "true"` requires `tags`, and an
-explicitly empty `push`, `provenance`, `cache-scope`, or
-`context` fails instead of taking the default.
+explicitly empty `push`, `load`, `provenance`, `cache-scope`,
+`cache-mode`, `cache-write`, or `context` fails instead of
+taking the default.
 `templates/docker.yml` is the whole shape; its pull request
 trigger is not paths-filtered, so a source change that breaks
 the image build builds on the pull request. The rust template
@@ -1068,8 +1078,10 @@ legs restore the cargo cache and only main saves it.
       - uses: geckonia/shared-ci-actions/docker-build@<full-commit-sha> # v3.0.0
         with:
           context: .
-          tags: example/tool:latest
+          tags: example/tool:smoke
           cache-scope: tool
+          cache-write: ${{ github.event_name != 'pull_request' }}
+          load: "true"
 ```
 
 ## Inputs
@@ -1220,7 +1232,7 @@ legs restore the cargo cache and only main saves it.
 | `lint` | `narration-base` / `narration-scan` / `narration-paths` / `narration-allowlist-file` | empty / `both` / empty / empty | Narration inputs, as the `narration-check` action. |
 | `lint` | `dependency-review-fail-on-severity` / `dependency-review-comment-summary-in-pr` / `dependency-review-allow-licenses` / `dependency-review-allow-dependencies-licenses` / `dependency-review-config-file` | empty | Dependency review inputs, as the `dependency-review` action. Pull request events only. |
 | `lint` | `working-directory` | `.` | Directory holding the checkout to check. Applies to actionlint and narration; typos, dependency-review, and their validation run at the checkout root. |
-| `docker-build` | `context` / `file` / `tags` / `platforms` / `push` / `build-args` / `target` / `cache-scope` / `provenance` | `.` / empty / empty / empty / `false` / empty / empty / `docker` / `false` | Image build with `type=gha,mode=max` layer cache. `push` requires `tags`; an explicitly empty `context`, `push`, `cache-scope`, or `provenance` fails. |
+| `docker-build` | `context` / `file` / `tags` / `platforms` / `push` / `load` / `build-args` / `target` / `cache-scope` / `cache-mode` / `cache-write` / `provenance` | `.` / empty / empty / empty / `false` / `false` / empty / empty / `docker` / `max` / `true` / `false` | Image build with scoped `type=gha` layer cache. `push` and `load` require `tags` and exclude each other; `load` takes one platform. An explicitly empty `context`, `push`, `load`, `cache-scope`, `cache-mode`, `cache-write`, or `provenance` fails. |
 
 ## Permissions
 
