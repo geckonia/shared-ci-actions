@@ -98,6 +98,14 @@ runs:
         CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
         CACHE_RESTORE_ONLY: ${{ inputs.cache-restore-only }}
         ASSETS_FEATURES: ${{ inputs.features }}
+        TARGETS: ""
+        CACHE_ON_FAILURE: "true"
+        CACHE_SAVE_IF_MAIN: "true"
+        CACHE_TARGETS: "true"
+        CACHE_PREFIX_KEY: ""
+        SCCACHE: "false"
+        LINKER: "none"
+        NEXTEST: "false"
         ACTION_PATH: ${{ github.action_path }}
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')

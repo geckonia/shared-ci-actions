@@ -730,4 +730,14 @@ if run INPUT_ASSETS='dist-future/*' \
     GITHUB_OUTPUT="$tmp/out" 2>/dev/null; then
   fail "future-dated signature accepted"
 fi
+
+# The validate step pins the publish-only inputs empty
+# against an inherited job environment.
+grep -qF 'INPUT_EXPECTED_DIGESTS: ""' "$script_dir/action.yml" \
+  || fail "action does not pin inherited job env: INPUT_EXPECTED_DIGESTS"
+grep -qF 'INPUT_ATTESTATION_BUNDLE: ""' "$script_dir/action.yml" \
+  || fail "action does not pin inherited job env: INPUT_ATTESTATION_BUNDLE"
+grep -qF 'INPUT_SOURCE_DIGEST: ""' "$script_dir/action.yml" \
+  || fail "action does not pin inherited job env: INPUT_SOURCE_DIGEST"
+
 echo "release-publish tests pass"

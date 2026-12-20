@@ -201,4 +201,12 @@ for var in CLIPPY_ARGS EXTRA_CLIPPY_ARGS CHECK_ARGS EXTRA_CHECK_ARGS \
   grep -q "^        $var:" "$here/action.yml" \
     || fail "validate env does not forward $var"
 done
+
+# The validate step pins the setup-rust inputs this action
+# does not forward against an inherited job environment.
+grep -qF 'TARGETS: ""' "$here/action.yml" \
+  || fail "action does not pin inherited job env: TARGETS"
+grep -qF 'NEXTEST: "false"' "$here/action.yml" \
+  || fail "action does not pin inherited job env: NEXTEST"
+
 echo "rust-checks validate tests passed"
