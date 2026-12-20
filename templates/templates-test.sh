@@ -73,7 +73,7 @@ for template in rust-ci.yml docker.yml codeql.yml; do
 done
 # Every shared-ci pin in a template names the same release: the
 # template pins one release SHA for every action.
-for template in rust-ci.yml docker.yml codeql.yml; do
+for template in rust-ci.yml docker.yml codeql.yml mutants.yml cache-audit.yml; do
   versions=$(grep -o 'shared-ci-actions/[^@]*@<full-commit-sha> # v[0-9.]*' \
     "$here/$template" | grep -o 'v[0-9.]*$' | sort -u)
   test "$versions" = "v3.0.0" \
@@ -97,6 +97,18 @@ test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' "$here/rust-ci.yml
   || fail "rust template checkout pins"
 test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' "$here/docker.yml")" = "1" \
   || fail "docker template checkout pin"
+# Every template pin is a placeholder the copying repository
+# fills at one release: a real SHA here is tracked by no
+# Dependabot entry and goes stale silently.
+for template in rust-ci.yml docker.yml codeql.yml mutants.yml cache-audit.yml; do
+  if grep -Eq 'uses: [^ ]+@[0-9a-f]{40}' "$here/$template"; then
+    fail "$template carries a real pin SHA instead of the placeholder"
+  fi
+done
+test "$(grep -c 'actions/upload-artifact@<full-commit-sha> # v7.0.2' "$here/mutants.yml")" = "2" \
+  || fail "mutants template upload-artifact pins"
+test "$(grep -c 'actions/download-artifact@<full-commit-sha> # v8.0.2' "$here/mutants.yml")" = "1" \
+  || fail "mutants template download-artifact pin"
 # Job wiring is asserted per job: the templates have no CI
 # fixture, so this test is the only guard on the shape a
 # copying repository gets. A flipped changes output or gate

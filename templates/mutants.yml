@@ -1,8 +1,8 @@
 # Mutation testing template. Copy into .github/workflows/ and
 # replace each pin placeholder with that action's pin: the
 # shared-ci-actions pins (setup-rust, mutants, and the report
-# job's checkout ref) take the release SHA, while the report
-# job's checkout action pin is actions/checkout's own.
+# job's checkout ref) take the release SHA, while the
+# checkout and artifact action pins are those actions' own.
 # The scheduled run names its budget: 490 runner-minutes a
 # week -- 8 shards at a 60-minute job timeout (480) plus the
 # report job at up to 10 -- each shard
@@ -117,7 +117,7 @@ jobs:
             >"mutants-counts-$SHARD.txt"
       - name: Upload shard counts
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@<full-commit-sha> # v7.0.2
         with:
           name: mutants-counts-${{ matrix.shard }}
           path: mutants-counts-${{ matrix.shard }}.txt
@@ -130,7 +130,7 @@ jobs:
         # accumulates artifacts. A shard stopped by a cap
         # before running writes no mutants.out.
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@<full-commit-sha> # v7.0.2
         with:
           name: mutants-out-${{ matrix.shard }}
           path: mutants.out
@@ -157,7 +157,7 @@ jobs:
         # Missing artifacts are report input: the script
         # reports unavailable counts as a failing run.
         continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@<full-commit-sha> # v8.0.2
         with:
           pattern: mutants-counts-*
           path: mutants-counts
