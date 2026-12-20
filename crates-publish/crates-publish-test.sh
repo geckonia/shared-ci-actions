@@ -72,4 +72,10 @@ grep -q 'CRATES_PUBLISH_API' "$tmp/log" || fail "API override unnamed"
 grep -q '^publish' "$tmp/cargo.log" && fail "API override reached publish" || true
 grep -qF 'CRATES_PUBLISH_API: "https://crates.io/api/v1"' "$here/action.yml" \
   || fail "action does not pin the API against inherited job env"
+
+# The action pins the retry-sleep test hook empty against an
+# inherited job environment hanging or killing the retry path.
+grep -qF 'CRATES_PUBLISH_RETRY_SLEEP: ""' "$here/action.yml" \
+  || fail "action does not pin the retry-sleep hook against inherited job env"
+
 echo "crates-publish tests passed"

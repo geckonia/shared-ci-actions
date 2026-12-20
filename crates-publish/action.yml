@@ -35,6 +35,7 @@ runs:
         PUBLISH_ARGS: ${{ inputs.publish-args }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         CRATES_PUBLISH_API: "https://crates.io/api/v1"
+        CRATES_PUBLISH_RETRY_SLEEP: ""
       run: bash "$GITHUB_ACTION_PATH/crates-publish.sh"
 branding:
   icon: package

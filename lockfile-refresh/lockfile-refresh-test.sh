@@ -124,4 +124,10 @@ git -C "$tmp/repo" checkout -q main
 run >"$tmp/log" 2>&1 && fail "stale local branch hid maintainer commit"
 grep -q 'non-lockfile changes' "$tmp/log" || fail "stale-local refusal message"
 
+
+# The action pins the retry-sleep test hook empty against an
+# inherited job environment hanging or killing the retry path.
+grep -qF 'LOCKFILE_REFRESH_RETRY_SLEEP: ""' "$here/action.yml" \
+  || fail "action does not pin the retry-sleep hook against inherited job env"
+
 echo "lockfile-refresh tests passed"

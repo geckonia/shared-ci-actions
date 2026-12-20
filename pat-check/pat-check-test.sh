@@ -35,4 +35,10 @@ grep -q 'PAT_CHECK_API' "$tmp/log" || fail "API override unnamed"
 [ ! -s "$tmp/curl.log" ] || fail "API override reached curl"
 grep -qF 'PAT_CHECK_API: "https://api.github.com"' "$here/action.yml" \
   || fail "action does not pin the API against inherited job env"
+
+# The action pins the retry-sleep test hook empty against an
+# inherited job environment hanging or killing the retry path.
+grep -qF 'PAT_CHECK_RETRY_SLEEP: ""' "$here/action.yml" \
+  || fail "action does not pin the retry-sleep hook against inherited job env"
+
 echo "pat-check tests passed"

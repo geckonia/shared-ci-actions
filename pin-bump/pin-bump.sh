@@ -33,6 +33,7 @@ fi
 case ${AUTO_MERGE:-false} in true|false) ;; *) fail "auto-merge must be true or false" ;; esac
 
 PAT_TOKEN="$token" TOKEN_NAME="$token_name" BASE_INPUT="$base" \
+  PAT_CHECK_RETRY_SLEEP="$retry_sleep" REPOSITORY_INPUT="" \
   bash "$script_dir/../pat-check/pat-check.sh"
 
 cd "${WORKING_DIRECTORY:-.}"

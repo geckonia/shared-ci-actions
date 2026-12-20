@@ -39,7 +39,7 @@ if [ -n "${DEFAULT_BRANCH:-}" ]; then
 fi
 
 PAT_TOKEN="$token" TOKEN_NAME="$token_name" BASE_INPUT="$base" \
-  PAT_CHECK_RETRY_SLEEP="$retry_sleep" \
+  PAT_CHECK_RETRY_SLEEP="$retry_sleep" REPOSITORY_INPUT="" \
   bash "$script_dir/../pat-check/pat-check.sh"
 
 cd "${WORKING_DIRECTORY:-.}"
