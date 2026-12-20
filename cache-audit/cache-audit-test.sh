@@ -134,4 +134,9 @@ grep -qx '  actions: read' "$template" || fail "template permissions"
 test "$(grep -c 'shared-ci-actions/cache-audit@<full-commit-sha> # v3.0.0' \
   "$template")" = "1" || fail "template cache-audit pin"
 
+# The action pins the test clock hook empty against an inherited
+# job environment moving "now".
+grep -qF 'CACHE_AUDIT_NOW: ""' "$here/action.yml" \
+  || fail "action does not pin the clock hook against inherited job env"
+
 echo "cache-audit tests passed"

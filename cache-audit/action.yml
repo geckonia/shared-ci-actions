@@ -54,6 +54,7 @@ runs:
         BUDGET_GB: ${{ inputs.budget-gb }}
         STALE_DAYS: ${{ inputs.stale-days }}
         FAIL_OVER_BUDGET: ${{ inputs.fail-over-budget }}
+        CACHE_AUDIT_NOW: ""
       run: bash "$GITHUB_ACTION_PATH/cache-audit.sh"
 branding:
   icon: database
