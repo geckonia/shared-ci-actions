@@ -811,16 +811,24 @@ changed Rust file in scope is a no-op success with result
 cache is on by default with the shared generation; an empty
 `cache`, and `cache-shared-key` or `cache-workspaces` set with
 `cache` false or empty with `cache` true, fail validation. Budget
-caps bound the spend: `max-shards` (default 32) caps the
-shard count, `max-mutants` caps the mutants in this shard
-from the shard list count, and `budget-minutes` caps the
-shard wall clock (GNU timeout, TERM at the budget and KILL
-after a grace; the caller job timeout bounds the rest); a run over a cap fails with result
-`budget-exceeded` and that named, before or instead of
-spending without signal. The calling workflow
-keeps schedule, matrix and timeout;
-`templates/mutants.yml` is the scheduled shape with caps and
-a job timeout above the budget. It pairs mutants with
+caps bound the spend: `max-shards` (default 16) caps the
+shard count, `max-mutants` (default 12) caps the mutants
+in this shard from the shard list count, and
+`budget-minutes` (default 45) caps the shard wall clock
+(GNU timeout, TERM at the budget and KILL after a grace;
+the caller job timeout bounds the rest). The defaults size
+a shard to finish: at the measured 80-150 seconds a mutant
+on a large suite, 12 mutants plus the unmutated baseline
+complete inside 45 minutes. A run over a cap fails with
+result `budget-exceeded` and that named, before or instead
+of spending without signal, and an empty cap fails
+validation -- there is no uncapped setting, so a larger
+run raises the caps explicitly and names its budget. The
+calling workflow keeps schedule, matrix and timeout;
+`templates/mutants.yml` is the scheduled shape: 8 shards
+at a 60-minute job timeout, a named 480 runner-minutes a
+week, scope sized to the budget, and 7-day artifact
+retention for the counts and the per-mutant logs. It pairs mutants with
 `setup-rust` from the same v3.0.0 release (#13): setup-rust
 owns the cargo cache, so the template sets `cache: "false"`.
 Cache saves happen on main only, in setup-rust by its
@@ -871,7 +879,7 @@ per repository keeps the single tracking issue.
       - uses: geckonia/shared-ci-actions/mutants@<full-commit-sha> # v3.0.0
         with:
           shard: ${{ matrix.shard }}
-          shards: "16"
+          shards: "8"
           files: |
             src/lib.rs
 ```
@@ -1293,7 +1301,7 @@ saves it; the MSRV leg restores and never saves.
 | `cache-audit` | `token` / `repository` / `limit` / `budget-gb` / `stale-days` / `fail-over-budget` | required / calling repo / `1000` / `10` / `7` / `false` | Weekly pool report against the budget; read-only, over budget warns unless fail-over-budget is true. |
 | `mutants` | `version` / `shard` / `shards` / `files` / `args` / `working-directory` | `25.3.1` / required / required / empty / `--no-shuffle` / `.` | Shard run. |
 | `mutants` | `diff-base` | empty | Scope to Rust files changed against the base, intersected with `files`. Empty scope is `no-scope` success. |
-| `mutants` | `max-shards` / `max-mutants` / `budget-minutes` | `32` / empty / empty | Budget caps; a run over a cap fails as `budget-exceeded`. |
+| `mutants` | `max-shards` / `max-mutants` / `budget-minutes` | `16` / `12` / `45` | Budget caps; a run over a cap fails as `budget-exceeded`, an empty cap fails validation. |
 | `mutants` | `cache` / `cache-shared-key` / `cache-workspaces` | `true` / `rust` / `. -> target` | Shared cargo cache generation. Cache inputs set with `cache` false fail. |
 | `dependabot-automerge` | `mode` / `token` / `pr-number` / `dependencies-json` / `excluded-dependencies` / `repository` | required / required / required / empty / empty / calling repo | Policy inputs. |
 | `paths-filter` | `base` / `ignore-patterns` / `working-directory` | empty / documentation set / `.` | Diff classification; outputs `docs-only`, `code`, `changed-count`. |
