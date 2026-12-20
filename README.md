@@ -1278,7 +1278,7 @@ saves it; the MSRV leg restores and never saves.
 | `sign-artifacts` | `working-directory` | `.` | Directory holding the artifacts. |
 | `attest-provenance` | `subject-path` | empty | Artifacts to attest, or subject-name/subject-digest. |
 | `attest-provenance` | `push-to-registry` | `false` | Push the attestation bundle to the registry. |
-| `crates-publish` | `crates` / `version` / `token` | required | Crates in dependency order, bare version, crates.io token. |
+| `crates-publish` | `crates` / `version` / `token` | required | Crates in dependency order, bare `X.Y.Z` or `X.Y.Z-prerelease` version, crates.io token. |
 | `crates-publish` | `publish-args` | `--locked` | Extra cargo publish arguments. |
 | `crates-publish` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `release-package` | `name` / `version` / `binaries` | required | Tarball prefix, bare version, newline-separated binary names. |

@@ -16,12 +16,12 @@ esac
 EOF
 cat >"$tmp/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >>"$CARGO_LOG"
 if [ "$1" = metadata ]; then
   printf '{"packages":[{"name":"aaa","version":"%s"},{"name":"bbb","version":"%s"}]}' \
     "${FAKE_AAA_VERSION:-1.2.3}" "${FAKE_BBB_VERSION:-1.2.3}"
   exit 0
 fi
-printf '%s\n' "$*" >>"$CARGO_LOG"
 EOF
 chmod +x "$tmp/bin/curl" "$tmp/bin/cargo"
 run() {
@@ -32,6 +32,8 @@ bbb' VERSION=1.2.3 CARGO_REGISTRY_TOKEN=test PUBLISH_ARGS=--locked \
 }
 : >"$tmp/cargo.log"; run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "happy"; }
 grep -qx 'publish -p bbb --locked' "$tmp/cargo.log" || fail "only unpublished crate publishes"
+grep -qx 'metadata --no-deps --locked --format-version 1' "$tmp/cargo.log" \
+  || fail "metadata does not run locked"
 FAKE_BBB=500 run >"$tmp/log" 2>&1 && fail "unknown state published"
 grep -q 'unknown state' "$tmp/log" || fail "unknown message"
 VERSION=v1.2.3 PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" CRATES=aaa \
@@ -45,4 +47,29 @@ CRATES='aaa
 aaa' VERSION=1.2.3 CARGO_REGISTRY_TOKEN=test WORKING_DIRECTORY=. \
   PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" \
   bash "$here/crates-publish.sh" >"$tmp/log" 2>&1 && fail "duplicate crate accepted"
+# A prerelease version publishes: check-version carries the
+# full prerelease version into this input.
+: >"$tmp/cargo.log"
+FAKE_AAA_VERSION=1.2.3-rc.1 FAKE_BBB_VERSION=1.2.3-rc.1 \
+  PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" CRATES='aaa
+bbb' VERSION=1.2.3-rc.1 CARGO_REGISTRY_TOKEN=fake-token \
+  PUBLISH_ARGS=--locked WORKING_DIRECTORY=. \
+  CRATES_PUBLISH_RETRY_SLEEP=0 \
+  bash "$here/crates-publish.sh" >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "prerelease version"; }
+grep -qx 'publish -p bbb --locked' "$tmp/cargo.log" || fail "prerelease did not publish"
+VERSION=1.2.3+build PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" CRATES=aaa \
+  CARGO_REGISTRY_TOKEN=fake-token WORKING_DIRECTORY=. \
+  bash "$here/crates-publish.sh" >"$tmp/log" 2>&1 \
+  && fail "build-metadata version accepted"
+grep -q 'X.Y.Z-prerelease' "$tmp/log" || fail "version error does not name prerelease form"
+# An inherited API override must not redirect the registry
+# existence check.
+: >"$tmp/cargo.log"
+CRATES_PUBLISH_API=https://example.invalid run >"$tmp/log" 2>&1 \
+  && fail "API override accepted"
+grep -q 'CRATES_PUBLISH_API' "$tmp/log" || fail "API override unnamed"
+grep -q '^publish' "$tmp/cargo.log" && fail "API override reached publish" || true
+grep -qF 'CRATES_PUBLISH_API: "https://crates.io/api/v1"' "$here/action.yml" \
+  || fail "action does not pin the API against inherited job env"
 echo "crates-publish tests passed"
