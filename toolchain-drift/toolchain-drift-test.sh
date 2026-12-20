@@ -158,6 +158,92 @@ for prefix in '# hello' '' 'FROM debian:bookworm'; do
   run >"$tmp/log" 2>&1 \
     || { cat "$tmp/log"; fail "escape comment after: $prefix"; }
 done
+# A heredoc body is not instructions: a matching FROM inside
+# one must not cover for a missing or drifting stage, and the
+# plain checker does not tokenize heredocs, so any heredoc
+# marker outside a comment fails closed naming it.
+printf 'RUN <<EOF\nFROM rust:1.96.1 AS build\nEOF\nFROM debian:bookworm\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "heredoc fake stage accepted"
+grep -q heredoc "$tmp/log" || fail "heredoc unnamed"
+printf "FROM rust:1.96.1 AS build\nCOPY <<'EOF' /x\nFROM rust:1.95.0\nEOF\n" \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "quoted-delimiter heredoc accepted"
+grep -q heredoc "$tmp/log" || fail "quoted-delimiter heredoc unnamed"
+printf 'FROM rust:1.96.1 AS build\nRUN <<-EOF\n\techo hi\n\tEOF\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "heredoc beside matching stage accepted"
+grep -q heredoc "$tmp/log" || fail "heredoc beside matching stage unnamed"
+printf 'FROM rust:1.96.1 AS build\nRUN cat <<<EOF\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "herestring accepted"
+grep -q heredoc "$tmp/log" || fail "herestring unnamed"
+# A heredoc marker inside a comment is a comment.
+printf '# RUN <<EOF\nFROM rust:1.96.1 AS build\n' >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "heredoc comment"; }
+# A quoted or bracketed FROM form is outside the plain shape:
+# the ref, platform, and stage carry no quotes.
+# shellcheck disable=SC2016 # the quoted forms are literal Dockerfile text
+for form in 'FROM "rust:1.95.0" AS runtime' \
+    "FROM 'rust:1.95.0' AS runtime" \
+    'FROM `rust:1.95.0` AS runtime' \
+    'FROM ["rust:1.95.0"] AS runtime' \
+    'FROM --platform="linux/amd64" rust:1.95.0 AS runtime' \
+    'FROM rust:1.95.0 AS "runtime"'; do
+  printf 'FROM rust:1.96.1 AS build\n%s\n' "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "quoted FROM accepted: $form"
+  grep -q 'not in the plain' "$tmp/log" \
+    || fail "quoted FROM unnamed: $form"
+done
+# Only plain known parser directives are checked: a custom or
+# labs syntax frontend, a quoted directive value, an unknown
+# directive, and a repeated directive fail closed naming the
+# directive, since the grammar they select cannot be checked.
+for form in '# syntax=example.com/custom-frontend:1' \
+    '# syntax=docker/dockerfile:1-labs' \
+    '# syntax="docker/dockerfile:1"' \
+    '# check="skip=JSONArgsRecommended"' \
+    '# frontend=docker/dockerfile:1'; do
+  printf '%s\nFROM rust:1.96.1 AS build\n' "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "non-plain directive accepted: $form"
+  grep -q directive "$tmp/log" \
+    || fail "non-plain directive unnamed: $form"
+done
+printf '# syntax=docker/dockerfile:1\n# syntax=docker/dockerfile:1\nFROM rust:1.96.1 AS build\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "repeated directive accepted"
+grep -q directive "$tmp/log" || fail "repeated directive unnamed"
+# Plain syntax, check, and escape directives still pass, and a
+# leading tool comment is a plain comment, not a directive.
+printf '# syntax=docker/dockerfile:1\n# check=skip=JSONArgsRecommended\n# escape=\\\nFROM rust:1.96.1 AS build\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "plain directives"; }
+printf '# hadolint ignore=DL3008\nFROM rust:1.96.1 AS build\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "tool comment"; }
+# A COPY --from naming an image pulls it with no FROM line
+# to check, beside a matching stage too: only a stage defined
+# earlier in the file, by alias or index, is plain. An image
+# ref, an undefined name, a build argument, and a quoted
+# value fail closed naming the form.
+for form in 'COPY --from=rust:1.95.0 /x /y' \
+    'COPY --from=docker.io/library/rust:1.95.0 /x /y' \
+    'COPY --from=undefined /x /y' \
+    'COPY --from="build" /x /y'; do
+  printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\n%s\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "non-stage --from accepted: $form"
+  grep -q -- '--from' "$tmp/log" \
+    || fail "non-stage --from unnamed: $form"
+done
+# shellcheck disable=SC2016 # the ARG form is literal Dockerfile text
+printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\nCOPY --from=${IMG} /x /y\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "ARG --from accepted"
+grep -q -- '--from' "$tmp/log" || fail "ARG --from unnamed"
+printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\nCOPY --from=build /x /y\nCOPY --from=0 /a /b\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "stage --from"; }
 # A plain Dockerfile still passes: a syntax directive, blank
 # and comment lines, a tab-separated CRLF FROM, non-ASCII label
 # text, and a RUN continuation.
