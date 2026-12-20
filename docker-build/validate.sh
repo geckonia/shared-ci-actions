@@ -3,7 +3,8 @@
 # load need tags, load takes one platform and no push, the
 # cache scope names one cache generation, and the Dockerfile
 # must exist. An explicitly empty push, load, provenance,
-# cache-scope, cache-mode, cache-write, cache-save-if-main,
+# cache-scope, cache-mode, cache-write, cache-restore,
+# cache-save-if-main,
 # or context fails: the action forwards the raw value to
 # build-push-action, where empty is not the default.
 # An unset variable takes the action default, for standalone
@@ -39,6 +40,14 @@ case "$cache_write" in
   true|false) ;;
   *)
     echo "invalid cache-write input: $cache_write (want true or false)" >&2
+    exit 2
+    ;;
+esac
+cache_restore="${INPUT_CACHE_RESTORE-true}"
+case "$cache_restore" in
+  true|false) ;;
+  *)
+    echo "invalid cache-restore input: $cache_restore (want true or false)" >&2
     exit 2
     ;;
 esac

@@ -1064,7 +1064,12 @@ true): pull builds restore the scope and do not export, so
 pull-ref entries do not spend the shared cache pool; a job
 that runs only on pull requests sets it false.
 `cache-write: "false"` restores without writing on any ref,
-for a job that never owns the cache generation. A cache
+for a job that never owns the cache generation.
+`cache-restore: "false"` builds without `cache-from`, off
+restored build state; a workflow that also runs on tags
+passes `cache-restore: ${{ !startsWith(github.ref, 'refs/tags/') }}`
+so a tag run re-verifies the release cold, the same rule
+the rust cache follows. A cache
 export failure never fails the build. The step summary
 carries one cache line per build naming the scope, mode,
 restore, export policy, build outcome, and ref; buildx
@@ -1074,8 +1079,9 @@ smoke steps in the calling job can run it; it requires
 `tags`, one platform, and `push: "false"`. The calling job
 keeps registry login; `push: "true"` requires `tags`, and an
 explicitly empty `push`, `load`, `provenance`, `cache-scope`,
-`cache-mode`, `cache-write`, `cache-save-if-main`, or
-`context` fails instead of taking the default.
+`cache-mode`, `cache-write`, `cache-restore`,
+`cache-save-if-main`, or `context` fails instead of taking
+the default.
 `templates/docker.yml` is the whole shape; its pull request
 trigger is not paths-filtered, so a source change that breaks
 the image build builds on the pull request. The rust
@@ -1240,7 +1246,7 @@ saves it; the MSRV leg restores and never saves.
 | `lint` | `narration-base` / `narration-scan` / `narration-paths` / `narration-allowlist-file` | empty / `both` / empty / empty | Narration inputs, as the `narration-check` action. |
 | `lint` | `dependency-review-fail-on-severity` / `dependency-review-comment-summary-in-pr` / `dependency-review-allow-licenses` / `dependency-review-allow-dependencies-licenses` / `dependency-review-config-file` | empty | Dependency review inputs, as the `dependency-review` action. Pull request events only. |
 | `lint` | `working-directory` | `.` | Directory holding the checkout to check. Applies to actionlint and narration; typos, dependency-review, and their validation run at the checkout root. |
-| `docker-build` | `context` / `file` / `tags` / `platforms` / `push` / `load` / `build-args` / `target` / `cache-scope` / `cache-mode` / `cache-write` / `cache-save-if-main` / `provenance` | `.` / empty / empty / empty / `false` / `false` / empty / empty / `docker` / `max` / `true` / `true` / `false` | Image build with scoped `type=gha` layer cache, exported only from `main` by default. `push` and `load` require `tags` and exclude each other; `load` takes one platform. An explicitly empty `context`, `push`, `load`, `cache-scope`, `cache-mode`, `cache-write`, `cache-save-if-main`, or `provenance` fails. |
+| `docker-build` | `context` / `file` / `tags` / `platforms` / `push` / `load` / `build-args` / `target` / `cache-scope` / `cache-mode` / `cache-write` / `cache-restore` / `cache-save-if-main` / `provenance` | `.` / empty / empty / empty / `false` / `false` / empty / empty / `docker` / `max` / `true` / `true` / `true` / `false` | Image build with scoped `type=gha` layer cache, exported only from `main` by default. `cache-restore: "false"` builds without `cache-from` (tag runs re-verify cold). `push` and `load` require `tags` and exclude each other; `load` takes one platform. An explicitly empty `context`, `push`, `load`, `cache-scope`, `cache-mode`, `cache-write`, `cache-restore`, `cache-save-if-main`, or `provenance` fails. |
 
 ## Permissions
 

@@ -153,7 +153,8 @@ shared repository has no Cargo project for them to check.
   selected check runs after an installer or validator failure, and the result step names
   each failed step, installer and validators included. An invalid or explicitly empty
   `docker-build` `push`, `load`, `provenance`, `cache-scope`, `cache-mode`,
-  `cache-write`, `cache-save-if-main`, or `context`, an invalid
+  `cache-write`, `cache-restore`, `cache-save-if-main`, or
+  `context`, an invalid
   `platforms` list, `push` without `tags`, and a missing Dockerfile exit 2. Signing and
   attestation have no opt-out: `release-package` rejects a missing or empty binary or file, a
   reserved Windows tar entry name, and an empty nested directory; `release-checksums` rejects a

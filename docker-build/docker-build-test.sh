@@ -18,6 +18,9 @@ INPUT_CONTEXT="$tmp/context" INPUT_LOAD=true \
 INPUT_CONTEXT="$tmp/context" INPUT_CACHE_MODE=min \
   INPUT_CACHE_WRITE=false \
   bash "$here/validate.sh" > /dev/null || fail "cache min, no write"
+# Restore off is the tag shape: build off restored state.
+INPUT_CONTEXT="$tmp/context" INPUT_CACHE_RESTORE=false \
+  bash "$here/validate.sh" > /dev/null || fail "cache no restore"
 for bad in \
   "INPUT_CONTEXT=$tmp/context INPUT_PUSH=yes" \
   "INPUT_CONTEXT=$tmp/context INPUT_PUSH=true" \
@@ -30,7 +33,8 @@ for bad in \
   "INPUT_CONTEXT=$tmp/context INPUT_LOAD=true INPUT_PUSH=true INPUT_TAGS=example/tool:smoke" \
   "INPUT_CONTEXT=$tmp/context INPUT_LOAD=true INPUT_TAGS=example/tool:smoke INPUT_PLATFORMS=linux/amd64,linux/arm64" \
   "INPUT_CONTEXT=$tmp/context INPUT_CACHE_MODE=full" \
-  "INPUT_CONTEXT=$tmp/context INPUT_CACHE_WRITE=yes"; do
+  "INPUT_CONTEXT=$tmp/context INPUT_CACHE_WRITE=yes" \
+  "INPUT_CONTEXT=$tmp/context INPUT_CACHE_RESTORE=yes"; do
   # shellcheck disable=SC2086
   if env $bad bash "$here/validate.sh" > /dev/null 2>&1; then
     fail "accepted: $bad"
@@ -46,6 +50,7 @@ for bad in \
   "INPUT_CONTEXT=$tmp/context INPUT_CACHE_WRITE=" \
   "INPUT_CONTEXT=$tmp/context INPUT_PROVENANCE=" \
   "INPUT_CONTEXT=$tmp/context INPUT_CACHE_SCOPE=" \
+  "INPUT_CONTEXT=$tmp/context INPUT_CACHE_RESTORE=" \
   "INPUT_CONTEXT=$tmp/context INPUT_CACHE_SAVE_IF_MAIN=" \
   "INPUT_CONTEXT= INPUT_FILE=$tmp/context/Dockerfile" \
   "INPUT_CONTEXT=$tmp/context/Dockerfile INPUT_FILE=$tmp/context/Dockerfile"; do
@@ -117,7 +122,7 @@ for line in \
     '        target: ${{ inputs.target }}' \
     '        provenance: ${{ inputs.provenance }}' \
     '        sbom: "false"' \
-    '        cache-from: type=gha,scope=${{ inputs.cache-scope }}' \
+    "        cache-from: \${{ inputs.cache-restore == 'true' && format('type=gha,scope={0}', inputs.cache-scope) || '' }}" \
     "        cache-to: \${{ inputs.cache-write == 'true' && (inputs.cache-save-if-main != 'true' || github.ref == 'refs/heads/main') && format('type=gha,mode={0},scope={1},ignore-error=true', inputs.cache-mode, inputs.cache-scope) || '' }}"; do
   grep -qxF "$line" <<< "$build_block" \
     || fail "Build step does not forward: $line"
@@ -141,6 +146,29 @@ CACHE_SCOPE=tool CACHE_SAVE_IF_MAIN=false BUILD_OUTCOME=failure \
   || fail "report export-always"
 grep -q 'save=export-always outcome=failure' "$tmp/log" \
   || fail "report export-always line"
+# Restore off on a tag ref neither reads nor exports: the
+# report names both, never restore-only for a cold build.
+CACHE_SCOPE=tool CACHE_RESTORE=false BUILD_OUTCOME=success \
+  REF=refs/tags/v1.0.0 bash "$here/cache-report.sh" >"$tmp/log" 2>&1 \
+  || fail "report tag cold"
+grep -qx 'cache docker scope=tool mode=max restore=none save=none outcome=success ref=refs/tags/v1.0.0' \
+  "$tmp/log" || fail "report tag cold line"
+# Restore off on main still exports the cold build.
+CACHE_SCOPE=tool CACHE_RESTORE=false BUILD_OUTCOME=success \
+  REF=refs/heads/main bash "$here/cache-report.sh" >"$tmp/log" 2>&1 \
+  || fail "report main cold"
+grep -q 'restore=none save=export-main outcome=success' \
+  "$tmp/log" || fail "report main cold line"
+# Write off with restore off is no cache traffic at all.
+CACHE_SCOPE=tool CACHE_RESTORE=false CACHE_WRITE=false \
+  BUILD_OUTCOME=success REF=refs/heads/main \
+  bash "$here/cache-report.sh" >"$tmp/log" 2>&1 \
+  || fail "report no cache"
+grep -q 'restore=none save=none outcome=success' \
+  "$tmp/log" || fail "report no cache line"
+if CACHE_RESTORE=yes bash "$here/cache-report.sh" >/dev/null 2>&1; then
+  fail "report accepted a bad cache-restore"
+fi
 if CACHE_SCOPE='bad/scope' bash "$here/cache-report.sh" >/dev/null 2>&1; then
   fail "report accepted a bad scope"
 fi
