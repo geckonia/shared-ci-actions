@@ -132,9 +132,12 @@ fi
 if [ "$authors" = "dependabot[bot]" ]; then
   # Bind the enable to the checked head, then re-read the
   # identity: a head or author that moved under the enable
-  # clears the flag again and fails the step.
+  # clears the flag again and fails the step. A failed enable
+  # command may still have set the flag, so it clears the
+  # same way before failing.
   gh pr merge --auto --rebase --match-head-commit "$after" \
-    "$PR_NUMBER" --repo "$repo"
+    "$PR_NUMBER" --repo "$repo" \
+    || fail_cleared "cannot enable auto-merge for PR #$PR_NUMBER"
   read_identity || fail_cleared "$identity_error"
   if [ "$head_oid" != "$after" ] \
       || [ "$pr_author" != "dependabot[bot]" ] \
