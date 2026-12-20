@@ -15,7 +15,8 @@ for sibling in "$setup_script" "$cache_key"; do
 done
 # Empty features builds without --features and fragments as
 # the default scope; only an unset input takes the gen default.
-fragment=$(CACHE_KEY_FEATURES="${ASSETS_FEATURES-gen}" python3 "$cache_key")
+fragment=$(CACHE_KEY_INPUTS="" \
+  CACHE_KEY_FEATURES="${ASSETS_FEATURES-gen}" python3 "$cache_key")
 if [ "${CACHE:-true}" = true ]; then
   CACHE_KEY_EXTRA=$fragment bash "$setup_script"
 else

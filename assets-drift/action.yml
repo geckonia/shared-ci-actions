@@ -144,6 +144,7 @@ runs:
         INPUT_ASSET_DIRS: ${{ inputs.asset-dirs }}
         INPUT_MODE: ${{ inputs.mode }}
         INPUT_OUTPUT_DIR: ${{ inputs.output-dir }}
+        INPUT_TIMINGS: "false"
         ACTION_PATH: ${{ github.action_path }}
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
