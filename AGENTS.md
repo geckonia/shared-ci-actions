@@ -81,8 +81,10 @@ and prebuilt-tool pin, script pins against action pins, and
 the lld apt exemption shape), the release suites on macOS
 bash 3.2, a `lockfile-crates` fixture run and `mutants`
 fixture runs (no-scope and nonempty diff) in the `test`
-job, `codeql` and `dependency-review` jobs running those
-local actions, a `rust-fixture` job running the
+job, a `lint` job running the local `lint` action
+(actionlint with shellcheck, typos, narration, and
+dependency review on pull requests), a `codeql` job running
+that local action, a `rust-fixture` job running the
 `setup-rust`, `rust-checks`, and `freshness` actions on a
 fixture crate, plus a `fixtures` job running fixture
 groups for the local `lint`, `narration-check`,

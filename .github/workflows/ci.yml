@@ -220,35 +220,27 @@ jobs:
           test "$EXIT_CODE" = "0"
           test "$CAUGHT" -ge 1
 
-  actionlint:
+  # One lint job: actionlint with shellcheck, typos,
+  # narration, and dependency review (pull requests only)
+  # run as checks in the lint action, not as separate jobs.
+  # The checkout carries full history for the narration diff
+  # scan; the job holds the pull-request write permission
+  # dependency review needs.
+  lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./actionlint
-        with:
-          shellcheck-globs: "*/*.sh"
-
-  typos:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./typos
-
-  narration-comments:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: ./narration-check
+      - uses: ./lint
+        with:
+          shellcheck-globs: "*/*.sh"
+          dependency-review-allow-licenses: '0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, ISC, MIT, Unicode-3.0, Unlicense, Zlib'
 
   # Every light fixture check on one runner, one checkout:
   # the lint, narration, toolchain-pin, negative, docker,
@@ -701,21 +693,6 @@ jobs:
       - uses: ./codeql
         with:
           language: actions
-
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./dependency-review
-        with:
-          allow-licenses: '0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, ISC, MIT, Unicode-3.0, Unlicense, Zlib'
 
   rust-fixture:
     runs-on: ubuntu-latest
