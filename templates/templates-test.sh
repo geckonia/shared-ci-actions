@@ -144,7 +144,7 @@ for template in rust-ci.yml docker.yml; do
       '  contents: read' \
       'concurrency:' \
       '  group: ${{ github.workflow }}-${{ github.ref }}' \
-      "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}"; do
+      "  cancel-in-progress: \${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"; do
     grep -qxF "$line" "$here/$template" \
       || fail "$template does not wire: $line"
   done
@@ -377,8 +377,8 @@ gate_check gate-actions 'Analyze (actions, none)' scan-actions
 # shape: push to main and the weekly schedule stay, the pull
 # request trigger carries no branch or path filter, the
 # top-level permission is contents read, cancellation is
-# pull-request-only, and push/scheduled runs get a per-run
-# group so they never cancel or queue behind a run.
+# pull-request and main-push, and scheduled/tag runs get a
+# per-run group so they never cancel or queue behind a run.
 for line in \
     'name: CodeQL' \
     'on:' \
@@ -397,9 +397,9 @@ done
 # shellcheck disable=SC2016
 grep -qxF '    ${{ github.workflow }}-${{ github.ref }}-${{' \
   "$here/codeql.yml" || fail "codeql template concurrency group"
-grep -qxF "    github.event_name == 'pull_request' && 'pr' || github.run_id }}" \
+grep -qxF "    (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'shared' || github.run_id }}" \
   "$here/codeql.yml" || fail "codeql template concurrency group"
-grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" \
+grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" \
   "$here/codeql.yml" || fail "codeql template cancel condition"
 # The query suite is named on both scans and results upload:
 # a downgraded suite or a suppressed upload fails here.
