@@ -36,8 +36,15 @@ PYEOF
 # separates tokens, a blank or comment line inside a
 # continuation, an escaped backslash at the end of a line, a
 # FROM split across a continuation, a FROM line outside the
-# plain shape, and a non-backslash escape directive in the
-# leading directive block. An escape line after a blank line, a
+# plain shape (a quoted or bracketed ref, platform, or stage
+# included), a COPY --from naming anything but a stage
+# defined earlier by alias or index (an image pulled that
+# way has no FROM line to check), a heredoc marker outside
+# a comment, and a
+# directive in the leading directive block outside the plain
+# known forms: a custom or labs syntax frontend, a quoted
+# value, an unknown directive, a repeated directive, and a
+# non-backslash escape. An escape line after a blank line, a
 # plain comment, or an instruction is a plain comment, so the
 # backslash escape applies. Remaining continuations join, so a
 # FROM joined into another instruction is not a stage.
@@ -118,13 +125,49 @@ for number, line in enumerate(lines, 1):
 directive = re.compile(
     r"[ \t]*#[ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*=[ \t]*(\S+)[ \t]*"
 )
+# The plain syntax frontend: the docker/dockerfile image, a
+# release tag naming no labs variant, an optional digest.
+syntax_value = re.compile(
+    r"(?:docker\.io/)?docker/dockerfile"
+    r"(?::[0-9][A-Za-z0-9._-]*)?"
+    r"(?:@sha256:[0-9a-f]+)?"
+)
+check_value = re.compile(r"[A-Za-z0-9][A-Za-z0-9._=,;-]*")
+seen_directives = set()
 for line in lines:
     match = directive.fullmatch(line)
     if match:
-        if match.group(1).lower() == "escape" and match.group(2) != "\\":
+        name = match.group(1).lower()
+        value = match.group(2)
+        if name not in ("syntax", "check", "escape"):
             refuse(
-                f"escape directive '{match.group(2)}' is not "
+                f"unknown parser directive '{name}' cannot be "
+                "checked exactly"
+            )
+        if name in seen_directives:
+            refuse(
+                f"repeated {name} directive cannot be "
+                "checked exactly"
+            )
+        seen_directives.add(name)
+        if name == "escape" and value != "\\":
+            refuse(
+                f"escape directive '{value}' is not "
                 "supported; only the backslash escape can be checked"
+            )
+        if name == "syntax" and (
+            not syntax_value.fullmatch(value)
+            or "labs" in value
+        ):
+            refuse(
+                f"syntax directive '{value}' does not name the "
+                "plain docker/dockerfile frontend and cannot be "
+                "checked exactly"
+            )
+        if name == "check" and not check_value.fullmatch(value):
+            refuse(
+                f"check directive '{value}' is not in the plain "
+                "form and cannot be checked exactly"
             )
         continue
     known = re.match(
@@ -143,6 +186,20 @@ for line in lines:
             "than space or tab and cannot be checked exactly"
         )
     break
+
+# A heredoc body is not instructions, and the plain checker
+# does not tokenize heredocs: a marker outside a comment
+# fails closed, so a FROM inside a body can neither cover
+# for a stage nor hide one.
+heredoc = re.compile(r"(?:^|[ \t])<<<?-?['\"]?[A-Za-z_]")
+for number, line in enumerate(lines, 1):
+    if is_comment(line) or is_blank(line):
+        continue
+    if heredoc.search(line):
+        refuse(
+            f"line {number} contains a heredoc marker and "
+            "cannot be checked exactly"
+        )
 
 for number, line in enumerate(lines, 1):
     if is_comment(line) or is_blank(line):
@@ -183,17 +240,37 @@ for number, line in enumerate(lines, 1):
 kept = [line for line in lines if not is_comment(line)]
 joined = re.sub(r"\\[ \t]*\n", " ", "\n".join(kept))
 from_shape = re.compile(
-    r"[ \t]*from[ \t]+(?:--platform=\S+[ \t]+)?(?![-])\S+"
-    r"(?:[ \t]+as[ \t]+\S+)?[ \t]*",
+    r"[ \t]*from[ \t]+"
+    r"(?:--platform=[A-Za-z0-9._\-/${}]+[ \t]+)?"
+    r"(?![-])[A-Za-z0-9$][A-Za-z0-9._\-/:@${}]*"
+    r"(?:[ \t]+as[ \t]+[A-Za-z0-9][A-Za-z0-9._-]*)?[ \t]*",
     re.I,
 )
+stages = []
 for line in joined.split("\n"):
-    if first_token(line) == "from" and not from_shape.fullmatch(line):
-        refuse(
-            f"FROM line '{line.strip()}' is not in the plain "
-            "'FROM [--platform=<value>] <ref> [AS <stage>]' form "
-            "and cannot be checked exactly"
+    if first_token(line) == "from":
+        if not from_shape.fullmatch(line):
+            refuse(
+                f"FROM line '{line.strip()}' is not in the plain "
+                "'FROM [--platform=<value>] <ref> [AS <stage>]' form "
+                "and cannot be checked exactly"
+            )
+        alias = re.search(
+            r"[ \t]as[ \t]+([A-Za-z0-9][A-Za-z0-9._-]*)[ \t]*$",
+            line,
+            re.I,
         )
+        stages.append(alias.group(1).lower() if alias else "")
+        continue
+    for value in re.findall(r"(?:^|[ \t])--from=(\S+)", line):
+        plain_stage = value.lower() in stages or (
+            value.isdigit() and int(value) < len(stages)
+        )
+        if not plain_stage:
+            refuse(
+                f"--from={value} does not name a stage defined "
+                "earlier in the file and cannot be checked exactly"
+            )
 print(joined)
 PYEOF
 ) || exit 1
