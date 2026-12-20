@@ -8,6 +8,12 @@ echo 'fn main() {}' >"$tmp/src/lib.rs"
 echo 'fn other() {}' >"$tmp/src/other.rs"
 cat >"$tmp/cargo-home/bin/cargo-mutants" <<'EOF'
 #!/usr/bin/env bash
+# The real binary is a cargo subcommand: argv[1] is mutants.
+if [ "${1:-}" != mutants ]; then
+  echo "error: unexpected argument '${1:-}'" >&2
+  exit 2
+fi
+shift
 if [ "${1:-}" = --version ]; then
   echo "cargo-mutants ${STUB_VERSION:-25.3.1}"
   exit 0

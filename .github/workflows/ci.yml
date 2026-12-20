@@ -176,6 +176,48 @@ jobs:
         env:
           RESULT: ${{ steps.mutants-no-scope.outputs.result }}
         run: test "$RESULT" = no-scope
+      - name: Mutants diff fixture
+        id: mutants-fixture
+        run: |
+          set -euo pipefail
+          mkdir -p fixture-mutants/src
+          git -C fixture-mutants init -b main -q
+          git -C fixture-mutants config user.name Test
+          git -C fixture-mutants config user.email test@example.invalid
+          printf '%s\n' '[package]' 'name = "fixture-mutants"' 'version = "0.1.0"' 'edition = "2021"' > fixture-mutants/Cargo.toml
+          printf '%s\n' 'pub mod unchanged;' 'pub fn add(a: i32, b: i32) -> i32 { a + b }' '' '#[cfg(test)]' 'mod tests {' '    #[test]' '    fn adds() { assert_eq!(super::add(2, 3), 5); }' '}' > fixture-mutants/src/lib.rs
+          printf '%s\n' 'pub fn triple(a: i32) -> i32 { a * 3 }' > fixture-mutants/src/unchanged.rs
+          printf '%s\n' '# Fixture' > fixture-mutants/README.md
+          git -C fixture-mutants add -A
+          git -C fixture-mutants commit -q -m base
+          echo "base=$(git -C fixture-mutants rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          printf '%s\n' 'pub mod unchanged;' 'pub fn add(a: i32, b: i32) -> i32 { a + b + 1 }' '' '#[cfg(test)]' 'mod tests {' '    #[test]' '    fn adds() { assert_eq!(super::add(2, 3), 6); }' '}' > fixture-mutants/src/lib.rs
+          printf '%s\n' '# Fixture' '' 'Unrelated change.' > fixture-mutants/README.md
+          git -C fixture-mutants add -A
+          git -C fixture-mutants commit -q -m fixture
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - id: mutants-diff
+        uses: ./mutants
+        with:
+          shard: "0"
+          shards: "1"
+          diff-base: ${{ steps.mutants-fixture.outputs.base }}
+          max-mutants: "20"
+          budget-minutes: "5"
+          cache: "false"
+          working-directory: fixture-mutants
+      - name: Mutants diff result
+        env:
+          RESULT: ${{ steps.mutants-diff.outputs.result }}
+          EXIT_CODE: ${{ steps.mutants-diff.outputs.exit-code }}
+          CAUGHT: ${{ steps.mutants-diff.outputs.caught }}
+        run: |
+          set -euo pipefail
+          test "$RESULT" = caught
+          test "$EXIT_CODE" = "0"
+          test "$CAUGHT" -ge 1
 
   actionlint:
     runs-on: ubuntu-latest

@@ -633,9 +633,9 @@ if [ -n "$diff_base" ] && [ "${#scope_files[@]}" -eq 0 ]; then
 fi
 
 # The action installs the pinned prebuilt binary. Run it by
-# installed path, never as cargo mutants: a .cargo/config.toml
-# alias named mutants shadows the external subcommand and
-# replaces the check.
+# installed path with its mutants subcommand argument, never
+# as cargo mutants: a .cargo/config.toml alias named mutants
+# shadows the external subcommand and replaces the check.
 mutants_bin="${CARGO_HOME:-$HOME/.cargo}/bin/cargo-mutants"
 if [ "$on_windows" -eq 1 ]; then
   mutants_bin="$mutants_bin.exe"
@@ -643,7 +643,7 @@ fi
 if [ ! -x "$mutants_bin" ]; then
   fail "cargo-mutants is not installed at $mutants_bin; the shard did not run"
 fi
-installed_version=$("$mutants_bin" --version 2>/dev/null || true)
+installed_version=$("$mutants_bin" mutants --version 2>/dev/null || true)
 version_name=; version_value=
 read -r version_name version_value _ <<<"${installed_version%%$'\n'*}"
 case "$version_name $version_value" in
@@ -665,7 +665,7 @@ if [ "${#scope_files[@]}" -gt 0 ]; then
   total=0
   for path in ${scope_files[@]+"${scope_files[@]}"}; do
     glob_escape "$path"
-    if listing=$("$mutants_bin" --list ${list_args[@]+"${list_args[@]}"} "--file=$glob_escaped"); then
+    if listing=$("$mutants_bin" mutants --list ${list_args[@]+"${list_args[@]}"} "--file=$glob_escaped"); then
       n=$(printf '%s' "$listing" | awk 'END { print NR }')
       [ -n "$listing" ] || n=0
       total=$((total + n))
@@ -679,7 +679,7 @@ if [ "${#scope_files[@]}" -gt 0 ]; then
     { echo "| total | $total |"; echo; } | summary
   fi
 else
-  if listing=$("$mutants_bin" --list ${list_args[@]+"${list_args[@]}"}); then
+  if listing=$("$mutants_bin" mutants --list ${list_args[@]+"${list_args[@]}"}); then
     total=$(printf '%s' "$listing" | awk 'END { print NR }')
     [ -n "$listing" ] || total=0
     { echo "total mutants: $total"; echo; } | summary
@@ -691,7 +691,7 @@ fi
 # --list with --shard names only this shard's mutants.
 shard_total=0
 if [ "$list_failed" -eq 0 ]; then
-  if shard_listing=$("$mutants_bin" --list ${list_args[@]+"${list_args[@]}"} \
+  if shard_listing=$("$mutants_bin" mutants --list ${list_args[@]+"${list_args[@]}"} \
       --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"}); then
     shard_total=$(printf '%s' "$shard_listing" | awk 'END { print NR }')
     [ -n "$shard_listing" ] || shard_total=0
@@ -744,11 +744,11 @@ if [ -n "$budget_minutes" ]; then
   # a natural exit with the same code inside the budget.
   start_epoch=$(date +%s)
   timeout --signal=TERM --kill-after=10s "${budget_minutes}m" \
-    "$mutants_bin" ${run_args[@]+"${run_args[@]}"} --output . \
+    "$mutants_bin" mutants ${run_args[@]+"${run_args[@]}"} --output . \
     --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"} || rc=$?
   elapsed=$(( $(date +%s) - start_epoch ))
 else
-  "$mutants_bin" ${run_args[@]+"${run_args[@]}"} --output . \
+  "$mutants_bin" mutants ${run_args[@]+"${run_args[@]}"} --output . \
     --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"} || rc=$?
 fi
 caught=$(count caught)
