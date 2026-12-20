@@ -89,6 +89,11 @@ grep -q 'pool: 0.00 GB of 10 GB budget (0%), 0 entries' "$tmp/log" \
 # Invalid inputs and a malformed list fail closed.
 for bad in \
   'REPOSITORY_INPUT=owner' \
+  'REPOSITORY_INPUT=../..' \
+  'REPOSITORY_INPUT=./.' \
+  'REPOSITORY_INPUT=-o/-r' \
+  'REPOSITORY_INPUT=owner/..' \
+  'REPOSITORY_INPUT=.owner/repo' \
   'REPOSITORY_INPUT=owner/repo LIMIT=0' \
   'REPOSITORY_INPUT=owner/repo LIMIT=many' \
   'REPOSITORY_INPUT=owner/repo BUDGET_GB=0' \

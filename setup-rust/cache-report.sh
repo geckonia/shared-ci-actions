@@ -53,7 +53,15 @@ else
     *) restore="outcome-$cache_outcome" ;;
   esac
   case "$cache_outcome" in
-    success|"") ;;
+    success) ;;
+    skipped)
+      # The cache step is gated off on tags; name that
+      # policy instead of a plain none.
+      case "$ref" in
+        refs/tags/*) save="none-tag" ;;
+        *) save=none ;;
+      esac
+      ;;
     # The cache step itself did not complete, so its post
     # step saves nothing whatever the policy for the ref is.
     *) save=none ;;
@@ -87,7 +95,14 @@ fi
 if [ "$sccache" = true ]; then
   # sccache reads and writes per object during the compile;
   # there is no restore or save step to report a hit for.
-  line="cache sccache backend=github-actions restore=per-object save=per-object ref=$ref"
+  # This report also runs when validation or install failed
+  # before sccache existed; claim per-object only when the
+  # binary is actually there.
+  if command -v sccache > /dev/null; then
+    line="cache sccache backend=github-actions restore=per-object save=per-object ref=$ref"
+  else
+    line="cache sccache backend=github-actions restore=skipped-not-run save=none ref=$ref"
+  fi
   echo "$line"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     printf -- '- %s\n' "$line" >> "$GITHUB_STEP_SUMMARY"

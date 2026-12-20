@@ -7,7 +7,8 @@ fail() { echo "::error::$*" >&2; exit 2; }
 
 repo=${REPOSITORY_INPUT:-${GITHUB_REPOSITORY:-}}
 [ -n "$repo" ] || fail "repository is empty"
-if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+if ! [[ "$repo" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] \
+  || [[ "$repo" == *".."* ]]; then
   fail "repository is not owner/name: $repo"
 fi
 [ -n "${GH_TOKEN:-}" ] || fail "token is empty"
