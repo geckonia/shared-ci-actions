@@ -19,19 +19,36 @@ import os
 import subprocess
 import sys
 
+# Known documentation files only. A directory name alone
+# never classifies: src/docs/mod.rs is source, not documentation,
+# so no directory-wide pattern belongs in this set. An
+# unlisted file type under docs/ classifies as code and the
+# gated job runs.
 DEFAULT_PATTERNS = [
     "*.md",
     "*.rst",
-    "**/docs/**",
     "LICENSE",
-    "LICENSE-*",
+    "LICENSE.md",
+    "LICENSE.txt",
+    "LICENSE-*.md",
+    "LICENSE-*.txt",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "LICENSE-BSD",
+    "LICENSE-GPL",
+    "LICENSE-LGPL",
+    "LICENSE-MPL",
+    "LICENSE-ISC",
     "COPYING",
-    "COPYING-*",
+    "COPYING.md",
+    "COPYING.txt",
+    "COPYING.LESSER",
     "NOTICE",
-    "NOTICE-*",
-    ".github/ISSUE_TEMPLATE/**",
+    "NOTICE.md",
+    "NOTICE.txt",
+    ".github/ISSUE_TEMPLATE/*.yml",
+    ".github/ISSUE_TEMPLATE/*.yaml",
     ".github/PULL_REQUEST_TEMPLATE",
-    ".github/PULL_REQUEST_TEMPLATE.md",
 ]
 
 
