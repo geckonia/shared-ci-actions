@@ -63,6 +63,15 @@ inputs:
     description: Save the cache only on refs/heads/main.
     required: false
     default: "true"
+  cache-restore-only:
+    description: >-
+      Restore the cache and never save it, on any ref. The
+      beta and MSRV legs set this: their toolchain hash names
+      a separate generation, and saving it spends pool the
+      stable generations need. Contradicts
+      cache-save-if-main false.
+    required: false
+    default: "false"
   cache-targets:
     description: rust-cache cache-targets input.
     required: false
@@ -72,6 +81,8 @@ inputs:
       Install sccache and compile through it with the GitHub
       Actions cache backend. Sets RUSTC_WRAPPER,
       SCCACHE_GHA_ENABLED, and CARGO_INCREMENTAL=0 for the job.
+      sccache replaces rust-cache in the one cache pool, so
+      it requires cache false; setting both fails validation.
     required: false
     default: "false"
   linker:
@@ -109,6 +120,7 @@ runs:
         CACHE: ${{ inputs.cache }}
         CACHE_ON_FAILURE: ${{ inputs.cache-on-failure }}
         CACHE_SAVE_IF_MAIN: ${{ inputs.cache-save-if-main }}
+        CACHE_RESTORE_ONLY: ${{ inputs.cache-restore-only }}
         CACHE_TARGETS: ${{ inputs.cache-targets }}
         CACHE_PREFIX_KEY: ${{ inputs.cache-prefix-key }}
         CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}
@@ -200,23 +212,23 @@ runs:
         shared-key: ${{ steps.validate.outputs.shared-key }}
         cache-on-failure: ${{ inputs.cache-on-failure }}
         cache-targets: ${{ inputs.cache-targets }}
-        save-if: ${{ inputs.cache-save-if-main != 'true' || github.ref == 'refs/heads/main' }}
+        save-if: ${{ inputs.cache-restore-only != 'true' && (inputs.cache-save-if-main != 'true' || github.ref == 'refs/heads/main') }}
     - name: Cache result
-      if: ${{ inputs.cache == 'true' }}
+      if: ${{ always() && (inputs.cache == 'true' || inputs.sccache == 'true') }}
       shell: bash
       env:
+        CACHE: ${{ inputs.cache }}
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        CACHE_OUTCOME: ${{ steps.cache.outcome }}
         SHARED_KEY: ${{ steps.validate.outputs.shared-key }}
+        CACHE_SAVE_IF_MAIN: ${{ inputs.cache-save-if-main }}
+        CACHE_RESTORE_ONLY: ${{ inputs.cache-restore-only }}
+        SCCACHE: ${{ inputs.sccache }}
         REF: ${{ github.ref }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
-        case "$REF" in
-          refs/tags/*) cache_result="cache skipped on tag ref" ;;
-          *) cache_result="cache-hit=${CACHE_HIT:-false}" ;;
-        esac
-        echo "rust-cache shared-key=$SHARED_KEY $cache_result"
-        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-          echo "- rust-cache shared-key \`$SHARED_KEY\`, $cache_result" >> "$GITHUB_STEP_SUMMARY"
-        fi
+        action_path=$(printf '%s' "$ACTION_PATH" | tr '\\' '/')
+        bash "$action_path/cache-report.sh"
 branding:
   icon: package
   color: orange

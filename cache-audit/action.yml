@@ -1,0 +1,60 @@
+---
+name: cache-audit
+description: >-
+  Report the Actions cache pool for the calling repository:
+  size against the budget, entries by cache class and ref
+  class, stale entries, top key prefixes, and the largest
+  entries with their ages, in the log and the step summary.
+  Read-only; the calling job grants actions read and keeps
+  the schedule.
+author: Tomáš Chvátal
+inputs:
+  token:
+    description: Token with actions read permission.
+    required: true
+  repository:
+    description: Repository as owner/name. Empty uses the calling repository.
+    required: false
+    default: ""
+  limit:
+    description: Cache entries to list. A list at the limit reports the pool as a lower bound.
+    required: false
+    default: "1000"
+  budget-gb:
+    description: Pool budget in decimal gigabytes. The default Actions cache limit is 10.
+    required: false
+    default: "10"
+  stale-days:
+    description: Days without access before an entry counts as stale.
+    required: false
+    default: "7"
+  fail-over-budget:
+    description: Fail the step when the pool is over budget. Only true or false.
+    required: false
+    default: "false"
+outputs:
+  pool-bytes:
+    description: Listed cache pool size in bytes.
+    value: ${{ steps.audit.outputs.pool-bytes }}
+  pool-percent:
+    description: Listed pool size as a percent of the budget.
+    value: ${{ steps.audit.outputs.pool-percent }}
+  over-budget:
+    description: true when the listed pool is over the budget.
+    value: ${{ steps.audit.outputs.over-budget }}
+runs:
+  using: composite
+  steps:
+    - id: audit
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPOSITORY_INPUT: ${{ inputs.repository }}
+        LIMIT: ${{ inputs.limit }}
+        BUDGET_GB: ${{ inputs.budget-gb }}
+        STALE_DAYS: ${{ inputs.stale-days }}
+        FAIL_OVER_BUDGET: ${{ inputs.fail-over-budget }}
+      run: bash "$GITHUB_ACTION_PATH/cache-audit.sh"
+branding:
+  icon: database
+  color: blue

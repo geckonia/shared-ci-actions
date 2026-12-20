@@ -12,6 +12,7 @@ targets=${TARGETS:-}
 cache=${CACHE:-true}
 cache_on_failure=${CACHE_ON_FAILURE:-true}
 cache_save_if_main=${CACHE_SAVE_IF_MAIN:-true}
+cache_restore_only=${CACHE_RESTORE_ONLY:-false}
 cache_targets=${CACHE_TARGETS:-true}
 cache_prefix_key=${CACHE_PREFIX_KEY:-}
 cache_workspaces=${CACHE_WORKSPACES:-". -> target"}
@@ -45,7 +46,8 @@ for pair in "components $components" "targets $targets"; do
   fi
 done
 for value in "$cache" "$cache_on_failure" "$cache_save_if_main" \
-             "$cache_targets" "$sccache" "$nextest"; do
+             "$cache_restore_only" "$cache_targets" "$sccache" \
+             "$nextest"; do
   case "$value" in
     true|false) ;;
     *) fail "invalid boolean input: $value" ;;
@@ -65,6 +67,15 @@ if [ -n "$cache_key_extra" ] \
   && ! [[ "$cache_key_extra" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
   fail "invalid cache-key-extra input: $cache_key_extra"
 fi
+# sccache and rust-cache draw on the one Actions cache pool:
+# stacking them pays both stores for one compile. sccache
+# replaces the rust cache, it does not add to it.
+if [ "$sccache" = true ] && [ "$cache" = true ]; then
+  fail "sccache is set but cache is true: set cache to false, sccache replaces rust-cache"
+fi
+if [ "$cache_restore_only" = true ] && [ "$cache_save_if_main" != true ]; then
+  fail "cache-restore-only is set but cache-save-if-main is false"
+fi
 if [ "$cache" = true ]; then
   case "$cache_workspaces" in
     *[![:space:]]*) ;;
@@ -81,6 +92,7 @@ else
     || [ "$cache_shared_key" != rust ] \
     || [ "$cache_on_failure" != true ] \
     || [ "$cache_save_if_main" != true ] \
+    || [ "$cache_restore_only" != false ] \
     || [ "$cache_targets" != true ] \
     || [ "$cache_workspaces" != ". -> target" ]; then
     fail "cache inputs are set but cache is false"
@@ -112,4 +124,4 @@ if [ -n "${GITHUB_ENV:-}" ]; then
       "${RUSTFLAGS:+$RUSTFLAGS }" "$linker" >> "$GITHUB_ENV"
   fi
 fi
-echo "setup-rust: toolchain=${toolchain:-caller} cache=$cache shared-key=$shared_key sccache=$sccache linker=$linker"
+echo "setup-rust: toolchain=${toolchain:-caller} cache=$cache cache-restore-only=$cache_restore_only shared-key=$shared_key sccache=$sccache linker=$linker"
