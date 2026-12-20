@@ -118,8 +118,8 @@ jobs:
           test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/setup-buildx-action@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
           test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/build-push-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
           test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/build-push-action@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
-          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml)" = "15"
-          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@' .github/workflows/ci.yml)" = "15"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml)" = "9"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@' .github/workflows/ci.yml)" = "9"
           test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/cache-audit.yml)" = "1"
           test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@' .github/workflows/cache-audit.yml)" = "1"
           test "$(grep -hoE 'actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml .github/workflows/cache-audit.yml | sort -u | wc -l | tr -d ' ')" = "1"
@@ -250,36 +250,77 @@ jobs:
           fetch-depth: 0
       - uses: ./narration-check
 
-  narration-fixture:
+  # Every light fixture check on one runner, one checkout:
+  # the lint, narration, toolchain-pin, negative, docker,
+  # debug-rerun, and read-rust-version fixtures run
+  # sequentially. Fail-fast: the first failing fixture stops
+  # the job and the job is red; later fixtures do not run.
+  # Group order is load-bearing: lint runs first, on the
+  # clean checkout, before fixture directories exist for its
+  # typos and narration scans to see; the debug-rerun fixture
+  # puts a stub curl on PATH for the rest of the job, so
+  # every fixture that shells out to curl runs before it, and
+  # the read-rust-version fixture exports RUSTUP_TOOLCHAIN
+  # for the rest of the job, so it runs last. Each group
+  # writes its own fixture directory. The rust fixture keeps
+  # its own job: it installs a toolchain, sccache, and
+  # prebuilt tools and compiles its fixture repeatedly, so
+  # it runs in parallel with these groups, not behind them.
+  fixtures:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # Lint fixture.
+      - uses: ./lint
+        with:
+          shellcheck-globs: "*/*.sh"
+          dependency-review-allow-licenses: '0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, ISC, MIT, Unicode-3.0, Unlicense, Zlib'
+      - name: Fixture subdirectory and root typos config
+        run: |
+          mkdir -p fixture-lint
+          printf '%s\n' '[default]' > lint-fixture-typos.toml
+      # The typos config path resolves at the checkout root even
+      # with a subdirectory working directory, and the stale
+      # dependency-review config of an unselected check does not
+      # fail the job.
+      - uses: ./lint
+        with:
+          checks: typos
+          working-directory: fixture-lint
+          typos-config: lint-fixture-typos.toml
+          dependency-review-config-file: missing.toml
+
+      # Narration fixture.
       - name: Fixture repository
         id: fixture
         run: |
           set -euo pipefail
-          mkdir -p fixture/src fixture/fixtures
-          git -C fixture init -b main -q
-          git -C fixture config user.name Test
-          git -C fixture config user.email test@example.invalid
-          printf '%s\n' '# Fixture' > fixture/README.md
-          git -C fixture add -A
-          git -C fixture commit -q -m base
-          echo "base=$(git -C fixture rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          printf '%s\n' '// Interim shim for now.' 'fn main() {}' > fixture/src/lib.rs
-          printf '\043 Interim shim for now.\n' > fixture/fixtures/upstream.conf
-          printf '%s\n' 'fixtures/upstream.conf' > fixture/.narration-allowlist
-          git -C fixture add -A
-          git -C fixture commit -q -m fixture
+          mkdir -p fixture-narration/src fixture-narration/fixtures
+          git -C fixture-narration init -b main -q
+          git -C fixture-narration config user.name Test
+          git -C fixture-narration config user.email test@example.invalid
+          printf '%s\n' '# Fixture' > fixture-narration/README.md
+          git -C fixture-narration add -A
+          git -C fixture-narration commit -q -m base
+          echo "base=$(git -C fixture-narration rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          printf '%s\n' '// Interim shim for now.' 'fn main() {}' > fixture-narration/src/lib.rs
+          printf '\043 Interim shim for now.\n' > fixture-narration/fixtures/upstream.conf
+          printf '%s\n' 'fixtures/upstream.conf' > fixture-narration/.narration-allowlist
+          git -C fixture-narration add -A
+          git -C fixture-narration commit -q -m fixture
       - name: Action flags the fixture
         id: flagged
         continue-on-error: true
         uses: ./narration-check
         with:
-          working-directory: fixture
+          working-directory: fixture-narration
           base: ${{ steps.fixture.outputs.base }}
       - name: Fixture run failed
         env:
@@ -288,127 +329,26 @@ jobs:
       - name: Action with paths and allowlist inputs
         uses: ./narration-check
         with:
-          working-directory: fixture
+          working-directory: fixture-narration
           base: ${{ steps.fixture.outputs.base }}
           paths: fixtures
           allowlist-file: .narration-allowlist
 
-  read-rust-version-fixture:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Fixture manifest
-        run: |
-          mkdir -p fixture
-          printf '%s\n' '[workspace.package]' 'rust-version = "1.99.1"' > fixture/Cargo.toml
-      - id: toolchain
-        uses: ./read-rust-version
-        with:
-          working-directory: fixture
-      - name: Fixture version
-        env:
-          VALUE: ${{ steps.toolchain.outputs.value }}
-        run: |
-          test "$VALUE" = "1.99.1"
-          test "$RUSTUP_TOOLCHAIN" = "1.99.1"
-
-  codeql:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      security-events: write
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./codeql
-        with:
-          language: actions
-
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./dependency-review
-        with:
-          allow-licenses: '0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, ISC, MIT, Unicode-3.0, Unlicense, Zlib'
-
-  debug-rerun-fixture:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Stub curl
-        run: |
-          mkdir -p "$RUNNER_TEMP/stub-bin"
-          # shellcheck disable=SC2016
-          printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$RUNNER_TEMP/curl.log"' 'cat > /dev/null' > "$RUNNER_TEMP/stub-bin/curl"
-          chmod +x "$RUNNER_TEMP/stub-bin/curl"
-          echo "$RUNNER_TEMP/stub-bin" >> "$GITHUB_PATH"
-      - name: Eligible run re-runs
-        uses: ./debug-rerun
-        with:
-          token: fixture-token
-          repository: owner/repo
-          run-id: "42"
-          conclusion: failure
-          run-attempt: "1"
-          workflow-name: test
-      - name: Guarded run is a no-op
-        uses: ./debug-rerun
-        with:
-          token: fixture-token
-          repository: owner/repo
-          run-id: "43"
-          conclusion: success
-          run-attempt: "1"
-          workflow-name: test
-      - name: One re-run request posted
-        run: |
-          test "$(grep -c rerun-failed-jobs "$RUNNER_TEMP/curl.log")" = "1"
-          grep -q "runs/42/rerun-failed-jobs" "$RUNNER_TEMP/curl.log"
-          ! grep -q "fixture-token" "$RUNNER_TEMP/curl.log"
-
-  toolchain-pin-fixture:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      # Toolchain-pin fixture.
       - name: Fixture workflow
         run: |
-          mkdir -p fixture/.github/workflows
-          printf '%s\n' 'jobs:' '  test:' '    steps:' '      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1' > fixture/.github/workflows/test.yml
+          mkdir -p fixture-toolchain-pin/.github/workflows
+          printf '%s\n' 'jobs:' '  test:' '    steps:' '      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1' > fixture-toolchain-pin/.github/workflows/test.yml
       - uses: ./toolchain-pin
         with:
-          working-directory: fixture
+          working-directory: fixture-toolchain-pin
           max-age-days: "0"
           branch: v1
           token: ${{ github.token }}
 
-  # Every step here must fail: a negative fixture that succeeds is
-  # a fail-open check. The final step asserts every outcome.
-  negative-fixtures:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      # Negative fixtures: every step here must fail. A negative
+      # fixture that succeeds is a fail-open check; the final
+      # step of the group asserts every outcome.
       - name: Fixture files
         run: |
           mkdir -p fixture-assets/man fixture-pin/.github/workflows fixture-pin-flow/.github/workflows fixture-version
@@ -653,6 +593,113 @@ jobs:
           done
           test "$MUTANTS_SHARD_CAP_RESULT" = budget-exceeded
 
+      # Docker fixture.
+      - name: Fixture image context
+        run: |
+          mkdir -p fixture-image
+          printf 'hello\n' > fixture-image/hello.txt
+          printf '%s\n' 'FROM scratch' 'COPY hello.txt /hello.txt' \
+            > fixture-image/Dockerfile
+      - uses: ./docker-build
+        with:
+          context: fixture-image
+          tags: fixture/tool:latest
+          cache-scope: shared-ci-fixture
+          cache-write: ${{ github.event_name != 'pull_request' }}
+          load: "true"
+      # Load put the image in the local daemon: a smoke step
+      # can inspect (and for a runnable image, run) it.
+      - name: Loaded fixture image is in the local daemon
+        run: docker image inspect fixture/tool:latest > /dev/null
+      # Restore off builds cold, without cache-from: the tag
+      # shape. The image still loads for smoke steps.
+      - uses: ./docker-build
+        with:
+          context: fixture-image
+          tags: fixture/tool:cold
+          cache-scope: shared-ci-fixture
+          cache-restore: "false"
+          load: "true"
+      - name: Cold fixture image is in the local daemon
+        run: docker image inspect fixture/tool:cold > /dev/null
+
+      # Debug-rerun fixture.
+      - name: Stub curl
+        run: |
+          mkdir -p "$RUNNER_TEMP/stub-bin"
+          # shellcheck disable=SC2016
+          printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$RUNNER_TEMP/curl.log"' 'cat > /dev/null' > "$RUNNER_TEMP/stub-bin/curl"
+          chmod +x "$RUNNER_TEMP/stub-bin/curl"
+          echo "$RUNNER_TEMP/stub-bin" >> "$GITHUB_PATH"
+      - name: Eligible run re-runs
+        uses: ./debug-rerun
+        with:
+          token: fixture-token
+          repository: owner/repo
+          run-id: "42"
+          conclusion: failure
+          run-attempt: "1"
+          workflow-name: test
+      - name: Guarded run is a no-op
+        uses: ./debug-rerun
+        with:
+          token: fixture-token
+          repository: owner/repo
+          run-id: "43"
+          conclusion: success
+          run-attempt: "1"
+          workflow-name: test
+      - name: One re-run request posted
+        run: |
+          test "$(grep -c rerun-failed-jobs "$RUNNER_TEMP/curl.log")" = "1"
+          grep -q "runs/42/rerun-failed-jobs" "$RUNNER_TEMP/curl.log"
+          ! grep -q "fixture-token" "$RUNNER_TEMP/curl.log"
+
+      # Read-rust-version fixture.
+      - name: Fixture manifest
+        run: |
+          mkdir -p fixture-rust-version
+          printf '%s\n' '[workspace.package]' 'rust-version = "1.99.1"' > fixture-rust-version/Cargo.toml
+      - id: toolchain
+        uses: ./read-rust-version
+        with:
+          working-directory: fixture-rust-version
+      - name: Fixture version
+        env:
+          VALUE: ${{ steps.toolchain.outputs.value }}
+        run: |
+          test "$VALUE" = "1.99.1"
+          test "$RUSTUP_TOOLCHAIN" = "1.99.1"
+
+  codeql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./codeql
+        with:
+          language: actions
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./dependency-review
+        with:
+          allow-licenses: '0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, ISC, MIT, Unicode-3.0, Unlicense, Zlib'
+
   rust-fixture:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -732,72 +779,6 @@ jobs:
         with:
           checks: lockfile,machete,audit,deny
           working-directory: fixture
-
-  lint-fixture:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: ./lint
-        with:
-          shellcheck-globs: "*/*.sh"
-          dependency-review-allow-licenses: '0BSD, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, ISC, MIT, Unicode-3.0, Unlicense, Zlib'
-      - name: Fixture subdirectory and root typos config
-        run: |
-          mkdir -p fixture-lint
-          printf '%s\n' '[default]' > lint-fixture-typos.toml
-      # The typos config path resolves at the checkout root even
-      # with a subdirectory working directory, and the stale
-      # dependency-review config of an unselected check does not
-      # fail the job.
-      - uses: ./lint
-        with:
-          checks: typos
-          working-directory: fixture-lint
-          typos-config: lint-fixture-typos.toml
-          dependency-review-config-file: missing.toml
-
-  docker-fixture:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Fixture image context
-        run: |
-          mkdir -p fixture-image
-          printf 'hello\n' > fixture-image/hello.txt
-          printf '%s\n' 'FROM scratch' 'COPY hello.txt /hello.txt' \
-            > fixture-image/Dockerfile
-      - uses: ./docker-build
-        with:
-          context: fixture-image
-          tags: fixture/tool:latest
-          cache-scope: shared-ci-fixture
-          cache-write: ${{ github.event_name != 'pull_request' }}
-          load: "true"
-      # Load put the image in the local daemon: a smoke step
-      # can inspect (and for a runnable image, run) it.
-      - name: Loaded fixture image is in the local daemon
-        run: docker image inspect fixture/tool:latest > /dev/null
-      # Restore off builds cold, without cache-from: the tag
-      # shape. The image still loads for smoke steps.
-      - uses: ./docker-build
-        with:
-          context: fixture-image
-          tags: fixture/tool:cold
-          cache-scope: shared-ci-fixture
-          cache-restore: "false"
-          load: "true"
-      - name: Cold fixture image is in the local daemon
-        run: docker image inspect fixture/tool:cold > /dev/null
 
   macos-tests:
     runs-on: macos-latest
