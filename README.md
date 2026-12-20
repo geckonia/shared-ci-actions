@@ -852,7 +852,9 @@ failed — and the `result` output (`caught`, `survivors`,
 `timeouts`, `survivors-and-timeouts`, `baseline-failed`,
 `tool-failed`, `no-scope`, `budget-exceeded`) plus `exit-code`, `caught`, `missed`, `timeout`
 and `unviable` read the outcome counts, so a timeout never
-hides a survivor behind it. `args` must not name the shard,
+hides a survivor behind it. On a completed run the outcome
+counts must add up to the shard list count; zero, short, or
+over counts are `tool-failed`, never `caught`. `args` must not name the shard,
 scope, output or directory (`--shard`, `--file`/`-f`,
 `--output`/`-o`, `--dir`/`-d`), a mode that runs no tests
 (`--list`, `--list-files`, `--iterate`, `--check`), a meta

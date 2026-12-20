@@ -155,7 +155,9 @@ shared repository has no Cargo project for them to check.
   `max-shards`, an empty, invalid or oversized budget cap,
   `budget-minutes` on a run scope without GNU timeout
   (`timeout` or `gtimeout` naming GNU coreutils; a no-scope
-  diff needs none), a mutants report shard result outside
+  diff needs none), mutants outcome counts not adding up to
+  the shard list count on a completed run, a mutants report
+  shard result outside
   the result set, an empty mutants
   report event, a malformed mutants report repository, run
   URL, attempt, job result or expected-shard count, missing

@@ -465,16 +465,16 @@ for token in ${arg_tokens[@]+"${arg_tokens[@]}"}; do
       # counts from the run. Bump version and table together.
       fail "args flag $token is not in the pinned cargo-mutants flag table" ;;
     -[!-]*)
-      # Combined shorts: booleans v/V, scope values F/e/E/D/p,
-      # run-only values L/C/j/t, refused f/o/d/h. A value short
+      # Combined shorts: boolean v, scope values F/e/E/D/p,
+      # run-only values L/C/j/t, refused f/o/d/h/V. A value short
       # takes the rest of the token or the next token as its value.
       rest=${token#-}
       while [ -n "$rest" ]; do
         char=${rest%"${rest#?}"}
         rest=${rest#?}
         case "$char" in
-          v|V) ;;
-          f|o|d|h)
+          v) ;;
+          f|o|d|h|V)
             fail "args must not name -$char; use the shard/shards/files/working-directory inputs" ;;
           F|e|E|D|p)
             if [ -n "$rest" ]; then
@@ -781,6 +781,22 @@ for value in caught missed timedout unviable; do
     printf -v "$value" '%s' 0
   fi
 done
+# A completed run accounts for every listed shard mutant in
+# one outcome file. Counts that do not add up to the shard
+# list mean part of the shard was never tested, whatever the
+# exit code says. Baseline, budget, and tool failures already
+# fail with partial counts, and unreadable counts keep their
+# own handling below.
+outcome_total=$((caught + missed + timedout + unviable))
+counts_mismatch=0
+case "$rc" in
+  0|2|3)
+    if [ "$counts_failed" -eq 0 ] \
+        && [ "$outcome_total" -ne "$shard_total" ]; then
+      counts_mismatch=1
+    fi
+    ;;
+esac
 # Counts contradicting a zero exit raise it, timeout ahead of
 # survivor as cargo-mutants itself reports them.
 if [ "$rc" -eq 0 ] && [ "$timedout" -gt 0 ]; then
@@ -800,6 +816,8 @@ elif [ "$rc" -eq 4 ]; then
 elif [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ] && [ "$rc" -ne 3 ]; then
   # A tool failure outranks partial counts: the run is
   # incomplete, however many survivors it recorded first.
+  result=tool-failed
+elif [ "$counts_mismatch" -eq 1 ]; then
   result=tool-failed
 elif { [ "$missed" -gt 0 ] || [ "$rc" -eq 2 ]; } \
     && { [ "$timedout" -gt 0 ] || [ "$rc" -eq 3 ]; }; then
@@ -839,6 +857,9 @@ fi
   fi
   if [ "$counts_failed" -eq 1 ]; then
     echo '- An outcome count file was unreadable; the counts below are incomplete.'
+  fi
+  if [ "$counts_mismatch" -eq 1 ]; then
+    echo "- Outcome counts ($outcome_total) do not add up to the $shard_total mutants listed for this shard; the run is incomplete."
   fi
   if [ "$result" = caught ] && [ "$counts_failed" -eq 0 ]; then
     if [ "$caught" -eq 0 ] && [ "$unviable" -eq 0 ]; then
@@ -881,7 +902,8 @@ if [ "$budget_exceeded" -eq 1 ]; then
   final_rc=1
 fi
 if [ "$final_rc" -eq 0 ] && { [ "$summary_failed" -eq 1 ] \
-    || [ "$counts_failed" -eq 1 ]; }; then
+    || [ "$counts_failed" -eq 1 ] \
+    || [ "$counts_mismatch" -eq 1 ]; }; then
   final_rc=1
 fi
 if [ "$counts_failed" -eq 1 ] && [ "$result" = caught ]; then
