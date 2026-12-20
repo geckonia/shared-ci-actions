@@ -35,6 +35,10 @@ case "$*" in
       "${FAKE_STATE:-OPEN}" "${FAKE_HEAD:-abc123}" ;;
   "pr view"*"headRefOid"*) printf '%s' "${FAKE_HEAD:-abc123}" ;;
   "api "*"commits"*) printf '[{"author":{"login":"%s"}}]' "${FAKE_AUTHOR:-dependabot[bot]}" ;;
+  "pr merge --auto"*)
+    if [ -n "${FAKE_ENABLE_FAIL:-}" ]; then exit 1; fi ;;
+  "pr merge --disable-auto"*)
+    if [ -n "${FAKE_DISABLE_FAIL:-}" ]; then exit 1; fi ;;
   "pr merge"*) ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
@@ -142,4 +146,26 @@ grep -q 'pr merge --auto' "$tmp/gh.log" \
   && fail "unparsable identity auto-merged" || true
 grep -qx 'pr merge --disable-auto 7 --repo owner/repo' "$tmp/gh.log" \
   || fail "stale flag not cleared on unparsable identity"
+# An enable command that fails may still have set the flag:
+# the flag is cleared before the step fails.
+: >"$tmp/gh.log"; rm -f "$tmp/count"
+if FAKE_ENABLE_FAIL=1 FAKE_AUTO=true run >"$tmp/log" 2>&1; then
+  fail "failed enable command accepted"
+fi
+grep -qx 'pr merge --auto --rebase --match-head-commit abc123 7 --repo owner/repo' \
+  "$tmp/gh.log" || fail "enable missing before the failure"
+grep -qx 'pr merge --disable-auto 7 --repo owner/repo' "$tmp/gh.log" \
+  || fail "flag not cleared after the enable command failed"
+grep -q 'flag cleared' "$tmp/log" \
+  || fail "enable failure not named cleared"
+# When that clearing also fails, the step fails naming it.
+: >"$tmp/gh.log"; rm -f "$tmp/count"
+if FAKE_ENABLE_FAIL=1 FAKE_DISABLE_FAIL=1 FAKE_AUTO=true \
+    run >"$tmp/log" 2>&1; then
+  fail "failed enable with failed clearing accepted"
+fi
+grep -qx 'pr merge --disable-auto 7 --repo owner/repo' "$tmp/gh.log" \
+  || fail "clearing not attempted after the enable command failed"
+grep -q 'could not clear auto-merge flag' "$tmp/log" \
+  || fail "failed clearing not named"
 echo "dependabot-automerge tests passed"
