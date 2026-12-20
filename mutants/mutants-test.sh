@@ -68,7 +68,7 @@ exit "${MUTANTS_RC:-0}"
 EOF
 chmod +x "$tmp/cargo-home/bin/cargo-mutants"
 run() {
-  (cd "$tmp" && PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" \
+  (cd "$tmp" && PATH="${PATH_OVERRIDE-$tmp/bin:$PATH}" CARGO_LOG="$tmp/cargo.log" \
     CARGO_HOME="$tmp/cargo-home" \
     GITHUB_STEP_SUMMARY="${SUMMARY-$tmp/summary.md}" \
     GITHUB_OUTPUT="${OUTPUT-$tmp/output.txt}" \
@@ -100,10 +100,10 @@ run() {
 reset_case() {
   : >"$tmp/cargo.log"; : >"$tmp/summary.md"; : >"$tmp/output.txt"
   rm -rf "$tmp/mutants.out" "$tmp/sub/mutants.out"
-  rm -f "$tmp/bin/timeout" "$tmp/bin/date" "$tmp/bin/python3" "$tmp/bin/stat" "$tmp/bin/mktemp" "$tmp/cargo.log.date-count"
+  rm -f "$tmp/bin/timeout" "$tmp/bin/gtimeout" "$tmp/bin/date" "$tmp/bin/python3" "$tmp/bin/stat" "$tmp/bin/mktemp" "$tmp/cargo.log.date-count"
   unset SUMMARY OUTPUT SHARD FILES ARGS DIFF_BASE MAX_SHARDS MAX_MUTANTS BUDGET STUB_VERSION LIST_RC MUTANTS_RC \
     CAUGHT MISSED TIMEDOUT UNVIABLE MISSED_UNTERMINATED UNREADABLE_CAUGHT UNREADABLE_MISSED CAUGHT_DIR \
-    WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES VALIDATE_ONLY LIST_SHARD_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC TMPDIR_OVERRIDE
+    WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES VALIDATE_ONLY LIST_SHARD_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC TMPDIR_OVERRIDE PATH_OVERRIDE
 }
 expect_rc() {
   local want=$1; shift
@@ -629,6 +629,7 @@ grep -q -- '--output' "$tmp/cargo.log" && fail "shard ran over the default mutan
 reset_case
 cat >"$tmp/bin/timeout" <<'STUB'
 #!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo "timeout (GNU coreutils) 9.5"; exit 0; fi
 printf 'timeout %s\n' "$*" >>"$CARGO_LOG"
 shift 3
 exec "$@"
@@ -742,6 +743,7 @@ grep -q -- '--output' "$tmp/cargo.log" && fail "shard ran after shard list failu
 reset_case
 cat >"$tmp/bin/timeout" <<'STUB'
 #!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo "timeout (GNU coreutils) 9.5"; exit 0; fi
 printf 'timeout %s\n' "$*" >>"$CARGO_LOG"
 exit "${STUB_TIMEOUT_RC:-124}"
 STUB
@@ -768,6 +770,7 @@ grep_q 'result=budget-exceeded' "$tmp/output.txt"
 reset_case
 cat >"$tmp/bin/timeout" <<'STUB'
 #!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo "timeout (GNU coreutils) 9.5"; exit 0; fi
 printf 'timeout %s\n' "$*" >>"$CARGO_LOG"
 exit "${STUB_TIMEOUT_RC:-124}"
 STUB
@@ -775,6 +778,49 @@ chmod +x "$tmp/bin/timeout"
 BUDGET=1 STUB_TIMEOUT_RC=137 expect_rc 137
 grep_q 'result=tool-failed' "$tmp/output.txt"
 reset_case
+
+# A non-GNU timeout is refused by name in validate, before
+# install and cache spend, and in the run step before the tool
+# runs: presence alone would let it fail the run as a
+# cargo-mutants failure. gtimeout naming GNU coreutils is
+# accepted and is the binary the budget wraps the run in.
+for validate_only in 1 ''; do
+  reset_case
+  cat >"$tmp/bin/timeout" <<'STUB'
+#!/usr/bin/env bash
+case "${1:-}" in
+  --version) echo "timeout (busybox) 1.36"; exit 0 ;;
+  --signal=*) echo "timeout: unrecognized option: signal" >&2; exit 1 ;;
+esac
+shift; exec "$@"
+STUB
+  chmod +x "$tmp/bin/timeout"
+  VALIDATE_ONLY=$validate_only expect_rc 1
+  grep_q 'budget-minutes needs GNU timeout (coreutils timeout or gtimeout)' "$tmp/log"
+  grep_q 'result=tool-failed' "$tmp/output.txt"
+  grep -q 'scope=' "$tmp/output.txt" \
+    && fail "non-GNU timeout validate emitted a scope"
+  [ ! -s "$tmp/cargo.log" ] || fail "non-GNU timeout reached the tool"
+done
+reset_case
+cat >"$tmp/bin/timeout" <<'STUB'
+#!/usr/bin/env bash
+case "${1:-}" in
+  --version) echo "timeout (busybox) 1.36"; exit 0 ;;
+  --signal=*) echo "timeout: unrecognized option: signal" >&2; exit 1 ;;
+esac
+shift; exec "$@"
+STUB
+cat >"$tmp/bin/gtimeout" <<'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo "timeout (GNU coreutils) 9.5"; exit 0; fi
+printf 'gtimeout %s\n' "$*" >>"$CARGO_LOG"
+shift 3; exec "$@"
+STUB
+chmod +x "$tmp/bin/timeout" "$tmp/bin/gtimeout"
+expect_rc 0
+grep_q 'gtimeout --signal=TERM --kill-after=10s 45m' "$tmp/cargo.log"
+grep_q 'result=caught' "$tmp/output.txt"
 
 # Diff scope: changed Rust files only, intersected with files.
 rm -f "$tmp/src/link.rs"
@@ -816,6 +862,36 @@ mv "$tmp/cargo-home/bin/cargo-mutants" "$tmp/cargo-mutants-aside"
 reset_case; FILES='src/lib.rs' DIFF_BASE=$diff_base expect_rc 0
 grep_q 'result=no-scope' "$tmp/output.txt"
 mv "$tmp/cargo-mutants-aside" "$tmp/cargo-home/bin/cargo-mutants"
+# No timeout on PATH at all: the no-scope no-op still succeeds
+# in validate and in the run step, a run scope fails validate
+# naming GNU timeout, and gtimeout alone qualifies.
+mkdir -p "$tmp/restricted"
+for tool in bash mktemp sed tr git python3 cat rm uname dirname \
+    basename stat readlink awk date mkdir chmod; do
+  ln -sf "$(command -v "$tool")" "$tmp/restricted/$tool"
+done
+reset_case; PATH_OVERRIDE="$tmp/restricted" FILES='src/lib.rs' \
+  DIFF_BASE=$diff_base VALIDATE_ONLY=1 expect_rc 0
+grep_q 'scope=no-scope' "$tmp/output.txt"
+reset_case; PATH_OVERRIDE="$tmp/restricted" FILES='src/lib.rs' \
+  DIFF_BASE=$diff_base expect_rc 0
+grep_q 'result=no-scope' "$tmp/output.txt"
+reset_case; PATH_OVERRIDE="$tmp/restricted" FILES='' \
+  DIFF_BASE=$diff_base VALIDATE_ONLY=1 expect_rc 1
+grep_q 'budget-minutes needs GNU timeout' "$tmp/log"
+grep -q 'scope=' "$tmp/output.txt" \
+  && fail "timeout-less run scope emitted a scope"
+cat >"$tmp/restricted/gtimeout" <<'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo "timeout (GNU coreutils) 9.5"; exit 0; fi
+printf 'gtimeout %s\n' "$*" >>"$CARGO_LOG"
+shift 3; exec "$@"
+STUB
+chmod +x "$tmp/restricted/gtimeout"
+reset_case; PATH_OVERRIDE="$tmp/restricted" expect_rc 0
+grep_q 'gtimeout --signal=TERM --kill-after=10s 45m' "$tmp/cargo.log"
+grep_q 'result=caught' "$tmp/output.txt"
+rm -f "$tmp/restricted/gtimeout"
 # A no-scope or validate verdict that cannot be emitted is not
 # a green shard with empty outputs.
 reset_case; FILES='src/lib.rs' DIFF_BASE=$diff_base OUTPUT=/dev/full expect_rc 1

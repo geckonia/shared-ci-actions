@@ -145,7 +145,10 @@ shared repository has no Cargo project for them to check.
   missing its value, or a flag outside the pinned
   cargo-mutants flag table, a `mutants` shard count over
   `max-shards`, an empty, invalid or oversized budget cap,
-  `budget-minutes` without GNU timeout, an empty mutants
+  `budget-minutes` on a run scope without GNU timeout
+  (`timeout` or `gtimeout` naming GNU coreutils; a no-scope
+  diff needs none), a mutants report shard result outside
+  the result set, an empty mutants
   report event, a malformed mutants report repository, run
   URL, attempt, job result or expected-shard count, missing
   or malformed shard count files in a mutants report, an
