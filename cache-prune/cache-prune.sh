@@ -18,13 +18,15 @@ list=$(gh cache list --repo "$repo" --limit "$limit" \
   || fail "cannot list caches of $repo"
 # A malformed list deletes nothing: grouping on partial fields
 # would merge distinct refs or versions into one group, a
-# non-integer id names no entry to delete, and createdAt must
+# non-integer id, or one outside the canonical decimal form
+# gh emits (1.0, 1E2), names no entry to delete, and createdAt must
 # be the canonical UTC form gh emits, the form the lexical
 # sort below orders chronologically; the round-trip through
 # fromdateiso8601 rejects impossible dates the shape allows.
 printf '%s' "$list" | jq -e '
   type == "array" and all(
-    (.id | type == "number" and . > 0 and . == floor)
+    (.id | type == "number" and . > 0 and . == floor
+      and (tostring | test("^[1-9][0-9]*$")))
     and (.key | type == "string" and length > 0)
     and (.ref | type == "string" and length > 0)
     and (.version | type == "string" and length > 0)

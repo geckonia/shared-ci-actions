@@ -48,7 +48,9 @@ printf '%s' '[{"id":1,"key":"rust-aaaaaa","createdAt":"2026-01-01T00:00:00Z"}]' 
 : >"$tmp/gh.log"
 run >"$tmp/log" 2>&1 && fail "malformed cache list accepted"
 grep -q 'cache delete' "$tmp/gh.log" && fail "malformed list deleted" || true
-# A non-integer id, or a createdAt outside the canonical UTC
+# A non-integer id, an id outside the canonical decimal form
+# gh emits (1.0 and 1E2 are integral values in a form no cache
+# id takes), or a createdAt outside the canonical UTC
 # form the lexical sort orders by, is malformed the same way:
 # a bogus timestamp sorting as newest would delete the legit
 # generation, so the run fails and deletes nothing.
@@ -56,7 +58,10 @@ for fixture in \
   '[{"id":1.5,"key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]' \
   '[{"id":0,"key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]' \
   '[{"id":-1,"key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]' \
-  '[{"id":"1","key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]'; do
+  '[{"id":"1","key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]' \
+  '[{"id":1.0,"key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]' \
+  '[{"id":1E2,"key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]' \
+  '[{"id":1e2,"key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]'; do
   printf '%s' "$fixture" >"$tmp/fixture.json"
   : >"$tmp/gh.log"
   run >"$tmp/log" 2>&1 && fail "malformed id accepted: $fixture"
