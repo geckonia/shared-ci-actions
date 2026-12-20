@@ -144,7 +144,7 @@ shared repository has no Cargo project for them to check.
   a meta flag, a bare `--`, a positional token, a trailing flag
   missing its value, or a flag outside the pinned
   cargo-mutants flag table, a `mutants` shard count over
-  `max-shards`, an invalid or oversized budget cap,
+  `max-shards`, an empty, invalid or oversized budget cap,
   `budget-minutes` without GNU timeout, an empty mutants
   report event, a malformed mutants report repository, run
   URL, attempt, job result or expected-shard count, missing

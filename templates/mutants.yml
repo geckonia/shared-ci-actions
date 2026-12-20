@@ -3,9 +3,20 @@
 # shared-ci-actions pins (setup-rust, mutants, and the report
 # job's checkout ref) take the release SHA, while the report
 # job's checkout action pin is actions/checkout's own.
-# The scheduled run names its budget: shard count, mutants
-# per shard, wall clock per shard, and the job timeout above
-# the budget. A run over a cap fails with that named.
+# The scheduled run names its budget: 480 runner-minutes a
+# week, 8 shards at a 60-minute job timeout, each shard
+# capped at 12 mutants and a 45-minute wall clock. At the
+# measured 80-150 seconds a mutant on a large suite, 12
+# mutants plus the unmutated baseline finish inside the
+# budget, so the weekly run completes and its verdict is
+# the signal. A scope holding more than 8 x 12 mutants
+# fails before running, with the cap named: name a files
+# scope sized to the budget (the files input below), or
+# raise shards, caps and timeout together, rename the
+# weekly budget here, and drop the frequency to match --
+# a whole-workspace run over thousands of mutants is a
+# monthly spend at most, never a weekly default. There is
+# no uncapped setting; an empty cap fails validation.
 #
 # setup-rust and mutants ship in the same v3.0.0 release
 # (setup-rust is #13); copy this template from that
@@ -38,8 +49,11 @@
 # diff-base: ${{ github.event.pull_request.base.sha }} to
 # mutants. The run then scopes to Rust files changed against
 # the base instead of the whole workspace; no changed Rust
-# file is a no-scope success. Size shards and caps for a diff,
-# not for the scheduled whole-workspace run.
+# file is a no-scope success. The diff-scoped run carries
+# the actionable signal, so size it for a diff: fewer shards
+# than the scheduled run, the same per-shard caps, raised
+# explicitly only when a changed file holds more mutants
+# than the caps admit.
 name: mutants
 on:
   schedule:
@@ -56,13 +70,13 @@ concurrency:
 jobs:
   mutants:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 60
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@<full-commit-sha> # v7.0.1
         with:
@@ -74,11 +88,16 @@ jobs:
         uses: geckonia/shared-ci-actions/mutants@<full-commit-sha> # v3.0.0
         with:
           shard: ${{ matrix.shard }}
-          shards: "16"
-          max-shards: "32"
-          max-mutants: "2000"
-          budget-minutes: "60"
+          shards: "8"
+          max-shards: "16"
+          max-mutants: "12"
+          budget-minutes: "45"
           cache: "false"
+          # Scope sized to the budget, one file per line;
+          # empty mutates the whole workspace, which only
+          # fits when it holds at most 8 x 12 mutants.
+          # files: |
+          #   src/lib.rs
       - name: Write shard counts
         if: always()
         env:
@@ -98,6 +117,19 @@ jobs:
           name: mutants-counts-${{ matrix.shard }}
           path: mutants-counts-${{ matrix.shard }}.txt
           if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: Archive mutants.out
+        # The per-mutant logs behind the counts. Seven days
+        # covers the weekly triage; a longer retention only
+        # accumulates artifacts. A shard stopped by a cap
+        # before running writes no mutants.out.
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-out-${{ matrix.shard }}
+          path: mutants.out
+          if-no-files-found: ignore
           overwrite: true
           retention-days: 7
 
@@ -133,6 +165,6 @@ jobs:
           MUTANTS_REPORT_RUN_ATTEMPT: ${{ github.run_attempt }}
           MUTANTS_REPORT_REPOSITORY: ${{ github.repository }}
           MUTANTS_REPORT_COUNTS_DIR: mutants-counts
-          MUTANTS_REPORT_EXPECTED_SHARDS: "16"
+          MUTANTS_REPORT_EXPECTED_SHARDS: "8"
           GH_TOKEN: ${{ github.token }}
         run: bash .shared-ci-actions/mutants/report.sh

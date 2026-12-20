@@ -595,13 +595,15 @@ jobs:
         uses: ./docker-build
         with:
           cache-restore: ""
+      # No max-shards: the default cap refuses the matrix, so
+      # a repin preserving a mega-run fails instead of
+      # spending. The result assertion below pins the shape.
       - id: mutants-shard-cap
         continue-on-error: true
         uses: ./mutants
         with:
           shard: "0"
           shards: "64"
-          max-shards: "32"
       - name: Every negative fixture failed
         env:
           OUTCOMES: >-
