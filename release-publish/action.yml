@@ -73,6 +73,9 @@ runs:
         INPUT_PRERELEASE: ${{ inputs.prerelease }}
         INPUT_TITLE: ${{ inputs.title }}
         INPUT_TOKEN_PRESENT: ${{ inputs.token != '' }}
+        INPUT_EXPECTED_DIGESTS: ""
+        INPUT_ATTESTATION_BUNDLE: ""
+        INPUT_SOURCE_DIGEST: ""
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "$GITHUB_ACTION_PATH/release-publish.sh"
     - if: inputs.mode != 'undraft'

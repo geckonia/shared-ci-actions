@@ -657,4 +657,24 @@ ACTION_PATH="$script_dir" CACHE=false CACHE_RESTORE_ONLY=true \
   bash "$script_dir/validate.sh" > /dev/null 2>&1 \
   && fail "validate restore-only with cache off accepted"
 
+
+# The validate step pins the setup-rust inputs this action
+# does not forward against an inherited job environment.
+grep -qF 'TARGETS: ""' "$script_dir/action.yml" \
+  || fail "action does not pin inherited job env: TARGETS"
+grep -qF 'CACHE_ON_FAILURE: "true"' "$script_dir/action.yml" \
+  || fail "action does not pin inherited job env: CACHE_ON_FAILURE"
+grep -qF 'CACHE_SAVE_IF_MAIN: "true"' "$script_dir/action.yml" \
+  || fail "action does not pin inherited job env: CACHE_SAVE_IF_MAIN"
+grep -qF 'CACHE_TARGETS: "true"' "$script_dir/action.yml" \
+  || fail "action does not pin inherited job env: CACHE_TARGETS"
+grep -qF 'CACHE_PREFIX_KEY: ""' "$script_dir/action.yml" \
+  || fail "action does not pin inherited job env: CACHE_PREFIX_KEY"
+grep -qF 'SCCACHE: "false"' "$script_dir/action.yml" \
+  || fail "action does not pin inherited job env: SCCACHE"
+grep -qF 'LINKER: "none"' "$script_dir/action.yml" \
+  || fail "action does not pin inherited job env: LINKER"
+grep -qF 'NEXTEST: "false"' "$script_dir/action.yml" \
+  || fail "action does not pin inherited job env: NEXTEST"
+
 echo "assets-drift tests passed"

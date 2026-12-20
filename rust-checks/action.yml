@@ -260,6 +260,8 @@ runs:
         GEN_BIN: ${{ inputs.gen-bin }}
         GEN_PACKAGE: ${{ inputs.gen-package }}
         GEN_FEATURES: ${{ inputs.gen-features }}
+        TARGETS: ""
+        NEXTEST: "false"
         ACTION_PATH: ${{ github.action_path }}
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\' '/')
