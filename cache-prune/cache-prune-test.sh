@@ -48,4 +48,29 @@ printf '%s' '[{"id":1,"key":"rust-aaaaaa","createdAt":"2026-01-01T00:00:00Z"}]' 
 : >"$tmp/gh.log"
 run >"$tmp/log" 2>&1 && fail "malformed cache list accepted"
 grep -q 'cache delete' "$tmp/gh.log" && fail "malformed list deleted" || true
+# A non-integer id, or a createdAt outside the canonical UTC
+# form the lexical sort orders by, is malformed the same way:
+# a bogus timestamp sorting as newest would delete the legit
+# generation, so the run fails and deletes nothing.
+for fixture in \
+  '[{"id":1.5,"key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]' \
+  '[{"id":0,"key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]' \
+  '[{"id":-1,"key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]' \
+  '[{"id":"1","key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-02T00:00:00Z"}]'; do
+  printf '%s' "$fixture" >"$tmp/fixture.json"
+  : >"$tmp/gh.log"
+  run >"$tmp/log" 2>&1 && fail "malformed id accepted: $fixture"
+  grep -q 'cache delete' "$tmp/gh.log" \
+    && fail "malformed id deleted: $fixture" || true
+done
+for created in 'zzz' '2026-13-01T00:00:00Z' '2026-02-30T00:00:00Z' \
+    '2026-01-03T25:00:00Z' '2026-01-01' \
+    '2026-01-03T00:00:00+00:00' '2026-01-03T00:00:00.000Z'; do
+  printf '[{"id":1,"key":"rust-aaaaaa","ref":"refs/heads/main","version":"v1","createdAt":"2026-01-01T00:00:00Z"},{"id":2,"key":"rust-bbbbbb","ref":"refs/heads/main","version":"v1","createdAt":"%s"}]' \
+    "$created" >"$tmp/fixture.json"
+  : >"$tmp/gh.log"
+  run >"$tmp/log" 2>&1 && fail "malformed createdAt accepted: $created"
+  grep -q 'cache delete' "$tmp/gh.log" \
+    && fail "malformed createdAt deleted: $created" || true
+done
 echo "cache-prune tests passed"

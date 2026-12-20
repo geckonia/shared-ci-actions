@@ -17,14 +17,21 @@ list=$(gh cache list --repo "$repo" --limit "$limit" \
   --json id,key,ref,version,createdAt) \
   || fail "cannot list caches of $repo"
 # A malformed list deletes nothing: grouping on partial fields
-# would merge distinct refs or versions into one group.
+# would merge distinct refs or versions into one group, a
+# non-integer id names no entry to delete, and createdAt must
+# be the canonical UTC form gh emits, the form the lexical
+# sort below orders chronologically; the round-trip through
+# fromdateiso8601 rejects impossible dates the shape allows.
 printf '%s' "$list" | jq -e '
   type == "array" and all(
-    (.id | type == "number")
+    (.id | type == "number" and . > 0 and . == floor)
     and (.key | type == "string" and length > 0)
     and (.ref | type == "string" and length > 0)
     and (.version | type == "string" and length > 0)
-    and (.createdAt | type == "string" and length > 0))' \
+    and (.createdAt | type == "string"
+      and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+      and ((try (fromdateiso8601 | strftime("%Y-%m-%dT%H:%M:%SZ"))
+        catch "") == .)))' \
   >/dev/null || fail "malformed cache list for $repo"
 count=$(printf '%s' "$list" | jq 'length')
 if [ "$count" -ge "$limit" ]; then
