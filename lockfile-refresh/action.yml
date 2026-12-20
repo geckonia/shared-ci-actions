@@ -60,6 +60,7 @@ runs:
         AUTO_MERGE: ${{ inputs.auto-merge }}
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         PAT_CHECK_API: "https://api.github.com"
+        LOCKFILE_REFRESH_RETRY_SLEEP: ""
       run: bash "$GITHUB_ACTION_PATH/lockfile-refresh.sh"
 branding:
   icon: refresh-cw

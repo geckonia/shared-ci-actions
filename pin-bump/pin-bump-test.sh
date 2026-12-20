@@ -75,4 +75,10 @@ PIN_PATHS='sub/' \
 grep -qx 'changed=true' "$tmp/out" || fail "trailing slash changed"
 grep -qx 'ARG TAG=v1.10.0' <<<"$(git -C "$tmp/remote.git" show pin-bump:sub/Dockerfile)" \
   || fail "trailing slash pin updated"
+
+# The action pins the retry-sleep test hook empty against an
+# inherited job environment hanging or killing the retry path.
+grep -qF 'PIN_BUMP_RETRY_SLEEP: ""' "$here/action.yml" \
+  || fail "action does not pin the retry-sleep hook against inherited job env"
+
 echo "pin-bump tests passed"
