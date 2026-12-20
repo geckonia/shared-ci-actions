@@ -3,11 +3,13 @@
 # exist: the toolchain, cache, installer, github-script,
 # typos, dependency-review, attest-build-provenance, and
 # codeql init/analyze action pins, each prebuilt tool version,
-# and the actionlint version and digest. A second value, or a
-# pin vanishing entirely, fails. Script pins for the prebuilt
-# check tools hold one value with the action installer pins,
-# and the cargo-outdated script pin exists and names the
-# install. Run from the repository root, or name the root.
+# and the actionlint version and digest. A second value, a
+# pin vanishing entirely, or an incomplete copy (a mutable
+# tag hiding behind the complete forms) fails. Script pins
+# for the prebuilt check tools hold one value with the action
+# installer pins, and the cargo-outdated script pin exists
+# and names the install. Run from the repository root, or
+# name the root.
 set -euo pipefail
 
 fail() { echo "::error::$*" >&2; exit 1; }
@@ -16,7 +18,19 @@ cd "${1:-.}"
 
 check_single() { # label pattern files...
   local label=$1 pattern=$2; shift 2
-  local values
+  local values occurrence total complete
+  # Every occurrence counts: an incomplete copy does not match
+  # the complete pattern, so counting complete forms alone
+  # lets a mutable-tag copy hide beside them.
+  case "$pattern" in
+    *@*) occurrence="${pattern%%@*}@" ;;
+    *) occurrence="${pattern%%:*}:" ;;
+  esac
+  total=$(grep -rhoF "$occurrence" "$@" 2>/dev/null | wc -l | tr -d ' ')
+  complete=$(grep -rhoE "$pattern" "$@" 2>/dev/null | wc -l | tr -d ' ')
+  if [ "$total" -ne "$complete" ]; then
+    fail "$label pin has incomplete copies: $total occurrences, $complete complete"
+  fi
   values=$(grep -rhoE "$pattern" "$@" 2>/dev/null | sort -u || true)
   local count
   count=$(printf '%s' "$values" | grep -c . || true)
@@ -70,6 +84,16 @@ check_single actions/attest-build-provenance \
   'actions/attest-build-provenance@[0-9a-f]{40}' $action_files
 # The codeql init and analyze steps are one pin pair: the SHA
 # holds one value across both step names.
+# shellcheck disable=SC2086
+# shellcheck disable=SC2086
+codeql_total=$(grep -rhoE 'github/codeql-action/(init|analyze)@' \
+  $action_files | wc -l | tr -d ' ')
+# shellcheck disable=SC2086
+codeql_complete=$(grep -rhoE 'github/codeql-action/(init|analyze)@[0-9a-f]{40}' \
+  $action_files | wc -l | tr -d ' ')
+if [ "$codeql_total" -ne "$codeql_complete" ]; then
+  fail "github/codeql-action pin has incomplete copies: $codeql_total occurrences, $codeql_complete complete"
+fi
 # shellcheck disable=SC2086
 codeql_values=$(grep -rhoE 'github/codeql-action/(init|analyze)@[0-9a-f]{40}' \
   $action_files | sed 's/.*@//' | sort -u || true)

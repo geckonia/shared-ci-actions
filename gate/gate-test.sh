@@ -25,4 +25,23 @@ assert_gate 'bogus' 2
 assert_gate 'success,bogus' 2
 assert_gate 'SUCCESS' 2
 assert_gate 'success;skipped' 2
+# The results input is required with no default, and the step
+# receives it through the environment: a default would let a
+# caller who wires nothing pass the required check, and a
+# deleted env line fails every gate the same way.
+action="$here/action.yml"
+grep -qx '    required: true' "$action" \
+  || fail "results input is not required"
+if grep -q '^    default:' "$action"; then
+  fail "results input has a default"
+fi
+# shellcheck disable=SC2016
+for line in \
+    '      shell: bash' \
+    '        INPUT_RESULTS: ${{ inputs.results }}' \
+    '        ACTION_PATH: ${{ github.action_path }}' \
+    '        bash "$action_path/gate.sh"'; do
+  grep -qxF "$line" "$action" || fail "action does not wire: $line"
+done
+
 echo "gate tests passed"

@@ -73,10 +73,12 @@ typos
 
 CI runs the same checks, the pin-pair guards (attest-build-provenance,
 typos, dependency-review, and the actionlint version/digest pair
-repeated in `lint`), the setup-rust pin guard (one value and
-existence per repeated toolchain, cache, installer, and
-prebuilt-tool pin, script pins against action pins, and the
-lld apt exemption shape), the release suites on macOS bash 3.2, plus
+repeated in `lint`, every occurrence counted so an incomplete
+copy fails), the setup-rust pin guard (one value, existence,
+and complete form per repeated toolchain, cache, installer,
+and prebuilt-tool pin, script pins against action pins, and
+the lld apt exemption shape), the release suites on macOS
+bash 3.2, plus
 fixture runs of the local
 `lockfile-crates`, `narration-check`, `read-rust-version`,
 `codeql`, `dependency-review`, `debug-rerun`, `setup-rust`,
@@ -101,8 +103,8 @@ shared repository has no Cargo project for them to check.
   Dependabot proposes the other updates, grouping the codeql init/analyze pair, the
   attest-build-provenance pin pair, and the typos and dependency-review pins repeated in
   `lint` so each pair moves together. A CI guard checks each copy of every repeated
-  pin complete, the hand-moved actionlint pair included, and holds the copies to
-  one value.
+  pin complete, the hand-moved actionlint pair included, counts every occurrence
+  so an incomplete copy fails, and holds the copies to one value.
 - Fail closed: an empty or unresolvable `lockfile-crates` `base`,
   an empty `output` or one naming the Cargo.lock, no Cargo.lock at the base or `HEAD` exit non-zero.
   An unknown, empty, or repeated `freshness` check, `deny-args` outside the cargo-deny check

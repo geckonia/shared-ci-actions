@@ -291,6 +291,14 @@ pin_case "apt install outside lld exemption" \
   bash -c "echo '        sudo apt-get install -y -qq gcc' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "lld line vanished" \
   sed -i '/apt-get install/d' "$tmp/pins-case/rust-checks/action.yml"
+pin_case "incomplete typos copy" \
+  bash -c "echo '      uses: crate-ci/typos@v1' >>'$tmp/pins-case/rust-checks/action.yml'"
+pin_case "incomplete tool copy" \
+  bash -c "echo '        tool: sccache@latest' >>'$tmp/pins-case/rust-checks/action.yml'"
+pin_case "incomplete actionlint version copy" \
+  bash -c "echo 'ACTIONLINT_VERSION: latest' >>'$tmp/pins-case/rust-checks/action.yml'"
+pin_case "incomplete codeql copy" \
+  bash -c "echo '      uses: github/codeql-action/init@v3' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "codeql pair split" \
   sed -i "s|codeql-action/analyze@$sha|codeql-action/analyze@$(printf '%040d' 1)|" \
     "$tmp/pins-case/setup-rust/action.yml"

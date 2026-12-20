@@ -79,4 +79,23 @@ for bad in "INPUT_SCAN=" "INPUT_SCAN=bogus" "INPUT_SELF_TEST=" \
     fail "accepted: $bad"
   fi
 done
+# The standalone step receives every input through the
+# environment: a deleted env line silently takes the script
+# default, so a caller scan or path scope stops applying.
+action="$here/action.yml"
+# shellcheck disable=SC2016
+for line in \
+    '      shell: bash' \
+    '      working-directory: ${{ inputs.working-directory }}' \
+    '        INPUT_BASE: ${{ inputs.base }}' \
+    '        INPUT_SCAN: ${{ inputs.scan }}' \
+    '        INPUT_PATHS: ${{ inputs.paths }}' \
+    '        INPUT_ALLOWLIST_FILE: ${{ inputs.allowlist-file }}' \
+    '        INPUT_SELF_TEST: ${{ inputs.self-test }}' \
+    '        EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}' \
+    '        ACTION_PATH: ${{ github.action_path }}' \
+    '        bash "$action_path/narration.sh"'; do
+  grep -qxF "$line" "$action" || fail "action does not wire: $line"
+done
+
 echo "narration tests passed"

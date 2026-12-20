@@ -267,4 +267,21 @@ for var in CACHE_SCOPE CACHE_MODE CACHE_WRITE CACHE_RESTORE \
   fi
 done
 
+# The outputs name the build step values, and the buildx
+# setup step is present with a complete pin: without it the
+# build can pass on the runner buildx while the layer cache
+# silently does not restore or export.
+# shellcheck disable=SC2016
+for line in \
+    '    value: ${{ steps.build.outputs.digest }}' \
+    '    value: ${{ steps.build.outputs.imageid }}'; do
+  grep -qxF "$line" "$action" || fail "action does not wire: $line"
+done
+buildx_block=$(step_lines '    - name: Set up buildx')
+[ -n "$buildx_block" ] || fail "missing Set up buildx step"
+grep -qE '^      uses: docker/setup-buildx-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' \
+  <<< "$buildx_block" || fail "setup-buildx pin is not complete"
+grep -qE '^      uses: docker/build-push-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' \
+  <<< "$build_block" || fail "build-push pin is not complete"
+
 echo "docker-build tests passed"
