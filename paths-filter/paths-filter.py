@@ -14,6 +14,7 @@ rename or copy is one entry classifying by both paths).
 """
 
 import fnmatch
+import functools
 import os
 import subprocess
 import sys
@@ -43,10 +44,13 @@ def matches(path: str, pattern: str) -> bool:
     # never a segment that merely contains the name.
     if "/" not in pattern:
         return fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern)
-    return _match_segments(path.split("/"), pattern.split("/"))
+    return _match_segments(tuple(path.split("/")),
+                           tuple(pattern.split("/")))
 
 
-def _match_segments(path: list[str], pattern: list[str]) -> bool:
+@functools.lru_cache(maxsize=None)
+def _match_segments(path: tuple[str, ...],
+                    pattern: tuple[str, ...]) -> bool:
     if not pattern:
         return not path
     head, rest = pattern[0], pattern[1:]

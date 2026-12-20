@@ -67,10 +67,15 @@ action="$here/action.yml"
 # gates passes with one step gated on another check, so
 # assert every step's exact condition and error handling.
 step_lines() {
+  # The block starts at the step name line: a condition or
+  # continue-on-error between name and id is still the step's.
   awk -v marker="$1" '
-    $0 == marker { in_step = 1 }
-    in_step && /^    - name:/ && $0 != marker && seen { exit }
-    in_step { print; seen = 1 }
+    /^    - name:/ {
+      if (found) { printf "%s", block; exit }
+      block = ""; found = 0
+    }
+    { block = block $0 "\n"; if ($0 == marker) found = 1 }
+    END { if (found) printf "%s", block }
   ' "$action"
 }
 assert_step() {
