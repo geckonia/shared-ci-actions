@@ -3,8 +3,9 @@
 # shared-ci-actions pins (setup-rust, mutants, and the report
 # job's checkout ref) take the release SHA, while the report
 # job's checkout action pin is actions/checkout's own.
-# The scheduled run names its budget: 480 runner-minutes a
-# week, 8 shards at a 60-minute job timeout, each shard
+# The scheduled run names its budget: 490 runner-minutes a
+# week -- 8 shards at a 60-minute job timeout (480) plus the
+# report job at up to 10 -- each shard
 # capped at 12 mutants and a 45-minute wall clock. At the
 # measured 80-150 seconds a mutant on a large suite, 12
 # mutants plus the unmutated baseline finish inside the
@@ -16,7 +17,9 @@
 # weekly budget here, and drop the frequency to match --
 # a whole-workspace run over thousands of mutants is a
 # monthly spend at most, never a weekly default. There is
-# no uncapped setting; an empty cap fails validation.
+# no uncapped setting; an empty cap fails validation. A
+# manual workflow_dispatch run spends outside the weekly
+# figure at the same caps.
 #
 # setup-rust and mutants ship in the same v3.0.0 release
 # (setup-rust is #13); copy this template from that
@@ -33,7 +36,8 @@
 # report job runs on scheduled runs only, with issues: write,
 # and maintains one tracking issue titled "mutants: scheduled
 # run failing" (label mutants): a failing run opens or
-# updates it with the run link, job result and summed counts,
+# updates it with the run link, job result, summed counts
+# and per-shard results (a cap refusal names budget-exceeded),
 # and a successful run comments the recovery and closes it.
 # Missing or malformed counts report as failing. Pull request
 # and manual runs update no issue. The report job checks out
@@ -106,9 +110,10 @@ jobs:
           MISSED: ${{ steps.mutants.outputs.missed }}
           TIMEOUT: ${{ steps.mutants.outputs.timeout }}
           UNVIABLE: ${{ steps.mutants.outputs.unviable }}
+          RESULT: ${{ steps.mutants.outputs.result }}
         run: |
-          printf 'caught=%s\nmissed=%s\ntimeout=%s\nunviable=%s\n' \
-            "$CAUGHT" "$MISSED" "$TIMEOUT" "$UNVIABLE" \
+          printf 'caught=%s\nmissed=%s\ntimeout=%s\nunviable=%s\nresult=%s\n' \
+            "$CAUGHT" "$MISSED" "$TIMEOUT" "$UNVIABLE" "$RESULT" \
             >"mutants-counts-$SHARD.txt"
       - name: Upload shard counts
         if: always()

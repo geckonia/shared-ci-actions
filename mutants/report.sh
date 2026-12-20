@@ -62,6 +62,8 @@ caught=0
 missed=0
 timeout=0
 unviable=0
+shard_results=''
+failing_result=0
 if [ ! -d "$counts_dir" ]; then
   counts_ok=0
   counts_reason='the count directory is missing'
@@ -102,7 +104,7 @@ else
       seen=' '
       while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
-          caught=*|missed=*|timeout=*|unviable=*) ;;
+          caught=*|missed=*|timeout=*|unviable=*|result=*) ;;
           *) counts_ok=0; break ;;
         esac
         key=${line%%=*}
@@ -111,6 +113,22 @@ else
           *" $key "*) counts_ok=0; break ;;
         esac
         seen="$seen$key "
+        if [ "$key" = result ]; then
+          # The per-shard result names a cap refusal in the
+          # issue; its counts are zero. The line is optional:
+          # without it the counts alone decide.
+          case "$value" in
+            caught|survivors|timeouts|survivors-and-timeouts|\
+            baseline-failed|tool-failed|no-scope|budget-exceeded) ;;
+            *) counts_ok=0; break ;;
+          esac
+          shard_results="$shard_results $value"
+          case "$value" in
+            caught|no-scope) ;;
+            *) failing_result=1 ;;
+          esac
+          continue
+        fi
         case "$value" in
           0|[1-9]|[1-9][0-9]*) ;;
           *) counts_ok=0; break ;;
@@ -144,7 +162,8 @@ fi
 
 failing=0
 if [ "$result" != success ] || [ "$counts_ok" -eq 0 ] \
-    || [ "$missed" -gt 0 ] || [ "$timeout" -gt 0 ]; then
+    || [ "$missed" -gt 0 ] || [ "$timeout" -gt 0 ] \
+    || [ "$failing_result" -eq 1 ]; then
   failing=1
 fi
 
@@ -158,8 +177,24 @@ if [ "$failing" -eq 1 ]; then
 else
   headline='Scheduled mutants run recovered.'
 fi
+results_line=''
+if [ "$counts_ok" -eq 1 ] && [ -n "$shard_results" ]; then
+  for name in caught survivors timeouts survivors-and-timeouts \
+      baseline-failed tool-failed no-scope budget-exceeded; do
+    n=0
+    for value in $shard_results; do
+      if [ "$value" = "$name" ]; then n=$((n + 1)); fi
+    done
+    if [ "$n" -gt 0 ]; then
+      results_line="${results_line:+$results_line, }$name x$n"
+    fi
+  done
+fi
 body=$(printf '%s\n\n- Run: %s (attempt %s)\n- Job result: %s\n- Counts: %s\n' \
   "$headline" "$run_url" "$attempt" "$result" "$counts_line")
+if [ -n "$results_line" ]; then
+  body=$(printf '%s\n- Shard results: %s\n' "$body" "$results_line")
+fi
 
 # --force makes label creation idempotent; the report owns the
 # label name, colour and description.

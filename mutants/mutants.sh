@@ -359,8 +359,25 @@ max_mutants=${MUTANTS_MAX_MUTANTS-12}
 budget_minutes=${MUTANTS_BUDGET_MINUTES-45}
 [[ $budget_minutes =~ ^[1-9][0-9]*$ ]] || fail "budget-minutes '$budget_minutes' is not a positive number"
 [ "${#budget_minutes}" -le 9 ] || fail "budget-minutes '$budget_minutes' is too large"
-command -v timeout > /dev/null \
-  || fail "budget-minutes needs GNU timeout (coreutils); the shard did not run"
+# The wall-clock budget wraps the run in GNU timeout: --signal
+# and --kill-after are GNU flags, so presence is not enough --
+# a non-GNU timeout passes a presence check and fails the run
+# as a cargo-mutants failure. timeout or gtimeout (the macOS
+# coreutils name) qualifies only when --version names GNU
+# coreutils. Resolved once the scope is known to run, below:
+# a no-scope shard needs no timeout at all.
+timeout_bin=
+require_gnu_timeout() {
+  local candidate version
+  for candidate in timeout gtimeout; do
+    command -v "$candidate" > /dev/null 2>&1 || continue
+    version=$("$candidate" --version 2>/dev/null) || continue
+    case "$version" in
+      *"(GNU coreutils)"*) timeout_bin=$candidate; return 0 ;;
+    esac
+  done
+  fail "budget-minutes needs GNU timeout (coreutils timeout or gtimeout); the shard did not run"
+}
 # Default only when unset: an empty cache boolean is invalid,
 # not true, matching the action cache step's exact true check.
 cache=${MUTANTS_CACHE-true}
@@ -603,9 +620,12 @@ if [ "${MUTANTS_VALIDATE_ONLY:-}" = 1 ]; then
   # The action reads this to skip install and cache on an empty
   # diff. A shard-cap failure above already emitted its result
   # outputs in this step, so the shard step does not rerun it.
+  # GNU timeout is required only for a run scope, here, before
+  # install and cache spend; a no-scope diff needs none.
   if [ -n "$diff_base" ] && [ "${#scope_files[@]}" -eq 0 ]; then
     emit_outputs "scope=no-scope"
   else
+    require_gnu_timeout
     emit_outputs "scope=run"
   fi
   [ "$output_failed" -eq 0 ] || exit 1
@@ -630,6 +650,7 @@ if [ -n "$diff_base" ] && [ "${#scope_files[@]}" -eq 0 ]; then
   [ "$output_failed" -eq 0 ] || exit 1
   exit "$no_scope_rc"
 fi
+require_gnu_timeout
 
 # The action installs the pinned prebuilt binary. Run it by
 # installed path with its mutants subcommand argument, never
@@ -741,7 +762,7 @@ elapsed=0
 # tells timeout's own kill (124, or 137 after the grace) from
 # a natural exit with the same code inside the budget.
 start_epoch=$(date +%s)
-timeout --signal=TERM --kill-after=10s "${budget_minutes}m" \
+"$timeout_bin" --signal=TERM --kill-after=10s "${budget_minutes}m" \
   "$mutants_bin" mutants ${run_args[@]+"${run_args[@]}"} --output . \
   --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"} || rc=$?
 elapsed=$(( $(date +%s) - start_epoch ))

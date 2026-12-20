@@ -815,8 +815,10 @@ caps bound the spend: `max-shards` (default 16) caps the
 shard count, `max-mutants` (default 12) caps the mutants
 in this shard from the shard list count, and
 `budget-minutes` (default 45) caps the shard wall clock
-(GNU timeout, TERM at the budget and KILL after a grace;
-the caller job timeout bounds the rest). The defaults size
+(GNU timeout -- coreutils `timeout` or `gtimeout`, verified
+in validate for a run scope, TERM at the budget and KILL
+after a grace; the caller job timeout bounds the rest; a
+no-scope diff needs no timeout). The defaults size
 a shard to finish: at the measured 80-150 seconds a mutant
 on a large suite, 12 mutants plus the unmutated baseline
 complete inside 45 minutes. A run over a cap fails with
@@ -826,9 +828,11 @@ validation -- there is no uncapped setting, so a larger
 run raises the caps explicitly and names its budget. The
 calling workflow keeps schedule, matrix and timeout;
 `templates/mutants.yml` is the scheduled shape: 8 shards
-at a 60-minute job timeout, a named 480 runner-minutes a
-week, scope sized to the budget, and 7-day artifact
-retention for the counts and the per-mutant logs. It pairs mutants with
+at a 60-minute job timeout plus a report job at up to 10
+minutes, a named 490 runner-minutes a week (manual runs
+spend outside that figure), scope sized to the budget,
+and 7-day artifact retention for the counts and the
+per-mutant logs. It pairs mutants with
 `setup-rust` from the same v3.0.0 release (#13): setup-rust
 owns the cargo cache, so the template sets `cache: "false"`.
 Cache saves happen on main only, in setup-rust by its
@@ -863,9 +867,12 @@ artifact on every run. On a scheduled run its report job sums
 the counts and maintains one tracking issue titled
 `mutants: scheduled run failing` with the `mutants` label: a
 failing run (a job result other than success, missed or
-timeout counts above zero, or count files missing or
+timeout counts above zero, a shard result other than
+`caught` or `no-scope`, or count files missing or
 malformed) opens the issue or comments the run link, job
-result and counts on it, and a successful run comments the
+result, counts and per-shard results on it -- a cap
+refusal names `budget-exceeded` there beside its zero
+counts -- and a successful run comments the
 recovery and closes it. Pull request and manual runs update
 no issue. The report job is the only job with `issues: write`;
 it checks out shared-ci-actions at the same release pin to run
@@ -1371,8 +1378,13 @@ and fails on bash 3.2 instead of matching a narrower file set. The other
 exceptions are stated per action: `actionlint` needs a Linux
 x86_64 runner, and `freshness` and `assets-drift` need the
 caller's Rust toolchain. `codeql` with `language: swift` needs
-a macOS runner, as CodeQL does. `release-publish`, `check-version`, and the mutants
-report script need `gh` and `jq` on the runner;
+a macOS runner, as CodeQL does. `mutants` needs GNU timeout
+(coreutils `timeout`, or `gtimeout` as Homebrew coreutils
+names it on macOS) for a run scope; stock macOS and Windows
+runners have neither, so a run scope fails validation naming
+it there, while a no-scope diff still succeeds.
+`release-publish`, `check-version`, and the mutants report
+script need `gh` and `jq` on the runner;
 `sign-artifacts` and `release-publish` need `gpg`.
 `release-publish` needs a `gh` with `attestation verify
 --bundle`/`--source-ref`/`--source-digest` and release asset

@@ -55,10 +55,12 @@ inputs:
     description: >-
       Shard-count cap. A shards value over the cap fails
       before the run with result budget-exceeded. The
-      default bounds a scheduled run to the template's
-      weekly runner-minute budget; raise it explicitly,
-      with the budget renamed, for a larger run. Empty
-      fails validation: there is no uncapped setting.
+      default caps the matrix a caller can name; the
+      weekly spend bound comes from the template's
+      8-shard matrix and job timeouts, not this cap
+      alone. Raise it explicitly, with the budget
+      renamed, for a larger run. Empty fails validation:
+      there is no uncapped setting.
     required: false
     default: "16"
   max-mutants:
@@ -74,7 +76,9 @@ inputs:
   budget-minutes:
     description: >-
       Wall-clock budget for the shard run in minutes, needs
-      GNU timeout (coreutils). A run over budget stops with
+      GNU timeout (coreutils timeout or gtimeout, verified
+      in validate for a run scope; a no-scope diff needs
+      none). A run over budget stops with
       result budget-exceeded. The job timeout stays with
       the caller, above this budget. Empty fails
       validation.

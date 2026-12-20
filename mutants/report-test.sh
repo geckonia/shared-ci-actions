@@ -39,6 +39,9 @@ reset_case() {
 counts() {
   printf 'caught=%s\nmissed=%s\ntimeout=%s\nunviable=%s\n' \
     "$2" "$3" "$4" "$5" >"$tmp/counts/mutants-counts-$1.txt"
+  if [ -n "${6:-}" ]; then
+    printf 'result=%s\n' "$6" >>"$tmp/counts/mutants-counts-$1.txt"
+  fi
 }
 expect_rc() {
   local want=$1 rc
@@ -123,6 +126,22 @@ expect_rc 0
 grep_q 'gh issue close 7' "$tmp/gh.log"
 grep_q 'gh issue close 9' "$tmp/gh.log"
 
+# A cap-refused shard names budget-exceeded in the issue
+# beside its zero counts, and a failing shard result outranks
+# a successful job result.
+reset_case; counts 0 0 0 0 0 budget-exceeded
+counts 1 3 0 0 1 caught; EXPECTED=2
+expect_rc 1
+grep_q '- Counts: caught 3, missed 0, timeout 0, unviable 1' "$tmp/gh.log"
+grep_q '- Shard results: caught x1, budget-exceeded x1' "$tmp/gh.log"
+grep -q '^- Shard results: caught x1, budget-exceeded x1$' "$tmp/gh.log" \
+  || fail "shard results not on its own body line"
+reset_case; counts 0 0 0 0 0 budget-exceeded; RESULT=success
+expect_rc 1
+grep_q 'gh issue create' "$tmp/gh.log"
+grep_q '- Shard results: budget-exceeded x1' "$tmp/gh.log"
+grep_absent 'recovered' "$tmp/gh.log"
+
 # Manual and pull request runs update no issue and call no gh.
 for event in workflow_dispatch pull_request push; do
   reset_case; counts 0 3 1 0 2; EVENT=$event
@@ -195,6 +214,25 @@ timeout=0
 unviable=1234567890
 '
 malformed 'not counts
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=2
+result=bogus
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=2
+result=
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=2
+result=caught
+result=caught
 '
 
 # A symlinked or misnamed count file is unavailable counts.
