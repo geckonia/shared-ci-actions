@@ -53,8 +53,10 @@
 # takes a free night or shares one only with the combined
 # max-parallel still at most 2. The scope is a rotating
 # slice of the named files at the 96-mutant weekly budget,
-# not the whole workspace: name the files under mutation
-# testing and rotate the list as slices go green, and use
+# not the whole workspace: name a pool of files well over
+# the budget so every window fills it (an undersized pool
+# spends the run on per-shard baselines; the summary names
+# the shortfall), rotate the pool as slices go green, and use
 # the diff-scoped pull-request variant below for the
 # change in hand. The pull-request variant never rotates:
 # its changed files run whole or the cap refuses them. An exhaustive
@@ -150,9 +152,10 @@ jobs:
           rotate-slice: "true"
           rotation: ${{ github.run_number }}
           cache: "false"
-          # Scope files, one per line; a scope over the
-          # 8 x 12 budget rotates a window each run. Empty
-          # mutates the whole workspace the same way.
+          # Scope pool, one file per line, sized well over
+          # the 8 x 12 budget so each run's rotating window
+          # fills it. Empty mutates the whole workspace the
+          # same way.
           # files: |
           #   src/lib.rs
       - name: Write shard counts

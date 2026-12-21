@@ -709,6 +709,13 @@ reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=97 \
   ROTATE=true ROTATION=1 CAUGHT=10 UNVIABLE=0 expect_rc 0
 grep -qx 'mutants --no-shuffle --output . --shard 8/9 --file=src/lib.rs' \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "97th mutant next rotation"; }
+# Undersized scope names the waste instead of hiding it:
+# the baseline dominates and the budget goes unspent.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=51 \
+  ROTATE=true ROTATION=0 CAUGHT=7 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 0/8 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "underfilled shard"; }
+grep_q 'slice underfilled: 51 scope mutants against a budget of 96' "$tmp/summary.md"
 # Without rotation the oversized scope still fails the cap.
 reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=116 expect_rc 1
 grep_q 'result=budget-exceeded' "$tmp/output.txt"

@@ -855,7 +855,10 @@ shards x `max-mutants` budget instead runs a rotating
 window: the scope splits into virtual shards of at most
 `max-mutants`, each run takes the next window of them, and
 an oversized scope file is covered over successive runs
-rather than failing the cap every week. The cap still
+rather than failing the cap every week. Name a pool well
+over the budget so every window fills it; an undersized
+scope is named in the summary, because the per-shard
+baseline build otherwise dominates the spend. The cap still
 refuses a listed share over `max-mutants`. Rotation does
 not combine with `diff-base`: a diff scope runs whole or
 the cap refuses it. The

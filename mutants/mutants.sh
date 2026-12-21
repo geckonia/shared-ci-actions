@@ -757,6 +757,13 @@ if [ "$list_failed" -eq 0 ] && [ "$rotate_slice" = true ] \
     * (MUTANTS_SHARDS % effective_shards) % effective_shards ))
   effective_shard=$(( (window_start + MUTANTS_SHARD) % effective_shards ))
   { echo "slice rotation $rotation: virtual shard $effective_shard/$effective_shards of $total scope mutants (budget $((MUTANTS_SHARDS * max_mutants)) a run)"; echo; } | summary
+elif [ "$list_failed" -eq 0 ] && [ "$rotate_slice" = true ] \
+    && [ "$total" -gt 0 ] \
+    && [ "$total" -lt $((MUTANTS_SHARDS * max_mutants)) ]; then
+  # Undersized is the other sizing failure: the per-shard
+  # baseline build dominates and the budget goes unspent.
+  # Naming a larger file pool fills every window instead.
+  { echo "slice underfilled: $total scope mutants against a budget of $((MUTANTS_SHARDS * max_mutants)) a run; name more files in the pool to fill it"; echo; } | summary
 fi
 # The cap is per shard, so the shard share is listed exactly:
 # --list with --shard names only this shard's mutants.
