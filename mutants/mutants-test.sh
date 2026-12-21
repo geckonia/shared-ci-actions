@@ -1333,5 +1333,28 @@ grep_q 'args must not name --copy_git; use the copy-vcs input' "$tmp/log"
 # shellcheck disable=SC2016 # literal action expression
 [ "$(grep -cF 'MUTANTS_COPY_VCS: ${{ inputs.copy-vcs }}' "$here/action.yml")" -eq 2 ] \
   || fail "action does not pass copy-vcs to both steps"
+# The default is true at both layers: the action input and
+# the script's unset-env default. Flipping either silently
+# reintroduces the baseline failure, so both are pinned.
+sed -n '/^  copy-vcs:/,/^  working-directory:/p' "$here/action.yml" \
+  >"$tmp/copy-vcs-input.txt"
+grep -qx '    default: "true"' "$tmp/copy-vcs-input.txt" \
+  || fail "copy-vcs action default is not true"
+reset_case
+set +e
+(cd "$tmp" && env -i PATH="$tmp/bin:$PATH" HOME="$tmp" \
+  CARGO_LOG="$tmp/cargo.log" CARGO_HOME="$tmp/cargo-home" \
+  GITHUB_STEP_SUMMARY="$tmp/summary.md" \
+  GITHUB_OUTPUT="$tmp/output.txt" MUTANTS_VERSION=25.3.1 \
+  MUTANTS_SHARD=1 MUTANTS_SHARDS=16 MUTANTS_FILES=src/lib.rs \
+  MUTANTS_ARGS=--no-shuffle WORKING_DIRECTORY=. \
+  LIST_SHARD_COUNT=3 \
+  bash "$here/mutants.sh") \
+  >"$tmp/log" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 0 ] || { cat "$tmp/log"; fail "unset copy-vcs exit $rc, want 0"; }
+grep -qx 'mutants --no-shuffle --copy-vcs=true --output . --shard 1/16 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "unset copy-vcs does not default true"; }
 
 echo "mutants tests passed"
