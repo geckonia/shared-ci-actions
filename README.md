@@ -848,13 +848,32 @@ complete inside 45 minutes. A run over a cap fails with
 result `budget-exceeded` and that named, before or instead
 of spending without signal, and an empty cap fails
 validation -- there is no uncapped setting, so a larger
-run raises the caps explicitly and names its budget. The
+run raises the caps explicitly and names its budget. With
+`rotate-slice: "true"` and a `rotation` index (the template
+passes the workflow run number), a scope over the
+shards x `max-mutants` budget instead runs a rotating
+window: the scope splits into virtual shards of at most
+`max-mutants`, each run takes the next window of them, and
+an oversized scope file is covered over successive runs
+rather than failing the cap every week. The index stays
+consecutive across rotating runs: every run of the template
+workflow rotates, and a non-rotating trigger in the same
+workflow consumes run numbers and repeats windows, so it
+belongs in a separate workflow. The `rotation` and `window`
+outputs name the applied slice and stay empty when the
+whole scope ran. Name a pool well
+over the budget so every window fills it; an undersized
+scope is named in the summary, because the per-shard
+baseline build otherwise dominates the spend. The cap still
+refuses a listed share over `max-mutants`. Rotation does
+not combine with `diff-base` or an `--in-diff`/`-D` args
+token: a diff scope runs whole or the cap refuses it. The
 calling workflow keeps schedule, matrix and timeout;
 `templates/mutants.yml` is the scheduled shape: 8 shards
 at `max-parallel: 2` and a 60-minute job timeout plus a
 report job at up to 10 minutes, a named 490
 runner-minutes a week (manual runs spend outside that
-figure), scope sized to the budget, and 7-day artifact
+figure), a rotating slice at the budget, and 7-day artifact
 retention for the counts and the per-mutant logs. The
 parallel cap is separate from the spend cap: the
 organisation has 20 hosted runners in total, so an
@@ -871,7 +890,8 @@ share one concurrency group on main with `queue: max`, so
 a dispatch queues behind a pending weekly run instead of
 replacing it; `cancel-in-progress: false` alone protects
 only the running run. The scheduled scope is
-a rotating slice of at most 8 x 12 mutants, rotated as
+a rotating slice of at most 8 x 12 mutants a run, the
+window advancing each run and the files list rotated as
 slices go green; an exhaustive whole-workspace run over
 thousands of mutants does not fit hosted runners at this
 concurrency and belongs on local or self-hosted capacity,
@@ -885,11 +905,16 @@ owns the cargo cache, so the template sets `cache: "false"`.
 Cache saves happen on main only, in setup-rust by its
 cache-save-if-main default and in the mutants cache alike;
 other branch refs restore only and tag refs neither
-restore nor save. For a pull
-request run, check out with `fetch-depth: 0` and pass
+restore nor save. A pull request run is a separate workflow
+file, never a trigger on the scheduled one: its runs would
+consume the scheduled workflow's run numbers without
+rotating and repeat windows. It checks out with
+`fetch-depth: 0`, passes
 `diff-base: ${{ github.event.pull_request.base.sha }}` so the
 base commit is present and the scope is the changed Rust
-files. The step summary opens with the
+files, and leaves rotation off with no rotation index:
+rotation refuses a diff scope, and a rotation index with
+rotation off refuses too. The step summary opens with the
 per-file `--list` counts (the total for a whole-workspace run)
 and closes with the verdict: counts, and the missed, timeout
 and unviable lists. The exit code keeps cargo-mutants'
@@ -899,7 +924,10 @@ failed — and the `result` output (`caught`, `survivors`,
 `timeouts`, `survivors-and-timeouts`, `baseline-failed`,
 `tool-failed`, `no-scope`, `budget-exceeded`) plus `exit-code`, `caught`, `missed`, `timeout`
 and `unviable` read the outcome counts, so a timeout never
-hides a survivor behind it. On a completed run the outcome
+hides a survivor behind it. The `rotation` and `window`
+outputs name the applied slice window and stay empty when
+the whole scope ran, so whole-scope counts are never read
+as a slice. On a completed run the outcome
 counts must add up to the shard list count; zero, short, or
 over counts are `tool-failed`, never `caught`. `args` must not name the shard,
 scope, output or directory (`--shard`, `--file`/`-f`,
@@ -912,24 +940,34 @@ cargo-mutants flag table; the inputs own the first set, and
 version and table bump together.
 
 The template uploads each shard's outcome counts as an
-artifact on every run. On a scheduled run its report job sums
-the counts and maintains one tracking issue titled
-`mutants: scheduled run failing` with the `mutants` label: a
-failing run (a job result other than success, missed or
-timeout counts above zero, a shard result other than
-`caught` or `no-scope`, or count files missing or
-malformed) opens the issue or comments the run link, job
-result, counts and per-shard results on it -- a cap
-refusal names `budget-exceeded` there beside its zero
-counts -- and a successful run comments the
-recovery and closes it. Pull request and manual runs update
-no issue. The report job is the only job with `issues: write`;
-it checks out shared-ci-actions at the same release pin to run
-`mutants/report.sh`. The shard count is coupled in three
-places that must agree: the matrix list, the mutants `shards`
-input, and the report job's `MUTANTS_REPORT_EXPECTED_SHARDS`,
-so resize all three together. One mutants workflow
-per repository keeps the single tracking issue.
+artifact on every run, carrying the applied `rotation` and
+`window` lines only when a slice window was selected. On a
+scheduled run its report job sums the counts and maintains
+one tracking issue titled `mutants: scheduled run failing`
+with the `mutants` label: a failing run (a job result other
+than success, missed or timeout counts above zero, a shard
+result other than `caught` or `no-scope`, or count files
+missing or malformed) opens the issue or updates it with
+the run link, job result, counts and per-shard results --
+a cap refusal names `budget-exceeded` there beside its zero
+counts. The issue body carries the latest report and the
+unresolved virtual shards: a failing virtual shard stays
+unresolved until that shard runs clean, so a clean window
+never closes the issue for a survivor in another window.
+Clean coverage accumulates beside the unresolved set, and
+a whole-scope clean run or a full clean tile of one
+slicing clears every entry and closes it, including
+entries an earlier slicing stranded. A failing whole-scope
+run and counts whose window cannot be identified stay
+unresolved until then or a manual close. Pull request and manual runs
+update no issue. The report job is the only job with
+`issues: write`; it checks out shared-ci-actions at the
+same release pin to run `mutants/report.sh`. The shard
+count is coupled in three places that must agree: the
+matrix list, the mutants `shards` input, and the report
+job's `MUTANTS_REPORT_EXPECTED_SHARDS`, so resize all three
+together. One scheduled mutants workflow per repository
+keeps the single tracking issue.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/mutants@<full-commit-sha> # v3.0.0
@@ -1369,6 +1407,7 @@ saves it; the MSRV leg restores and never saves.
 | `mutants` | `diff-base` | empty | Scope to Rust files changed against the base, intersected with `files`. Empty scope is `no-scope` success. |
 | `mutants` | `max-shards` / `max-mutants` / `budget-minutes` | `16` / `12` / `45` | Budget caps; a run over a cap fails as `budget-exceeded`, an empty cap fails validation. |
 | `mutants` | `cache` / `cache-shared-key` / `cache-workspaces` | `true` / `rust` / `. -> target` | Shared cargo cache generation. Cache inputs set with `cache` false fail. |
+| `mutants` | `rotate-slice` / `rotation` | `false` / empty | Rotating window over an oversized scope; rotation required with rotate-slice, refused without it, consecutive across rotating runs, and rotation refuses a diff scope. Applied slice in the `rotation`/`window` outputs, empty on a whole-scope run. |
 | `dependabot-automerge` | `mode` / `token` / `pr-number` / `dependencies-json` / `excluded-dependencies` / `repository` | required / required / required / empty / empty / calling repo | Policy inputs. |
 | `paths-filter` | `base` / `ignore-patterns` / `working-directory` | empty / documentation set / `.` | Diff classification; outputs `docs-only`, `code`, `changed-count`. |
 | `gate` | `results` | required | Needed-job results; `success` and `skipped` pass, `failure` and `cancelled` fail. |

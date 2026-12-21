@@ -25,18 +25,42 @@ for arg in "$@"; do
     case " $* " in
       *" --shard "*)
         if [ "${LIST_SHARD_RC:-0}" -ne 0 ]; then exit "$LIST_SHARD_RC"; fi
+        # With a sized scope the shard list models the pinned
+        # tool's shard share sizes: shares differing by at most
+        # one, earlier shards taking the remainder. Membership
+        # order is the tool's; only the sizes are modelled.
+        if [ -n "${LIST_TOTAL_COUNT:-}" ] \
+            || [ -n "${LIST_LIB_COUNT:-}" ] \
+            || [ -n "${LIST_OTHER_COUNT:-}" ]; then
+          total=${LIST_TOTAL_COUNT:-$(( ${LIST_LIB_COUNT:-0} + ${LIST_OTHER_COUNT:-0} ))}
+          shard_k=; shard_n=; prev=
+          for a in "$@"; do
+            if [ "$prev" = --shard ]; then
+              shard_k=${a%%/*}; shard_n=${a##*/}
+            fi
+            prev=$a
+          done
+          n=$(( total / shard_n ))
+          [ "$shard_k" -lt $(( total % shard_n )) ] && n=$((n + 1))
+        else
+          n=${LIST_SHARD_COUNT:-1}
+        fi
         i=0
-        while [ "$i" -lt "${LIST_SHARD_COUNT:-1}" ]; do
+        while [ "$i" -lt "$n" ]; do
           echo "shard mutant $i"; i=$((i + 1))
         done
         exit 0
         ;;
     esac
     case "$*" in
-      *"--file=src/lib.rs"*) printf 'm1\nm2\nm3\n' ;;
-      *"--file=src/other.rs"*) printf 'm1\nm2\n' ;;
-      *) printf 'm1\nm2\nm3\nm4\nm5\n' ;;
+      *"--file=src/lib.rs"*) n=${LIST_LIB_COUNT:-3} ;;
+      *"--file=src/other.rs"*) n=${LIST_OTHER_COUNT:-2} ;;
+      *) n=${LIST_TOTAL_COUNT:-5} ;;
     esac
+    i=0
+    while [ "$i" -lt "$n" ]; do
+      echo "m$i"; i=$((i + 1))
+    done
     exit 0
   fi
 done
@@ -72,7 +96,8 @@ run() {
     CARGO_HOME="$tmp/cargo-home" \
     GITHUB_STEP_SUMMARY="${SUMMARY-$tmp/summary.md}" \
     GITHUB_OUTPUT="${OUTPUT-$tmp/output.txt}" \
-    MUTANTS_VERSION=25.3.1 MUTANTS_SHARD="${SHARD-1}" MUTANTS_SHARDS=16 \
+    MUTANTS_VERSION=25.3.1 MUTANTS_SHARD="${SHARD-1}" MUTANTS_SHARDS="${SHARDS-16}" \
+    MUTANTS_ROTATE_SLICE="${ROTATE-false}" MUTANTS_ROTATION="${ROTATION-}" \
     MUTANTS_FILES="${FILES-src/lib.rs}" \
     MUTANTS_ARGS="${ARGS---no-shuffle}" WORKING_DIRECTORY="${WD-.}" \
     MUTANTS_DIFF_BASE="${DIFF_BASE:-}" \
@@ -85,6 +110,9 @@ run() {
     MUTANTS_VALIDATE_ONLY="${VALIDATE_ONLY:-}" \
     TMPDIR="${TMPDIR_OVERRIDE:-/tmp}" \
     LIST_SHARD_COUNT="${LIST_SHARD_COUNT:-3}" \
+    LIST_TOTAL_COUNT="${LIST_TOTAL_COUNT:-}" \
+    LIST_LIB_COUNT="${LIST_LIB_COUNT:-}" \
+    LIST_OTHER_COUNT="${LIST_OTHER_COUNT:-}" \
     LIST_SHARD_RC="${LIST_SHARD_RC:-0}" \
     STUB_TIMEOUT_RC="${STUB_TIMEOUT_RC:-124}" \
     STUB_VERSION="${STUB_VERSION:-25.3.1}" LIST_RC="${LIST_RC:-0}" \
@@ -101,9 +129,9 @@ reset_case() {
   : >"$tmp/cargo.log"; : >"$tmp/summary.md"; : >"$tmp/output.txt"
   rm -rf "$tmp/mutants.out" "$tmp/sub/mutants.out"
   rm -f "$tmp/bin/timeout" "$tmp/bin/gtimeout" "$tmp/bin/gnutimeout" "$tmp/bin/date" "$tmp/bin/python3" "$tmp/bin/stat" "$tmp/bin/mktemp" "$tmp/cargo.log.date-count"
-  unset SUMMARY OUTPUT SHARD FILES ARGS DIFF_BASE MAX_SHARDS MAX_MUTANTS BUDGET STUB_VERSION LIST_RC MUTANTS_RC \
+  unset SUMMARY OUTPUT SHARD SHARDS ROTATE ROTATION FILES ARGS DIFF_BASE MAX_SHARDS MAX_MUTANTS BUDGET STUB_VERSION LIST_RC MUTANTS_RC \
     CAUGHT MISSED TIMEDOUT UNVIABLE MISSED_UNTERMINATED UNREADABLE_CAUGHT UNREADABLE_MISSED CAUGHT_DIR \
-    WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES VALIDATE_ONLY LIST_SHARD_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC TMPDIR_OVERRIDE PATH_OVERRIDE
+    WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES VALIDATE_ONLY LIST_SHARD_COUNT LIST_TOTAL_COUNT LIST_LIB_COUNT LIST_OTHER_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC TMPDIR_OVERRIDE PATH_OVERRIDE
 }
 expect_rc() {
   local want=$1; shift
@@ -637,6 +665,142 @@ reset_case; LIST_SHARD_COUNT=13 expect_rc 1
 grep_q 'result=budget-exceeded' "$tmp/output.txt"
 grep_q 'Shard holds 13 mutants, over the max-mutants cap 12' "$tmp/summary.md"
 grep -q -- '--output' "$tmp/cargo.log" && fail "shard ran over the default mutant cap"
+# Rotating slice: a scope over the shards x cap budget runs a
+# window of virtual shards sized to the cap by construction,
+# and the window advances by the shard count each rotation so
+# successive rotations cover the scope. 116 mutants at 8 shards
+# and cap 12 is 10 virtual shards of 12 or 11; without rotation
+# the same scope is the cap refusal above at shard size 15.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=116 \
+  ROTATE=true ROTATION=0 CAUGHT=12 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --list --shard 0/10 --file=src/lib.rs' "$tmp/cargo.log" \
+  || { cat "$tmp/cargo.log"; fail "rotating slice list shard"; }
+grep -qx 'mutants --no-shuffle --output . --shard 0/10 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "rotating slice run shard"; }
+grep_q 'shard mutants: 12' "$tmp/summary.md"
+grep_q 'slice rotation 0: virtual shard 0/10 of 116 scope mutants' "$tmp/summary.md"
+grep_q 'result=caught' "$tmp/output.txt"
+# The applied rotation and window outputs name the slice
+# every shard of the run covers, in matrix order.
+grep -qx 'rotation=0' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "applied rotation output"; }
+grep -qx 'window=0,1,2,3,4,5,6,7/10' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "applied window output"; }
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=116 \
+  ROTATE=true ROTATION=1 CAUGHT=11 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 8/10 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "rotation 1 window"; }
+grep_q 'shard mutants: 11' "$tmp/summary.md"
+grep -qx 'rotation=1' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "rotation 1 applied output"; }
+grep -qx 'window=8,9,0,1,2,3,4,5/10' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "rotation 1 window output"; }
+reset_case; SHARD=7 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=116 \
+  ROTATE=true ROTATION=2 CAUGHT=12 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 3/10 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "rotation 2 wraps the window"; }
+# Uneven file sizes sum to the same scope total and window.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 \
+  FILES=$'src/lib.rs\nsrc/other.rs' LIST_LIB_COUNT=100 LIST_OTHER_COUNT=16 \
+  ROTATE=true ROTATION=0 CAUGHT=12 UNVIABLE=0 expect_rc 0
+grep_q '| total | 116 |' "$tmp/summary.md"
+grep -qx 'mutants --no-shuffle --output . --shard 0/10 --file=src/lib.rs --file=src/other.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "uneven files window"; }
+# Exactly the budget needs no virtual shards; one mutant over
+# it rotates into a ninth virtual shard the next rotation runs.
+reset_case; SHARD=7 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=96 \
+  ROTATE=true ROTATION=0 CAUGHT=12 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 7/8 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "exact budget shard"; }
+# Exactly the budget runs the whole scope: no window was
+# selected, so the applied outputs stay empty.
+grep -qx 'rotation=' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "exact budget rotation output"; }
+grep -qx 'window=' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "exact budget window output"; }
+reset_case; SHARD=7 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=97 \
+  ROTATE=true ROTATION=0 CAUGHT=10 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 7/9 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "97th mutant virtual shard"; }
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=97 \
+  ROTATE=true ROTATION=1 CAUGHT=10 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 8/9 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "97th mutant next rotation"; }
+# Undersized scope names the waste instead of hiding it:
+# the baseline dominates and the budget goes unspent.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=51 \
+  ROTATE=true ROTATION=0 CAUGHT=7 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 0/8 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "underfilled shard"; }
+grep_q 'slice underfilled: 51 scope mutants against a budget of 96' "$tmp/summary.md"
+grep -qx 'rotation=' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "underfilled rotation output"; }
+grep -qx 'window=' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "underfilled window output"; }
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 FILES='' LIST_TOTAL_COUNT=51 \
+  ROTATE=true ROTATION=0 CAUGHT=7 UNVIABLE=0 expect_rc 0
+grep_q 'slice underfilled: 51 workspace mutants against a budget of 96' "$tmp/summary.md"
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=0 \
+  ROTATE=true ROTATION=0 CAUGHT=0 UNVIABLE=0 expect_rc 0
+grep_q 'slice underfilled: 0 scope mutants against a budget of 96' "$tmp/summary.md"
+# Without rotation the oversized scope still fails the cap.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=116 expect_rc 1
+grep_q 'result=budget-exceeded' "$tmp/output.txt"
+grep_q 'Shard holds 15 mutants, over the max-mutants cap 12' "$tmp/summary.md"
+grep -qx 'rotation=' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "unrotated rotation output"; }
+grep -q -- '--output' "$tmp/cargo.log" && fail "unrotated oversized shard ran"
+# Rotation inputs fail closed: a diff scope never rotates (the
+# changed files run whole or the cap refuses), rotation needs
+# its index, and an index without rotation is refused.
+reset_case; ROTATE=true ROTATION=0 DIFF_BASE=HEAD expect_rc 1
+grep_q 'rotate-slice does not combine with diff-base' "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "diff rotation reached the tool"
+reset_case; ROTATE=true expect_rc 1
+grep_q "rotation '' is not a non-negative number" "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "missing rotation reached the tool"
+reset_case; ROTATE=true ROTATION=-1 expect_rc 1
+reset_case; ROTATION=3 expect_rc 1
+grep_q 'rotation is set but rotate-slice is false' "$tmp/log"
+reset_case; ROTATE=yes ROTATION=0 expect_rc 1
+grep_q 'invalid rotate-slice input: yes' "$tmp/log"
+reset_case; ROTATE='' ROTATION=0 expect_rc 1
+grep_q 'invalid rotate-slice input:' "$tmp/log"
+reset_case; ROTATE=true ROTATION=0000000001 SHARD=0 SHARDS=8 MAX_SHARDS=8 \
+  LIST_LIB_COUNT=116 CAUGHT=11 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 8/10 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "leading-zero rotation"; }
+grep -qx 'rotation=1' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "leading-zero rotation output"; }
+reset_case; ROTATE=true ROTATION=9999999999 expect_rc 1
+grep_q 'is too large' "$tmp/log"
+# A diff scope named in args refuses rotation like diff-base.
+reset_case; ROTATE=true ROTATION=0 ARGS='--no-shuffle --in-diff=change.patch' \
+  LIST_LIB_COUNT=116 expect_rc 1
+grep_q 'rotate-slice does not combine with --in-diff in args' "$tmp/log"
+[ ! -s "$tmp/cargo.log" ] || fail "args diff rotation reached the tool"
+reset_case; ROTATE=true ROTATION=0 ARGS='--no-shuffle --in-diff change.patch' expect_rc 1
+grep_q 'rotate-slice does not combine with --in-diff in args' "$tmp/log"
+reset_case; ROTATE=true ROTATION=0 ARGS='--no-shuffle -Dchange.patch' expect_rc 1
+grep_q 'rotate-slice does not combine with -D in args' "$tmp/log"
+reset_case; ROTATE=true ROTATION=0 ARGS='--no-shuffle -D change.patch' expect_rc 1
+grep_q 'rotate-slice does not combine with -D in args' "$tmp/log"
+# gcd window: 134 mutants is 12 virtual shards against 8
+# matrix shards; rotations 0 and 1 cover all twelve.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=134 \
+  ROTATE=true ROTATION=0 CAUGHT=12 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 0/12 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "gcd window rotation 0"; }
+reset_case; SHARD=3 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=134 \
+  ROTATE=true ROTATION=1 CAUGHT=11 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 11/12 --file=src/lib.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "gcd window rotation 1"; }
+# Whole-workspace scope rotates the same way.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 FILES='' LIST_TOTAL_COUNT=116 \
+  ROTATE=true ROTATION=1 CAUGHT=11 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --no-shuffle --output . --shard 8/10' "$tmp/cargo.log" \
+  || { cat "$tmp/cargo.log"; fail "workspace rotation"; }
+grep_q 'slice rotation 1: virtual shard 8/10 of 116 scope mutants' "$tmp/summary.md"
 # The default budget wraps the run: the stub timeout records
 # its argv and execs the shard command.
 reset_case

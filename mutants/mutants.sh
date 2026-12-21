@@ -19,9 +19,16 @@ emit_outputs() {
     output_failed=1
   fi
 }
+# The applied rotation and window stay empty until a window
+# is actually selected: a whole-scope run reports neither, so
+# its counts are never read as a slice. Every shard computes
+# the same window list from the rotation, in matrix order.
+applied_rotation=''
+applied_window=''
 emit_result() {
   emit_outputs "result=$1" "exit-code=$2" \
-    "caught=$3" "missed=$4" "timeout=$5" "unviable=$6"
+    "caught=$3" "missed=$4" "timeout=$5" "unviable=$6" \
+    "rotation=$applied_rotation" "window=$applied_window"
   result_emitted=1
 }
 # shellcheck disable=SC2329 # invoked by the EXIT trap below
@@ -407,6 +414,31 @@ elif [ "$cache_shared_key" != rust ] \
     || [ "$cache_workspaces" != ". -> target" ]; then
   fail "cache inputs are set but cache is false"
 fi
+# Rotating slice: a scope over the shards x max-mutants budget
+# runs one window of virtual shards sized to the cap, and the
+# window advances each rotation, so an oversized scope file is
+# covered over successive runs instead of failing the cap
+# every week. The caller names the rotation (the template
+# passes the workflow run number, one value for every shard
+# job, from a workflow whose every run rotates so the indices
+# stay consecutive); a diff scope never rotates, because the
+# changed files run whole or the cap refuses them.
+rotate_slice=${MUTANTS_ROTATE_SLICE-false}
+case "$rotate_slice" in
+  true|false) ;;
+  *) fail "invalid rotate-slice input: $rotate_slice" ;;
+esac
+rotation=${MUTANTS_ROTATION-}
+if [ "$rotate_slice" = true ]; then
+  [[ $rotation =~ ^[0-9]+$ ]] \
+    || fail "rotation '$rotation' is not a non-negative number"
+  rotation=$(printf '%s' "$rotation" | sed 's/^0*//'); rotation=${rotation:-0}
+  [ "${#rotation}" -le 9 ] || fail "rotation '$rotation' is too large"
+  [ -z "${MUTANTS_DIFF_BASE:-}" ] \
+    || fail "rotate-slice does not combine with diff-base; the shard did not run"
+elif [ -n "$rotation" ]; then
+  fail "rotation is set but rotate-slice is false"
+fi
 
 # Arguments split on whitespace by design: flags, not paths. The
 # shard, scope, output directory and project directory are this
@@ -431,13 +463,24 @@ for token in ${arg_tokens[@]+"${arg_tokens[@]}"}; do
     --Zmutate-file|--Zmutate-file=*|--completions|--completions=*|\
     --emit-schema|--emit-schema=*|--help|--version|--)
       fail "args must not name $token; use the shard/shards/files/working-directory inputs" ;;
+    --in-diff)
+      # A diff scope in args is still a diff scope: rotation
+      # refuses it like diff-base, so changed files run whole
+      # or the cap refuses them.
+      [ "$rotate_slice" = false ] \
+        || fail "rotate-slice does not combine with --in-diff in args; the shard did not run"
+      list_args+=("$token"); list_next=1 ;;
     --config|--features|--re|--regex|--examine-re|--examine-regex|--exclude|\
-    --exclude-re|--exclude-regex|--in-diff|--package|--skip-calls|\
+    --exclude-re|--exclude-regex|--package|--skip-calls|\
     --skip-calls-defaults|--manifest-path|--profile|--error)
       # Scope-selecting flags: the flag and its value reach --list.
       list_args+=("$token"); list_next=1 ;;
+    --in-diff=*)
+      [ "$rotate_slice" = false ] \
+        || fail "rotate-slice does not combine with --in-diff in args; the shard did not run"
+      list_args+=("$token") ;;
     --config=*|--features=*|--re=*|--regex=*|--examine-re=*|--examine-regex=*|\
-    --exclude=*|--exclude-re=*|--exclude-regex=*|--in-diff=*|\
+    --exclude=*|--exclude-re=*|--exclude-regex=*|\
     --package=*|--skip-calls=*|--skip-calls-defaults=*|\
     --manifest-path=*|--profile=*|--error=*|\
     --no-config|--no-default-features|--all-features|--workspace)
@@ -479,7 +522,16 @@ for token in ${arg_tokens[@]+"${arg_tokens[@]}"}; do
           v) ;;
           f|o|d|h|V)
             fail "args must not name -$char; use the shard/shards/files/working-directory inputs" ;;
-          F|e|E|D|p)
+          D)
+            [ "$rotate_slice" = false ] \
+              || fail "rotate-slice does not combine with -D in args; the shard did not run"
+            if [ -n "$rest" ]; then
+              list_args+=("-$char$rest")
+            else
+              list_args+=("-$char"); list_next=1
+            fi
+            rest= ;;
+          F|e|E|p)
             if [ -n "$rest" ]; then
               list_args+=("-$char$rest")
             else
@@ -714,12 +766,50 @@ else
     list_failed=1
   fi
 fi
+# Slice sizing by construction: with rotation on and a scope
+# over the shards x cap budget, the scope splits into virtual
+# shards of at most the cap (ceil(total / cap) of them, shares
+# differing by at most one) and this job runs the virtual
+# shard its matrix index selects from the rotation's window.
+# The window starts at rotation x shards modulo the virtual
+# count, so successive rotations tile the scope and every
+# virtual shard runs within ceil(virtual / shards) rotations.
+# The cap check below stays the fail-closed guard on the
+# listed share; it is no longer the sizing mechanism.
+effective_shard=$MUTANTS_SHARD
+effective_shards=$MUTANTS_SHARDS
+if [ "$list_failed" -eq 0 ] && [ "$rotate_slice" = true ] \
+    && [ "$total" -gt $((MUTANTS_SHARDS * max_mutants)) ]; then
+  effective_shards=$(( (total + max_mutants - 1) / max_mutants ))
+  window_start=$(( (rotation % effective_shards) \
+    * (MUTANTS_SHARDS % effective_shards) % effective_shards ))
+  effective_shard=$(( (window_start + MUTANTS_SHARD) % effective_shards ))
+  applied_rotation=$rotation
+  applied_window=''
+  window_index=0
+  while [ "$window_index" -lt "$MUTANTS_SHARDS" ]; do
+    applied_window="${applied_window:+$applied_window,}$(( (window_start + window_index) % effective_shards ))"
+    window_index=$((window_index + 1))
+  done
+  applied_window="$applied_window/$effective_shards"
+  { echo "slice rotation $rotation: virtual shard $effective_shard/$effective_shards of $total scope mutants (budget $((MUTANTS_SHARDS * max_mutants)) a run)"; echo; } | summary
+elif [ "$list_failed" -eq 0 ] && [ "$rotate_slice" = true ] \
+    && [ "$total" -lt $((MUTANTS_SHARDS * max_mutants)) ]; then
+  # Undersized is the other sizing failure: the per-shard
+  # baseline build dominates and the budget goes unspent.
+  # Naming a larger file pool fills every window instead.
+  if [ "${#scope_files[@]}" -gt 0 ]; then
+    { echo "slice underfilled: $total scope mutants against a budget of $((MUTANTS_SHARDS * max_mutants)) a run; name more files in the pool to fill it"; echo; } | summary
+  else
+    { echo "slice underfilled: $total workspace mutants against a budget of $((MUTANTS_SHARDS * max_mutants)) a run"; echo; } | summary
+  fi
+fi
 # The cap is per shard, so the shard share is listed exactly:
 # --list with --shard names only this shard's mutants.
 shard_total=0
 if [ "$list_failed" -eq 0 ]; then
   if shard_listing=$("$mutants_bin" mutants --list ${list_args[@]+"${list_args[@]}"} \
-      --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"}); then
+      --shard "$effective_shard/$effective_shards" ${file_args[@]+"${file_args[@]}"}); then
     shard_total=$(printf '%s' "$shard_listing" | awk 'END { print NR }')
     [ -n "$shard_listing" ] || shard_total=0
     { echo "shard mutants: $shard_total"; echo; } | summary
@@ -771,7 +861,7 @@ elapsed=0
 start_epoch=$(date +%s)
 "$timeout_bin" --signal=TERM --kill-after=10s "${budget_minutes}m" \
   "$mutants_bin" mutants ${run_args[@]+"${run_args[@]}"} --output . \
-  --shard "$MUTANTS_SHARD/$MUTANTS_SHARDS" ${file_args[@]+"${file_args[@]}"} || rc=$?
+  --shard "$effective_shard/$effective_shards" ${file_args[@]+"${file_args[@]}"} || rc=$?
 elapsed=$(( $(date +%s) - start_epoch ))
 caught=$(count caught)
 missed=$(count missed)

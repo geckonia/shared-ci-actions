@@ -42,6 +42,12 @@ counts() {
   if [ -n "${6:-}" ]; then
     printf 'result=%s\n' "$6" >>"$tmp/counts/mutants-counts-$1.txt"
   fi
+  if [ -n "${7:-}" ]; then
+    printf 'rotation=%s\n' "$7" >>"$tmp/counts/mutants-counts-$1.txt"
+  fi
+  if [ -n "${8:-}" ]; then
+    printf 'window=%s\n' "$8" >>"$tmp/counts/mutants-counts-$1.txt"
+  fi
 }
 expect_rc() {
   local want=$1 rc
@@ -72,6 +78,7 @@ grep_absent 'gh issue close' "$tmp/gh.log"
 # exact-title issue only, no second issue.
 reset_case; counts 0 3 1 0 2; ISSUES_JSON=$open_issue; ATTEMPT=2
 expect_rc 1
+grep_q 'gh issue edit 7 --repo owner/repo' "$tmp/gh.log"
 grep_q 'gh issue comment 7 --repo owner/repo' "$tmp/gh.log"
 grep_q '(attempt 2)' "$tmp/gh.log"
 grep_absent 'gh issue create' "$tmp/gh.log"
@@ -107,9 +114,47 @@ expect_rc 0
 grep_q 'gh issue comment 7 --repo owner/repo' "$tmp/gh.log"
 grep_q 'Scheduled mutants run recovered.' "$tmp/gh.log"
 grep_q '- Counts: caught 3, missed 0, timeout 0, unviable 2' "$tmp/gh.log"
+grep_q 'gh issue edit 7 --repo owner/repo' "$tmp/gh.log"
 grep_q 'gh issue close 7 --repo owner/repo --reason completed' "$tmp/gh.log"
+grep_q '<!-- mutants-unresolved: none -->' "$tmp/gh.log"
+grep_absent 'Slice rotation' "$tmp/gh.log"
 grep_absent 'gh issue create' "$tmp/gh.log"
 grep_absent 'gh issue close 8' "$tmp/gh.log"
+
+# The rotation line names the window the counts cover, in
+# failing and clean bodies alike. A failing virtual shard
+# opens the issue unresolved; the clean shards of its window
+# do not join it.
+reset_case; counts 0 3 1 0 2 survivors 41 0,1/3
+counts 1 2 0 0 1 caught 41 0,1/3
+EXPECTED=2; expect_rc 1
+grep_q '- Slice rotation: 41 (virtual shards 0,1 of 3; counts cover this window of the scope)' "$tmp/gh.log"
+grep_q '- Unresolved: 0/3' "$tmp/gh.log"
+grep_q '<!-- mutants-unresolved: 0/3; clean: 1/3 -->' "$tmp/gh.log"
+# A clean window that does not retest the unresolved shard
+# comments and stays open, legacy body without a marker
+# included: the survivor may sit in the untested window.
+reset_case; counts 0 3 0 0 2 caught 42 0/2
+RESULT=success; ISSUES_JSON=$open_issue
+expect_rc 0
+grep_q '- Slice rotation: 42 (virtual shards 0 of 2; counts cover this window of the scope)' "$tmp/gh.log"
+grep_q 'Scheduled mutants run window clean, but unresolved shards remain.' "$tmp/gh.log"
+grep_q '<!-- mutants-unresolved: unknown; clean: 0/2 -->' "$tmp/gh.log"
+grep_q 'gh issue edit 7 --repo owner/repo' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+# Shards disagreeing on the rotation, or a malformed value,
+# make the counts unavailable. The trailing-star glob bug
+# class: 41x is not a number in any numeric field.
+reset_case; counts 0 3 0 0 2 caught 41 0,1/3
+counts 1 2 0 0 1 caught 42 0,1/3
+EXPECTED=2; RESULT=success; expect_rc 1
+grep_q 'Counts: unavailable (the shard 1 count file is malformed)' "$tmp/gh.log"
+reset_case; counts 0 3 0 0 2 caught 04x 0/2; RESULT=success; expect_rc 1
+grep_q 'Counts: unavailable' "$tmp/gh.log"
+reset_case; counts 0 3 0 0 2 caught 41x 0/2; RESULT=success; expect_rc 1
+grep_q 'Counts: unavailable' "$tmp/gh.log"
+grep_absent 'recovered' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
 
 # Recovered run with no tracking issue: no write beyond the
 # label ensure and the lookup.
@@ -123,6 +168,8 @@ grep_absent 'gh issue close' "$tmp/gh.log"
 reset_case; counts 0 3 0 0 2; RESULT=success
 ISSUES_JSON='[{"number":9,"title":"mutants: scheduled run failing"},{"number":7,"title":"mutants: scheduled run failing"}]'
 expect_rc 0
+grep_q 'gh issue edit 7' "$tmp/gh.log"
+grep_q 'gh issue edit 9' "$tmp/gh.log"
 grep_q 'gh issue close 7' "$tmp/gh.log"
 grep_q 'gh issue close 9' "$tmp/gh.log"
 
@@ -234,6 +281,82 @@ unviable=2
 result=caught
 result=caught
 '
+malformed 'caught=41x
+missed=0
+timeout=0
+unviable=2
+'
+malformed 'caught=3
+missed=41x
+timeout=0
+unviable=2
+'
+malformed 'caught=3
+missed=0
+timeout=41x
+unviable=2
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=41x
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=2
+rotation=41
+window=0/1
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=2
+rotation=41
+window=2/2
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=2
+rotation=41
+window=01/2
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=2
+rotation=41
+window=0/02
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=2
+rotation=41
+window=0,1/3
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=2
+rotation=41
+window=0
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=2
+rotation=
+window=0/2
+'
+malformed 'caught=3
+missed=0
+timeout=0
+unviable=2
+rotation=41
+window=
+'
 
 # A symlinked or misnamed count file is unavailable counts.
 reset_case; RESULT=success; counts 1 3 0 0 2
@@ -265,6 +388,8 @@ bad_input 'RESULT=green'
 bad_input 'RESULT='
 bad_input 'EXPECTED=0'
 bad_input 'EXPECTED=many'
+bad_input 'EXPECTED=41x'
+bad_input 'EXPECTED=08'
 bad_input 'COUNTS_DIR='
 
 # A gh failure exits non-zero and writes nothing further.
@@ -277,6 +402,231 @@ grep_absent 'gh issue list' "$tmp/gh.log"
 reset_case; counts 0 3 0 0 2; RESULT=success; ISSUES_JSON=$open_issue
 FAIL_MATCH='issue comment'
 expect_rc 1
+grep_q 'gh issue edit 7' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+# A body-edit failure writes no comment and closes nothing:
+# the marker state never lands stale behind a comment.
+reset_case; counts 0 3 1 0 2; ISSUES_JSON=$open_issue
+FAIL_MATCH='issue edit'
+expect_rc 1
+grep_absent 'gh issue comment' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+
+
+# Unresolved virtual shards: the issue body marker is the
+# state. A clean window closes the issue only when it retests
+# every unresolved shard; otherwise it comments and stays
+# open. Whole-scope and unknown entries clear only on a
+# whole-scope clean run.
+issue_with() {
+  printf '[{"number":7,"title":"mutants: scheduled run failing","body":"<!-- mutants-unresolved: %s -->"}]' "$1"
+}
+# Clean window B does not close a survivor in window A.
+reset_case; counts 0 3 0 0 2 caught 42 2,0/3
+counts 1 2 0 0 1 caught 42 2,0/3
+EXPECTED=2; RESULT=success; ISSUES_JSON=$(issue_with '1/3')
+expect_rc 0
+grep_q 'window clean, but unresolved shards remain' "$tmp/gh.log"
+grep_q '<!-- mutants-unresolved: 1/3; clean: 0/3,2/3 -->' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+# The window that retests the unresolved shard clean closes.
+reset_case; counts 0 3 0 0 2 caught 43 1,2/3
+counts 1 2 0 0 1 caught 43 1,2/3
+EXPECTED=2; RESULT=success; ISSUES_JSON=$(issue_with '1/3')
+expect_rc 0
+grep_q 'Scheduled mutants run recovered.' "$tmp/gh.log"
+grep_q '<!-- mutants-unresolved: none -->' "$tmp/gh.log"
+grep_q 'gh issue close 7' "$tmp/gh.log"
+# Partial overlap clears only the retested subset.
+reset_case; counts 0 3 0 0 2 caught 43 1,2/3
+counts 1 2 0 0 1 caught 43 1,2/3
+EXPECTED=2; RESULT=success; ISSUES_JSON=$(issue_with '0/3,1/3')
+expect_rc 0
+grep_q '<!-- mutants-unresolved: 0/3; clean: 1/3,2/3 -->' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+# A failing window adds its failing shard and clears a clean
+# shard it retested.
+reset_case; counts 0 3 1 0 2 survivors 44 0,1/3
+counts 1 2 0 0 1 caught 44 0,1/3
+EXPECTED=2; ISSUES_JSON=$(issue_with '1/3')
+expect_rc 1
+grep_q '<!-- mutants-unresolved: 0/3; clean: 1/3 -->' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+# A whole-scope clean run clears virtual, whole and unknown.
+reset_case; counts 0 3 0 0 2 caught
+RESULT=success; ISSUES_JSON=$(issue_with '1/3,whole,unknown')
+expect_rc 0
+grep_q '<!-- mutants-unresolved: none -->' "$tmp/gh.log"
+grep_q 'gh issue close 7' "$tmp/gh.log"
+# A failing whole-scope run adds whole beside virtual entries.
+reset_case; counts 0 3 1 0 2 survivors
+ISSUES_JSON=$(issue_with '1/3')
+expect_rc 1
+grep_q '<!-- mutants-unresolved: 1/3,whole -->' "$tmp/gh.log"
+# A clean window clears neither whole nor unknown.
+for token in whole unknown; do
+  reset_case; counts 0 3 0 0 2 caught 42 0/2
+  RESULT=success; ISSUES_JSON=$(issue_with "$token")
+  expect_rc 0
+  grep_q "<!-- mutants-unresolved: $token; clean: 0/2 -->" "$tmp/gh.log"
+  grep_absent 'gh issue close' "$tmp/gh.log"
+done
+# Malformed counts add unknown beside known entries.
+reset_case; RESULT=success; ISSUES_JSON=$(issue_with '1/3')
+expect_rc 1
+grep_q '<!-- mutants-unresolved: 1/3,unknown -->' "$tmp/gh.log"
+# A malformed marker, and a marker that is not a body line of
+# its own, count as unknown.
+reset_case; counts 0 3 0 0 2 caught 42 0/2
+RESULT=success; ISSUES_JSON=$(issue_with 'bogus')
+expect_rc 0
+grep_q '<!-- mutants-unresolved: unknown; clean: 0/2 -->' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+reset_case; counts 0 3 0 0 2 caught 42 0/2
+RESULT=success
+ISSUES_JSON='[{"number":7,"title":"mutants: scheduled run failing","body":"quoted <!-- mutants-unresolved: none -->"}]'
+expect_rc 0
+grep_q '<!-- mutants-unresolved: unknown; clean: 0/2 -->' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+# A failed job with clean window counts leaves the whole
+# window unresolved; clean counts with no result on a failed
+# job prove nothing for that shard either.
+reset_case; counts 0 3 0 0 2 caught 41 0,1/3
+counts 1 2 0 0 1 caught 41 0,1/3
+EXPECTED=2; expect_rc 1
+grep_q '<!-- mutants-unresolved: 0/3,1/3 -->' "$tmp/gh.log"
+reset_case; counts 0 3 0 0 2 '' 41 0,1/3
+counts 1 2 0 0 1 caught 41 0,1/3
+EXPECTED=2; ISSUES_JSON=$(issue_with '1/3')
+expect_rc 1
+grep_q '<!-- mutants-unresolved: 0/3; clean: 1/3 -->' "$tmp/gh.log"
+# All shards supply the rotation/window pair or all omit it,
+# in either file order; one line without the other is the
+# same disagreement. Counts are unavailable, never recovery.
+disagree() {
+  grep_q 'Counts: unavailable (shard count files disagree on the slice window)' "$tmp/gh.log"
+  grep_q '<!-- mutants-unresolved: unknown -->' "$tmp/gh.log"
+  grep_absent 'gh issue close' "$tmp/gh.log"
+}
+reset_case; counts 0 3 0 0 2 caught 41 0,1/3
+counts 1 2 0 0 1 caught
+EXPECTED=2; RESULT=success; expect_rc 1; disagree
+reset_case; counts 0 3 0 0 2 caught
+counts 1 2 0 0 1 caught 41 0,1/3
+EXPECTED=2; RESULT=success; expect_rc 1; disagree
+reset_case; counts 0 3 0 0 2 caught 41
+counts 1 2 0 0 1 caught 41
+EXPECTED=2; RESULT=success; expect_rc 1; disagree
+reset_case; counts 0 3 0 0 2 caught '' 0,1/3
+counts 1 2 0 0 1 caught '' 0,1/3
+EXPECTED=2; RESULT=success; expect_rc 1; disagree
+reset_case; counts 0 3 0 0 2 caught 41 0,1/3
+counts 1 2 0 0 1 caught 41 1,0/3
+EXPECTED=2; RESULT=success; expect_rc 1
+grep_q 'Counts: unavailable' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+# Duplicate tracking issues union their markers and both
+# carry the updated state.
+reset_case; counts 0 3 0 0 2 caught 42 2,0/3
+counts 1 2 0 0 1 caught 42 2,0/3
+EXPECTED=2; RESULT=success
+ISSUES_JSON='[{"number":9,"title":"mutants: scheduled run failing","body":"<!-- mutants-unresolved: 1/3 -->"},{"number":7,"title":"mutants: scheduled run failing","body":"<!-- mutants-unresolved: 0/3 -->"}]'
+expect_rc 0
+grep_q '<!-- mutants-unresolved: 1/3; clean: 0/3,2/3 -->' "$tmp/gh.log"
+grep_q 'gh issue edit 7' "$tmp/gh.log"
+grep_q 'gh issue edit 9' "$tmp/gh.log"
+grep_q 'gh issue comment 7' "$tmp/gh.log"
+grep_q 'gh issue comment 9' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+
+
+# Clean coverage: passing virtual shards accumulate beside
+# the unresolved set, and a full tile of one slicing clears
+# whole, unknown and older-slicing entries a scope change
+# stranded. Partial coverage round-trips in the marker.
+reset_case; counts 0 3 0 0 2 caught 42 1,2/4
+counts 1 2 0 0 1 caught 42 1,2/4
+EXPECTED=2; RESULT=success; ISSUES_JSON=$(issue_with '0/3')
+expect_rc 0
+grep_q '- Clean coverage: 1/4, 2/4' "$tmp/gh.log"
+grep_q '<!-- mutants-unresolved: 0/3; clean: 1/4,2/4 -->' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+# The tile completes: the stranded older-slicing entry clears.
+reset_case; counts 0 3 0 0 2 caught 43 3,0/4
+counts 1 2 0 0 1 caught 43 3,0/4
+EXPECTED=2; RESULT=success
+ISSUES_JSON=$(issue_with '0/3; clean: 1/4,2/4')
+expect_rc 0
+grep_q 'Scheduled mutants run recovered.' "$tmp/gh.log"
+grep_q '<!-- mutants-unresolved: none -->' "$tmp/gh.log"
+grep_q 'gh issue close 7' "$tmp/gh.log"
+# A full tile clears whole and unknown too.
+for token in whole unknown; do
+  reset_case; counts 0 3 0 0 2 caught 42 1/2
+  RESULT=success; ISSUES_JSON=$(issue_with "$token; clean: 0/2")
+  expect_rc 0
+  grep_q '<!-- mutants-unresolved: none -->' "$tmp/gh.log"
+  grep_q 'gh issue close 7' "$tmp/gh.log"
+done
+# Coverage from another slicing is pruned, not tiled.
+reset_case; counts 0 3 0 0 2 caught 42 1,2/4
+counts 1 2 0 0 1 caught 42 1,2/4
+EXPECTED=2; RESULT=success
+ISSUES_JSON=$(issue_with '0/3; clean: 1/3')
+expect_rc 0
+grep_q '<!-- mutants-unresolved: 0/3; clean: 1/4,2/4 -->' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+# A failing shard leaves the coverage it was part of.
+reset_case; counts 0 3 1 0 2 survivors 44 0,1/3
+counts 1 2 0 0 1 caught 44 0,1/3
+EXPECTED=2; ISSUES_JSON=$(issue_with '2/3; clean: 0/3,1/3')
+expect_rc 1
+grep_q '<!-- mutants-unresolved: 0/3,2/3; clean: 1/3 -->' "$tmp/gh.log"
+# Malformed counts reset the coverage: the survivor may sit
+# in a shard covered before the unidentifiable run.
+reset_case; RESULT=success
+ISSUES_JSON=$(issue_with '0/3; clean: 1/4,2/4')
+expect_rc 1
+grep_q '<!-- mutants-unresolved: 0/3,unknown -->' "$tmp/gh.log"
+grep_absent 'clean:' "$tmp/gh.log"
+# A malformed clean part counts as unknown, never coverage.
+reset_case; counts 0 3 0 0 2 caught 42 0/2
+RESULT=success; ISSUES_JSON=$(issue_with '1/3; clean: bogus')
+expect_rc 0
+grep_q '<!-- mutants-unresolved: unknown; clean: 0/2 -->' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+
+
+# Duplicate coverage intersects: a stale duplicate body left
+# by a partial edit failure cannot resurrect coverage a
+# malformed-counts run reset, so the tile does not close.
+reset_case; counts 0 3 0 0 2 caught 42 1/2
+RESULT=success
+ISSUES_JSON='[{"number":7,"title":"mutants: scheduled run failing","body":"<!-- mutants-unresolved: unknown -->"},{"number":9,"title":"mutants: scheduled run failing","body":"<!-- mutants-unresolved: unknown; clean: 0/2 -->"}]'
+expect_rc 0
+grep_q '<!-- mutants-unresolved: unknown; clean: 1/2 -->' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+# Every duplicate body edits before any comment lands.
+reset_case; counts 0 3 1 0 2 survivors
+ISSUES_JSON='[{"number":7,"title":"mutants: scheduled run failing","body":"<!-- mutants-unresolved: whole -->"},{"number":9,"title":"mutants: scheduled run failing","body":"<!-- mutants-unresolved: whole -->"}]'
+FAIL_MATCH='issue comment'
+expect_rc 1
+grep_q 'gh issue edit 7' "$tmp/gh.log"
+grep_q 'gh issue edit 9' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+# Ambiguous markers are malformed: two marker lines, or a
+# repeated clean segment, count as unknown with no coverage
+# from the body.
+reset_case; counts 0 3 0 0 2 caught 42 1/2
+RESULT=success
+ISSUES_JSON='[{"number":7,"title":"mutants: scheduled run failing","body":"<!-- mutants-unresolved: unknown; clean: 0/2 -->\n<!-- mutants-unresolved: none -->"}]'
+expect_rc 0
+grep_q '<!-- mutants-unresolved: unknown; clean: 1/2 -->' "$tmp/gh.log"
+grep_absent 'gh issue close' "$tmp/gh.log"
+reset_case; counts 0 3 0 0 2 caught 42 1/2
+RESULT=success; ISSUES_JSON=$(issue_with 'unknown; clean: bogus; clean: 0/2')
+expect_rc 0
+grep_q '<!-- mutants-unresolved: unknown; clean: 1/2 -->' "$tmp/gh.log"
 grep_absent 'gh issue close' "$tmp/gh.log"
 
 echo "mutants report tests passed"
