@@ -69,7 +69,8 @@ inputs:
     description: >-
       Mutant-count cap per shard, read from the shard list
       count. A shard over the cap fails before the run
-      with result budget-exceeded. The default fits the
+      with result budget-exceeded; with rotate-slice the
+      listed share is a virtual shard sized to the cap. The default fits the
       default budget-minutes at the measured per-mutant
       cost of a large suite; raise both together for a
       larger run. Empty fails validation.
@@ -86,6 +87,28 @@ inputs:
       validation.
     required: false
     default: "45"
+  rotate-slice:
+    description: >-
+      Run a rotating window of the scope when it holds more
+      mutants than shards x max-mutants: the scope splits
+      into virtual shards of at most max-mutants and this
+      job runs the one its shard index selects from the
+      rotation window, so an oversized scope file is covered
+      over successive runs instead of failing the cap. The
+      cap still refuses a listed share over max-mutants.
+      Does not combine with diff-base: a diff scope runs
+      whole or the cap refuses it.
+    required: false
+    default: "false"
+  rotation:
+    description: >-
+      Rotation index selecting the slice window; required
+      with rotate-slice true, refused without it. One value
+      for every shard job of a run: the template passes the
+      workflow run number, and the window advances by the
+      shard count each rotation.
+    required: false
+    default: ""
   cache:
     description: >-
       Run Swatinem/rust-cache with the shared generation.
@@ -147,6 +170,8 @@ runs:
         MUTANTS_MAX_SHARDS: ${{ inputs.max-shards }}
         MUTANTS_MAX_MUTANTS: ${{ inputs.max-mutants }}
         MUTANTS_BUDGET_MINUTES: ${{ inputs.budget-minutes }}
+        MUTANTS_ROTATE_SLICE: ${{ inputs.rotate-slice }}
+        MUTANTS_ROTATION: ${{ inputs.rotation }}
         MUTANTS_CACHE: ${{ inputs.cache }}
         MUTANTS_CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
         MUTANTS_CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}
@@ -188,6 +213,8 @@ runs:
         MUTANTS_MAX_SHARDS: ${{ inputs.max-shards }}
         MUTANTS_MAX_MUTANTS: ${{ inputs.max-mutants }}
         MUTANTS_BUDGET_MINUTES: ${{ inputs.budget-minutes }}
+        MUTANTS_ROTATE_SLICE: ${{ inputs.rotate-slice }}
+        MUTANTS_ROTATION: ${{ inputs.rotation }}
         MUTANTS_CACHE: ${{ inputs.cache }}
         MUTANTS_CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
         MUTANTS_CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}

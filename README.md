@@ -848,13 +848,23 @@ complete inside 45 minutes. A run over a cap fails with
 result `budget-exceeded` and that named, before or instead
 of spending without signal, and an empty cap fails
 validation -- there is no uncapped setting, so a larger
-run raises the caps explicitly and names its budget. The
+run raises the caps explicitly and names its budget. With
+`rotate-slice: "true"` and a `rotation` index (the template
+passes the workflow run number), a scope over the
+shards x `max-mutants` budget instead runs a rotating
+window: the scope splits into virtual shards of at most
+`max-mutants`, each run takes the next window of them, and
+an oversized scope file is covered over successive runs
+rather than failing the cap every week. The cap still
+refuses a listed share over `max-mutants`. Rotation does
+not combine with `diff-base`: a diff scope runs whole or
+the cap refuses it. The
 calling workflow keeps schedule, matrix and timeout;
 `templates/mutants.yml` is the scheduled shape: 8 shards
 at `max-parallel: 2` and a 60-minute job timeout plus a
 report job at up to 10 minutes, a named 490
 runner-minutes a week (manual runs spend outside that
-figure), scope sized to the budget, and 7-day artifact
+figure), a rotating slice at the budget, and 7-day artifact
 retention for the counts and the per-mutant logs. The
 parallel cap is separate from the spend cap: the
 organisation has 20 hosted runners in total, so an
@@ -871,7 +881,8 @@ share one concurrency group on main with `queue: max`, so
 a dispatch queues behind a pending weekly run instead of
 replacing it; `cancel-in-progress: false` alone protects
 only the running run. The scheduled scope is
-a rotating slice of at most 8 x 12 mutants, rotated as
+a rotating slice of at most 8 x 12 mutants a run, the
+window advancing each run and the files list rotated as
 slices go green; an exhaustive whole-workspace run over
 thousands of mutants does not fit hosted runners at this
 concurrency and belongs on local or self-hosted capacity,

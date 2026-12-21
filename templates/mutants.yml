@@ -11,12 +11,18 @@
 # mutants plus the unmutated baseline finish inside the
 # budget, so the weekly run completes and its verdict is
 # the signal. A scope holding more than 8 x 12 mutants
-# fails before running, with the cap named: name a files
-# scope sized to the budget (the files input below), or
-# raise shards, caps and timeout together, rename the
-# weekly budget here, and drop the frequency to match --
-# a whole-workspace run over thousands of mutants is a
-# monthly spend at most, never a weekly default. There is
+# runs a rotating window of it: rotate-slice splits the
+# scope into virtual shards of at most 12 and each run
+# takes the next eight, keyed on the workflow run number,
+# so a scope file over the budget is covered over
+# successive weeks instead of failing the cap every week.
+# The cap still refuses a listed share over 12. A
+# whole-workspace scope rotates the same way, 96 mutants a
+# week; an exhaustive run over thousands of mutants is a
+# monthly spend at most, never a weekly default, and
+# raising shards, caps and timeout together renames the
+# weekly budget here and drops the frequency to match.
+# There is
 # no uncapped setting; an empty cap fails validation. A
 # manual workflow_dispatch run spends outside the weekly
 # figure at the same caps.
@@ -46,10 +52,12 @@
 # Sunday stays free for a manual re-run. A new repository
 # takes a free night or shares one only with the combined
 # max-parallel still at most 2. The scope is a rotating
-# slice sized to the 96-mutant weekly budget, not the
-# whole workspace: rotate the files list as slices go
-# green, and use the diff-scoped pull-request variant
-# below for the change in hand. An exhaustive
+# slice of the named files at the 96-mutant weekly budget,
+# not the whole workspace: name the files under mutation
+# testing and rotate the list as slices go green, and use
+# the diff-scoped pull-request variant below for the
+# change in hand. The pull-request variant never rotates:
+# its changed files run whole or the cap refuses them. An exhaustive
 # whole-workspace run over thousands of mutants does not
 # fit hosted runners at this concurrency at all; it is a
 # local or self-hosted spend, never a scheduled matrix
@@ -139,10 +147,12 @@ jobs:
           max-shards: "8"
           max-mutants: "12"
           budget-minutes: "45"
+          rotate-slice: "true"
+          rotation: ${{ github.run_number }}
           cache: "false"
-          # Scope sized to the budget, one file per line;
-          # empty mutates the whole workspace, which only
-          # fits when it holds at most 8 x 12 mutants.
+          # Scope files, one per line; a scope over the
+          # 8 x 12 budget rotates a window each run. Empty
+          # mutates the whole workspace the same way.
           # files: |
           #   src/lib.rs
       - name: Write shard counts

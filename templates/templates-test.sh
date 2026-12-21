@@ -116,6 +116,7 @@ test "$(grep -c 'actions/download-artifact@<full-commit-sha> # v8.0.2' "$here/mu
 # every runner and starves pull-request CI. Two parallel
 # shards, eight shards, and the per-shard caps are one budget;
 # raising any one without the others breaks it.
+# shellcheck disable=SC2016
 for line in \
     '      max-parallel: 2' \
     '    timeout-minutes: 60' \
@@ -124,6 +125,8 @@ for line in \
     '          max-shards: "8"' \
     '          max-mutants: "12"' \
     '          budget-minutes: "45"' \
+    '          rotate-slice: "true"' \
+    '          rotation: ${{ github.run_number }}' \
     '          cache: "false"'; do
   grep -qxF "$line" "$here/mutants.yml" \
     || fail "mutants template does not wire: $line"

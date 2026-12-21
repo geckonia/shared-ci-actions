@@ -166,7 +166,9 @@ shared repository has no Cargo project for them to check.
   URL, attempt, job result or expected-shard count, missing
   or malformed shard count files in a mutants report, an
   empty `mutants` cache boolean, cache inputs set with cache off or empty
-  with cache on, an all-zero or
+  with cache on, an invalid `mutants` rotate-slice boolean, a missing,
+  invalid or oversized rotation index with rotation on, a rotation index
+  with rotation off, rotation combined with `diff-base`, an all-zero or
   unresolvable `diff-base`, a missing or wrong-version
   cargo-mutants binary, an
   absolute or `..` or missing manifest, a non-Linux-x86_64
