@@ -85,8 +85,55 @@ if [ -n "$queries" ] \
   echo "invalid queries input: $queries" >&2
   exit 2
 fi
+# A category is the derived /language:<language> shape, an
+# explicit /-prefixed name, or a legacy default category a
+# pre-shared workflow uploaded under
+# (.github/workflows/<file>:<job>[/<matrix>...]); the legacy
+# shape stays passable so adoption can keep the configuration
+# code scanning already expects on the default branch.
 if [ -n "$category" ] \
-    && ! [[ "$category" =~ ^/[A-Za-z0-9_./:-]+$ ]]; then
+    && ! [[ "$category" =~ ^(/[A-Za-z0-9_./:-]+|\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml:[A-Za-z0-9_./:-]+)$ ]]; then
   echo "invalid category input: $category" >&2
   exit 2
+fi
+# Degenerate segments name no configuration either shape
+# uploads under: every /- and :-separated segment is
+# non-empty and neither . nor .. . A dot stem is degenerate
+# only as the legacy workflow filename, so that check strips
+# the extension from that filename alone; a custom category
+# segment such as ..yml keeps passing.
+case "$category" in
+  */|*:)
+    echo "invalid category input: $category" >&2
+    exit 2
+    ;;
+esac
+if [ -n "$category" ]; then
+  category_segments=${category#/}
+  category_segments=${category_segments//:/\/}
+  IFS=/ read -r -a category_parts <<< "$category_segments"
+  for category_part in "${category_parts[@]}"; do
+    case "$category_part" in
+      ""|.|..)
+        echo "invalid category input: $category" >&2
+        exit 2
+        ;;
+    esac
+  done
+  case "$category" in
+    .github/workflows/*)
+      workflow_file=${category#.github/workflows/}
+      workflow_file=${workflow_file%%:*}
+      case "$workflow_file" in
+        *.yml) workflow_stem=${workflow_file%.yml} ;;
+        *) workflow_stem=${workflow_file%.yaml} ;;
+      esac
+      case "$workflow_stem" in
+        ""|.|..)
+          echo "invalid category input: $category" >&2
+          exit 2
+          ;;
+      esac
+      ;;
+  esac
 fi

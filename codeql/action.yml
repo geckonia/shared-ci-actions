@@ -40,7 +40,13 @@ inputs:
   category:
     description: >-
       SARIF category for the analysis. Empty derives
-      /language:<language>.
+      /language:<language>. Pass the category the default
+      branch already carries (a legacy
+      .github/workflows/<file>:<job> default included; the
+      legacy and /-prefixed shapes validate) to
+      keep its code scanning configuration; a changed
+      category needs the stale configuration deleted once
+      the new one uploads on the default branch.
     required: false
     default: ""
   upload:

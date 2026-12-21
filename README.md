@@ -241,7 +241,17 @@ The query suite defaults to `security-and-quality` and replaces
 the config-file queries; prefix `queries` with `+` to add to
 them, or set it empty for the config-file queries or the CodeQL
 default suite. The SARIF category defaults to
-`/language:<language>`. `upload: failure-only` uploads only when
+`/language:<language>`. Code scanning expects every
+configuration present on the default branch on each pull
+request: a repository whose existing analyses carry another
+category (the legacy default
+`.github/workflows/codeql.yml:analyze/...` shape) passes that
+category explicitly (the legacy default and `/-prefixed`
+shapes validate) to keep the configuration, or deletes the
+stale configuration once the new category has uploaded on the
+default branch; changing category with neither step leaves
+pull requests reporting "configurations not found".
+`upload: failure-only` uploads only when
 the analysis fails; `upload: false` uploads nothing and findings
 do not gate the job.
 
