@@ -831,7 +831,14 @@ changed against `diff-base` in the `working-directory`
 subtree (intersected with `files` when both name a scope; no
 changed Rust file in scope is a no-op success with result
 `no-scope`, and install and cache are skipped). The cargo
-cache is on by default with the shared generation; an empty
+cache is on by default with the shared generation. The VCS
+directory is copied into the scratch tree by default
+(`copy-vcs` true): cargo-mutants otherwise copies without
+`.git`, and a suite that reads the checkout repository
+(`git worktree add HEAD`) fails the unmutated baseline, so
+every shard verdict is garbage; `copy-vcs: "false"` opts out
+for a `.git` too large to copy per shard, and `args` must not
+name `--copy-vcs`. An empty
 `cache`, and `cache-shared-key` or `cache-workspaces` set with
 `cache` false or empty with `cache` true, fail validation. Budget
 caps bound the spend: `max-shards` (default 16) caps the
@@ -916,7 +923,7 @@ and `unviable` read the outcome counts, so a timeout never
 hides a survivor behind it. On a completed run the outcome
 counts must add up to the shard list count; zero, short, or
 over counts are `tool-failed`, never `caught`. `args` must not name the shard,
-scope, output or directory (`--shard`, `--file`/`-f`,
+scope, output, copy-vcs or directory (`--shard`, `--file`/`-f`,
 `--output`/`-o`, `--dir`/`-d`), a mode that runs no tests
 (`--list`, `--list-files`, `--iterate`, `--check`), a meta
 flag (`--help`, `--version`, `--completions`, `--emit-schema`,
@@ -1383,6 +1390,7 @@ saves it; the MSRV leg restores and never saves.
 | `mutants` | `diff-base` | empty | Scope to Rust files changed against the base, intersected with `files`. Empty scope is `no-scope` success. |
 | `mutants` | `max-shards` / `max-mutants` / `budget-minutes` | `16` / `12` / `45` | Budget caps; a run over a cap fails as `budget-exceeded`, an empty cap fails validation. |
 | `mutants` | `cache` / `cache-shared-key` / `cache-workspaces` | `true` / `rust` / `. -> target` | Shared cargo cache generation. Cache inputs set with `cache` false fail. |
+| `mutants` | `copy-vcs` | `true` | Copy `.git` into the scratch tree so repository-reading tests pass the baseline. |
 | `dependabot-automerge` | `mode` / `token` / `pr-number` / `dependencies-json` / `excluded-dependencies` / `repository` | required / required / required / empty / empty / calling repo | Policy inputs. |
 | `paths-filter` | `base` / `ignore-patterns` / `working-directory` | empty / documentation set / `.` | Diff classification; outputs `docs-only`, `code`, `changed-count`. |
 | `gate` | `results` | required | Needed-job results; `success` and `skipped` pass, `failure` and `cancelled` fail. |

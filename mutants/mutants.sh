@@ -392,6 +392,17 @@ case "$cache" in
   true|false) ;;
   *) fail "invalid cache input: $cache" ;;
 esac
+# cargo-mutants copies the tree without .git by default; a test
+# suite that reads the checkout repository (git worktree add
+# HEAD, rev-parse) then fails the unmutated baseline and every
+# shard verdict is garbage. Copy the VCS directory by default
+# so the baseline matches the checkout; copy-vcs false opts out
+# for a tree whose .git is too large to copy per shard.
+copy_vcs=${MUTANTS_COPY_VCS-true}
+case "$copy_vcs" in
+  true|false) ;;
+  *) fail "invalid copy-vcs input: $copy_vcs" ;;
+esac
 cache_shared_key=${MUTANTS_CACHE_SHARED_KEY-rust}
 cache_workspaces=${MUTANTS_CACHE_WORKSPACES-. -> target}
 if [ "$cache" = true ]; then
@@ -450,6 +461,8 @@ for token in ${arg_tokens[@]+"${arg_tokens[@]}"}; do
     list_args+=("$token"); list_next=0; continue
   fi
   case "$token" in
+    --copy-vcs|--copy-vcs=*|--copy_git|--copy_git=*)
+      fail "args must not name $token; use the copy-vcs input" ;;
     --shard|--shard=*|--file|--file=*|--output|--output=*|\
     --list|--list-files|--dir|--dir=*|--iterate|--check|\
     --Zmutate-file|--Zmutate-file=*|--completions|--completions=*|\
@@ -466,7 +479,7 @@ for token in ${arg_tokens[@]+"${arg_tokens[@]}"}; do
     --manifest-path=*|--profile=*|--error=*|\
     --no-config|--no-default-features|--all-features|--workspace)
       list_args+=("$token") ;;
-    --cap-lints|--copy-target|--copy-vcs|--copy_git|--gitignore|\
+    --cap-lints|--copy-target|--gitignore|\
     --level|--baseline|--build-timeout-multiplier|--build-timeout|\
     --cargo-arg|--jobs|--jobserver|\
     --jobserver-tasks|--minimum-test-timeout|--timeout|\
@@ -475,7 +488,7 @@ for token in ${arg_tokens[@]+"${arg_tokens[@]}"}; do
     --test-workspace)
       # Run-only flags: their values stay out of --list.
       skip_next=1 ;;
-    --cap-lints=*|--copy-target=*|--copy-vcs=*|--copy_git=*|\
+    --cap-lints=*|--copy-target=*|\
     --gitignore=*|--level=*|--baseline=*|\
     --build-timeout-multiplier=*|--build-timeout=*|--cargo-arg=*|\
     --jobs=*|--jobserver=*|--jobserver-tasks=*|\
@@ -523,6 +536,7 @@ for token in ${arg_tokens[@]+"${arg_tokens[@]}"}; do
 done
 [ "$skip_next" -eq 0 ] && [ "$list_next" -eq 0 ] \
   || fail "args ends with a flag missing its value"
+run_args+=("--copy-vcs=$copy_vcs")
 
 # A relative working directory is anchored with ./ so '-' names
 # that directory rather than OLDPWD and CDPATH cannot redirect it.
