@@ -149,8 +149,9 @@ shared repository has no Cargo project for them to check.
   list, a set-but-ungated extra or
   generator leg, an invalid generator name, feature, or extra-test
   line, an invalid `rust-deny` audit or all-features value, a
-  `mutants` args token naming the shard, scope, output or
-  directory, a no-test mode (`--list`, `--iterate`, `--check`),
+  `mutants` args token naming the shard, scope, output,
+  copy-vcs or directory, an invalid or empty `mutants`
+  copy-vcs boolean, a no-test mode (`--list`, `--iterate`, `--check`),
   a meta flag, a bare `--`, a positional token, a trailing flag
   missing its value, or a flag outside the pinned
   cargo-mutants flag table, a `mutants` shard count over

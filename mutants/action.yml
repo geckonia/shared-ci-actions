@@ -35,7 +35,7 @@ inputs:
   args:
     description: >-
       Extra cargo mutants arguments. Must not name the shard,
-      scope, output or directory, a mode that runs no tests, a
+      scope, output, copy-vcs or directory, a mode that runs no tests, a
       meta flag, or a flag outside the pinned cargo-mutants
       flag table; version and table bump together.
     required: false
@@ -132,6 +132,14 @@ inputs:
       true; empty fails with cache true.
     required: false
     default: ". -> target"
+  copy-vcs:
+    description: >-
+      Copy the VCS directory (.git) into the cargo-mutants
+      scratch tree, so tests that read the checkout
+      repository pass the unmutated baseline. False opts out
+      for a .git too large to copy per shard.
+    required: false
+    default: "true"
   working-directory:
     description: Directory holding the Cargo project.
     required: false
@@ -194,6 +202,7 @@ runs:
         MUTANTS_CACHE: ${{ inputs.cache }}
         MUTANTS_CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
         MUTANTS_CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}
+        MUTANTS_COPY_VCS: ${{ inputs.copy-vcs }}
         MUTANTS_VALIDATE_ONLY: "1"
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "$GITHUB_ACTION_PATH/mutants.sh"
@@ -237,6 +246,7 @@ runs:
         MUTANTS_CACHE: ${{ inputs.cache }}
         MUTANTS_CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}
         MUTANTS_CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}
+        MUTANTS_COPY_VCS: ${{ inputs.copy-vcs }}
         MUTANTS_VALIDATE_ONLY: "0"
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "$GITHUB_ACTION_PATH/mutants.sh"
