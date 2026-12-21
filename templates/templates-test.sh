@@ -116,6 +116,7 @@ test "$(grep -c 'actions/download-artifact@<full-commit-sha> # v8.0.2' "$here/mu
 # every runner and starves pull-request CI. Two parallel
 # shards, eight shards, and the per-shard caps are one budget;
 # raising any one without the others breaks it.
+# shellcheck disable=SC2016
 for line in \
     '      max-parallel: 2' \
     '    timeout-minutes: 60' \
@@ -124,10 +125,27 @@ for line in \
     '          max-shards: "8"' \
     '          max-mutants: "12"' \
     '          budget-minutes: "45"' \
+    '          rotate-slice: "true"' \
+    '          rotation: ${{ github.run_number }}' \
+    '          ROTATION: ${{ steps.mutants.outputs.rotation }}' \
+    '          WINDOW: ${{ steps.mutants.outputs.window }}' \
     '          cache: "false"'; do
   grep -qxF "$line" "$here/mutants.yml" \
     || fail "mutants template does not wire: $line"
 done
+grep -qF 'rotation=%s' "$here/mutants.yml" \
+  || fail "mutants template counts do not carry the rotation"
+grep -qF 'window=%s' "$here/mutants.yml" \
+  || fail "mutants template counts do not carry the window"
+# The pull-request variant is a separate workflow: a
+# non-rotating trigger on the scheduled workflow consumes
+# run numbers and repeats windows.
+grep -qF 'Pull request variant: a separate workflow file' \
+  "$here/mutants.yml" \
+  || fail "mutants template pull-request variant is not separate"
+if grep -qF "github.event_name != 'pull_request'" "$here/mutants.yml"; then
+  fail "mutants template rotates by event in one workflow"
+fi
 # Scheduled templates queue rather than replace: schedule and
 # dispatch share one group on main, and cancel-in-progress
 # false alone lets a second dispatch replace a pending
