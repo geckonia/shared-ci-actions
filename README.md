@@ -838,7 +838,11 @@ directory is copied into the scratch tree by default
 (`git worktree add HEAD`) fails the unmutated baseline, so
 every shard verdict is garbage; `copy-vcs: "false"` opts out
 for a `.git` too large to copy per shard, and `args` must not
-name `--copy-vcs`. An empty
+name `--copy-vcs`. The input wins over `copy_vcs` in
+`.cargo/mutants.toml`: the flag is always passed, so a config
+`copy_vcs = false` takes effect only with the input set false.
+The copy is of the workspace root, so a `.git` above the
+workspace root is not copied. An empty
 `cache`, and `cache-shared-key` or `cache-workspaces` set with
 `cache` false or empty with `cache` true, fail validation. Budget
 caps bound the spend: `max-shards` (default 16) caps the
