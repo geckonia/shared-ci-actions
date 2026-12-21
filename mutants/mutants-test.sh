@@ -1333,6 +1333,141 @@ grep_q 'args must not name --copy_git; use the copy-vcs input' "$tmp/log"
 # shellcheck disable=SC2016 # literal action expression
 [ "$(grep -cF 'MUTANTS_COPY_VCS: ${{ inputs.copy-vcs }}' "$here/action.yml")" -eq 2 ] \
   || fail "action does not pass copy-vcs to both steps"
+# Step blocks are extracted before asserting wiring: a
+# whole-file count passes with a line moved to another
+# step, and the harness supplies the variables itself, so
+# a disconnected action breaks the scheduled template
+# without failing a script test.
+action_step() {
+  awk -v id="    - id: $1" '
+    $0 == id { in_step = 1; print; next }
+    in_step && /^    - / { exit }
+    in_step { print }
+  ' "$here/action.yml"
+}
+validate_step=$(action_step validate)
+mutants_run_step=$(action_step mutants)
+install_step=$(action_step install)
+cache_step=$(action_step cache)
+for step in validate mutants install cache; do
+  [ -n "$(action_step "$step")" ] || fail "action has no $step step"
+done
+# shellcheck disable=SC2016 # literal action expressions
+for wiring in \
+    '        MUTANTS_VERSION: ${{ inputs.version }}' \
+    '        MUTANTS_SHARD: ${{ inputs.shard }}' \
+    '        MUTANTS_SHARDS: ${{ inputs.shards }}' \
+    '        MUTANTS_FILES: ${{ inputs.files }}' \
+    '        MUTANTS_ARGS: ${{ inputs.args }}' \
+    '        MUTANTS_DIFF_BASE: ${{ inputs.diff-base }}' \
+    '        MUTANTS_MAX_SHARDS: ${{ inputs.max-shards }}' \
+    '        MUTANTS_MAX_MUTANTS: ${{ inputs.max-mutants }}' \
+    '        MUTANTS_BUDGET_MINUTES: ${{ inputs.budget-minutes }}' \
+    '        MUTANTS_ROTATE_SLICE: ${{ inputs.rotate-slice }}' \
+    '        MUTANTS_ROTATION: ${{ inputs.rotation }}' \
+    '        MUTANTS_CACHE: ${{ inputs.cache }}' \
+    '        MUTANTS_CACHE_SHARED_KEY: ${{ inputs.cache-shared-key }}' \
+    '        MUTANTS_CACHE_WORKSPACES: ${{ inputs.cache-workspaces }}' \
+    '        MUTANTS_COPY_VCS: ${{ inputs.copy-vcs }}' \
+    '        WORKING_DIRECTORY: ${{ inputs.working-directory }}'; do
+  grep -qxF "$wiring" <<<"$validate_step" \
+    || fail "validate step does not pass $wiring"
+  grep -qxF "$wiring" <<<"$mutants_run_step" \
+    || fail "run step does not pass $wiring"
+done
+grep -qxF '        MUTANTS_VALIDATE_ONLY: "1"' <<<"$validate_step" \
+  || fail "validate step does not pin validate-only on"
+grep -qxF '        MUTANTS_VALIDATE_ONLY: "0"' <<<"$mutants_run_step" \
+  || fail "run step does not pin validate-only off"
+# Install and cache steps consume their inputs in place.
+# shellcheck disable=SC2016 # literal action expressions
+for line in \
+    "      if: \${{ steps.validate.outcome == 'success' && steps.validate.outputs.scope != 'no-scope' }}" \
+    '        tool: cargo-mutants@${{ inputs.version }}' \
+    '        fallback: none'; do
+  grep -qxF "$line" <<<"$install_step" \
+    || fail "install step does not wire: $line"
+done
+# shellcheck disable=SC2016 # literal action expressions
+for line in \
+    "      if: \${{ inputs.cache == 'true' && !startsWith(github.ref, 'refs/tags/') && steps.validate.outcome == 'success' && steps.validate.outputs.scope != 'no-scope' }}" \
+    '        workspaces: ${{ inputs.cache-workspaces }}' \
+    '        shared-key: ${{ inputs.cache-shared-key }}' \
+    "        save-if: \${{ github.ref == 'refs/heads/main' }}"; do
+  grep -qxF "$line" <<<"$cache_step" \
+    || fail "cache step does not wire: $line"
+done
+# Each output carries its exact value line inside its own
+# block, synthesised fallback included: a substring check
+# passes with fallbacks swapped between keys.
+output_block() {
+  awk -v key="  $1:" '
+    /^outputs:/ { in_outputs = 1; next }
+    in_outputs && /^runs:/ { exit }
+    in_outputs && $0 == key { in_block = 1; print; next }
+    in_block && /^  [a-z]/ { exit }
+    in_block { print }
+  ' "$here/action.yml"
+}
+assert_output_value() {
+  local block
+  block=$(output_block "$1")
+  [ -n "$block" ] || fail "action has no $1 output"
+  grep -qxF "    value: $2" <<<"$block" \
+    || fail "action $1 output value is not: $2"
+}
+# shellcheck disable=SC2016 # literal action expressions
+synth="((steps.validate.outcome == 'failure' || steps.install.outcome == 'failure' || steps.cache.outcome == 'failure' || steps.mutants.outcome == 'failure')"
+assert_output_value result \
+  "\${{ steps.mutants.outputs.result || steps.validate.outputs.result || $synth && 'tool-failed') || '' }}"
+assert_output_value exit-code \
+  "\${{ steps.mutants.outputs.exit-code || steps.validate.outputs.exit-code || $synth && '1') || '' }}"
+for output in caught missed timeout unviable; do
+  assert_output_value "$output" \
+    "\${{ steps.mutants.outputs.$output || steps.validate.outputs.$output || $synth && '0') || '' }}"
+done
+assert_output_value rotation \
+  "\${{ steps.mutants.outputs.rotation || steps.validate.outputs.rotation || '' }}"
+assert_output_value window \
+  "\${{ steps.mutants.outputs.window || steps.validate.outputs.window || '' }}"
+# The scheduled template passes every input inside the
+# mutants step's with block: lines moved to another step
+# or block leave the run unrotated or uncapped.
+mutants_with=$(awk '
+  /- id: mutants/ { in_step = 1 }
+  in_step && /^      - / && !/- id: mutants/ { exit }
+  in_step && /^        with:/ { in_with = 1; next }
+  in_with && /^        [a-z]/ { exit }
+  in_with { print }
+' "$here/../templates/mutants.yml")
+[ -n "$mutants_with" ] || fail "mutants template mutants step has no with block"
+# shellcheck disable=SC2016 # literal template expressions
+for line in \
+    '          shard: ${{ matrix.shard }}' \
+    '          shards: "8"' \
+    '          max-shards: "8"' \
+    '          max-mutants: "12"' \
+    '          budget-minutes: "45"' \
+    '          rotate-slice: "true"' \
+    '          rotation: ${{ github.run_number }}' \
+    '          cache: "false"'; do
+  grep -qxF "$line" <<<"$mutants_with" \
+    || fail "mutants template with block does not pass: $line"
+done
+sha256_stdin() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | cut -d' ' -f1
+  else
+    shasum -a 256 | cut -d' ' -f1
+  fi
+}
+# Structural backstop: the action file is pinned whole, so
+# a key moved between blocks or a default flipped fails
+# even where no named assertion covers it. Regenerate
+# after an intentional change: sha256sum mutants/action.yml
+test "$(sha256_stdin <"$here/action.yml")" \
+  = 97cb8f50aa3ec64278312a5a7b25fed8186efa89cc3dba8d057513deaad8beb4 \
+  || fail "action file changed; update the pin if intentional"
 # The default is true at both layers: the action input and
 # the script's unset-env default. Flipping either silently
 # reintroduces the baseline failure, so both are pinned.

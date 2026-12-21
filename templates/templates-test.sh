@@ -127,16 +127,69 @@ for line in \
     '          budget-minutes: "45"' \
     '          rotate-slice: "true"' \
     '          rotation: ${{ github.run_number }}' \
+    '          SHARD: ${{ matrix.shard }}' \
+    '          CAUGHT: ${{ steps.mutants.outputs.caught }}' \
+    '          MISSED: ${{ steps.mutants.outputs.missed }}' \
+    '          TIMEOUT: ${{ steps.mutants.outputs.timeout }}' \
+    '          UNVIABLE: ${{ steps.mutants.outputs.unviable }}' \
+    '          RESULT: ${{ steps.mutants.outputs.result }}' \
     '          ROTATION: ${{ steps.mutants.outputs.rotation }}' \
     '          WINDOW: ${{ steps.mutants.outputs.window }}' \
     '          cache: "false"'; do
   grep -qxF "$line" "$here/mutants.yml" \
     || fail "mutants template does not wire: $line"
 done
-grep -qF 'rotation=%s' "$here/mutants.yml" \
-  || fail "mutants template counts do not carry the rotation"
-grep -qF 'window=%s' "$here/mutants.yml" \
-  || fail "mutants template counts do not carry the window"
+# The counts writer is exercised, not grepped: a writer that
+# always emits rotation=/window= passes both greps, and the
+# empty keys make the report reject whole-scope counts.
+counts_tmp=$(mktemp -d)
+trap 'rm -rf "$counts_tmp"' EXIT
+awk '
+  /- name: Write shard counts/ { in_step = 1 }
+  in_step && /^        run: \|/ { in_run = 1; next }
+  in_run && /^      - / { exit }
+  in_run { sub(/^          /, ""); print }
+' "$here/mutants.yml" >"$counts_tmp/write-counts.sh"
+[ -s "$counts_tmp/write-counts.sh" ] \
+  || fail "mutants template counts writer not found"
+run_counts_writer() {
+  (cd "$counts_tmp" && SHARD=3 CAUGHT=1 MISSED=2 TIMEOUT=0 \
+    UNVIABLE=4 RESULT=survivors ROTATION="$1" WINDOW="$2" \
+    bash write-counts.sh)
+}
+run_counts_writer '' ''
+printf 'caught=1\nmissed=2\ntimeout=0\nunviable=4\nresult=survivors\n' \
+  >"$counts_tmp/want-counts.txt"
+cmp "$counts_tmp/want-counts.txt" "$counts_tmp/mutants-counts-3.txt" \
+  || fail "mutants template whole-scope counts content"
+run_counts_writer 0 '0,1/2'
+printf 'rotation=0\nwindow=0,1/2\n' >>"$counts_tmp/want-counts.txt"
+cmp "$counts_tmp/want-counts.txt" "$counts_tmp/mutants-counts-3.txt" \
+  || fail "mutants template slice counts content"
+# The counts env and always() sit on the counts step
+# itself: whole-file lines moved to the upload step leave
+# the real counts file empty, and a dropped always()
+# writes no counts for a failing shard.
+counts_step=$(awk '
+  /- name: Write shard counts/ { in_step = 1 }
+  in_step && /^      - / && !/- name: Write shard counts/ { exit }
+  in_step { print }
+' "$here/mutants.yml")
+[ -n "$counts_step" ] || fail "mutants template has no counts step"
+# shellcheck disable=SC2016 # literal template expressions
+for line in \
+    '        if: always()' \
+    '          SHARD: ${{ matrix.shard }}' \
+    '          CAUGHT: ${{ steps.mutants.outputs.caught }}' \
+    '          MISSED: ${{ steps.mutants.outputs.missed }}' \
+    '          TIMEOUT: ${{ steps.mutants.outputs.timeout }}' \
+    '          UNVIABLE: ${{ steps.mutants.outputs.unviable }}' \
+    '          RESULT: ${{ steps.mutants.outputs.result }}' \
+    '          ROTATION: ${{ steps.mutants.outputs.rotation }}' \
+    '          WINDOW: ${{ steps.mutants.outputs.window }}'; do
+  grep -qxF "$line" <<<"$counts_step" \
+    || fail "mutants template counts step does not wire: $line"
+done
 # The pull-request variant is a separate workflow: a
 # non-rotating trigger on the scheduled workflow consumes
 # run numbers and repeats windows.
@@ -152,7 +205,23 @@ fi
 # scheduled run. queue: max keeps every queued run. The
 # cache-audit workflow in this repository is a copy of its
 # template and carries the same queue.
+# The trigger set is exact: requiring schedule and dispatch
+# to be present still passes with pull_request added, and a
+# pull-request run consumes rotation numbers without
+# rotating. Both scheduled templates carry the same set.
+on_keys() {
+  awk '
+    /^on:/ { in_on = 1; next }
+    in_on && /^#/ { next }
+    in_on && /^[^ ]/ { exit }
+    in_on && /^  [\x27\x22]?[a-z_]+[\x27\x22]? *:/ {
+      sub(/:.*/, ""); gsub(/[\x27\x22 ]/, ""); print
+    }
+  ' "$1" | sort | paste -sd, -
+}
 for template in mutants.yml cache-audit.yml; do
+  test "$(on_keys "$here/$template")" = 'schedule,workflow_dispatch' \
+    || fail "$template triggers are not exactly schedule+workflow_dispatch: $(on_keys "$here/$template")"
   # shellcheck disable=SC2016
   for line in \
       '  schedule:' \
@@ -167,6 +236,30 @@ for template in mutants.yml cache-audit.yml; do
 done
 grep -qxF '  queue: max' "$here/../.github/workflows/cache-audit.yml" \
   || fail "cache-audit workflow does not wire:   queue: max"
+test "$(on_keys "$here/../.github/workflows/cache-audit.yml")" = 'schedule,workflow_dispatch' \
+  || fail "cache-audit workflow triggers are not exactly schedule+workflow_dispatch"
+sha256_stdin() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | cut -d' ' -f1
+  else
+    shasum -a 256 | cut -d' ' -f1
+  fi
+}
+# Structural backstop: both scheduled templates and the
+# cache-audit workflow copy are pinned whole-file, so
+# wiring moved between jobs, steps or blocks, or a
+# top-level key inserted, fails even where no named
+# assertion covers it. Regenerate after an intentional
+# change: sha256sum templates/mutants.yml
+test "$(sha256_stdin <"$here/mutants.yml")" \
+  = 1e413195d06706691ad8933131c8eff8adbf7cee893018bfc761f0739f973a73 \
+  || fail "mutants template changed; update the pin if intentional"
+test "$(sha256_stdin <"$here/cache-audit.yml")" \
+  = 68aa0cf741c6a2e1bd16efc9dc4c18666e4180b9ddc094f7e6d203c7939ead86 \
+  || fail "cache-audit template changed; update the pin if intentional"
+test "$(sha256_stdin <"$here/../.github/workflows/cache-audit.yml")" \
+  = 610e891edee70e76c6bbc50c10c62ea049122b017765c79135453dd8e2b2d569 \
+  || fail "cache-audit workflow changed; update the pin if intentional"
 # Job wiring is asserted per job: the templates have no CI
 # fixture, so this test is the only guard on the shape a
 # copying repository gets. A flipped changes output or gate
