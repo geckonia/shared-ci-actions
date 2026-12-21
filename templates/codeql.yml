@@ -23,6 +23,18 @@
 # This template names security-and-quality; a repository on the
 # CodeQL default suite keeps queries: "" instead. Adoption does
 # not change the query suite.
+#
+# The SARIF category defaults to /language:<language>. Code
+# scanning expects every configuration present on the default
+# branch on each pull request, so a repository whose existing
+# analyses use another category (the legacy default
+# .github/workflows/codeql.yml:analyze/... shape) either passes
+# that category explicitly per job (the legacy default and
+# /-prefixed shapes validate), keeping the configuration,
+# or deletes the stale configuration once the new category has
+# uploaded on the default branch. Changing category without
+# either step leaves every pull request reporting
+# "configurations not found".
 name: CodeQL
 on:
   pull_request:

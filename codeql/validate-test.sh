@@ -28,6 +28,22 @@ valid rust none "codeql/rust-queries:codeql-suites/rust-security-and-quality.qls
 valid rust none "+security-and-quality" true
 valid rust none "security-extended, security-and-quality" true
 valid rust none "" true "" "/language:rust"
+# Legacy default categories from a pre-shared workflow stay
+# passable, so adoption can keep the existing configuration.
+valid rust none "" true "" ".github/workflows/codeql.yml:analyze/language:rust"
+valid actions none "" true "" ".github/workflows/codeql.yml:analyze/build-mode:none/language:actions"
+valid rust none "" true "" ".github/workflows/codeql.yaml:analyze"
+# A dot-stem filename segment is only degenerate as the legacy
+# workflow filename; a custom category keeps it.
+valid rust none "" true "" "/custom/..yml"
+valid rust none "" true "" "/custom/..yaml"
+invalid rust none "" true "" ".github/workflows/..yml:analyze"
+invalid rust none "" true "" ".github/workflows/...yml:analyze"
+invalid rust none "" true "" ".github/workflows/...yaml:analyze"
+# Only the filename's one extension strips: a stem ending in
+# the other extension is not a dot stem.
+valid rust none "" true "" ".github/workflows/..yaml.yml:analyze"
+valid rust none "" true "" ".github/workflows/..yml.yaml:analyze"
 invalid "" none security-and-quality true
 invalid cobol none security-and-quality true
 invalid rust sometimes security-and-quality true
@@ -326,5 +342,16 @@ invalid rust none ",security-extended" true
 invalid rust none "security-extended,,security-and-quality" true
 invalid rust none "" true "" "language:rust"
 invalid rust none "" true "" "/language: rust"
+invalid rust none "" true "" "github/workflows/codeql.yml:analyze/language:rust"
+invalid rust none "" true "" ".github/workflows/codeql.yml analyze"
+invalid rust none "" true "" "../codeql.yml:analyze/language:rust"
+invalid rust none "" true "" "//"
+invalid rust none "" true "" "/language:"
+invalid rust none "" true "" ".github/workflows/codeql.yml:analyze//language:rust"
+invalid rust none "" true "" ".github/workflows/codeql.yml:analyze/../language:rust"
+invalid rust none "" true "" ".github/workflows/..yml:analyze"
+invalid rust none "" true "" ".github/workflows/codeql.yml:analyze/./language:rust"
+invalid rust none "" true "" ".github/workflows/codeql.yml:analyze::rust"
+invalid rust none "" true "" "/language::rust"
 
 echo "codeql validate tests passed"
