@@ -2,6 +2,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# Absence and count guards parse the YAML: a quoted, spaced,
+# flow, anchored, or block-scalar spelling of the guarded key
+# is the same key to GitHub and invisible to a plain grep.
+yaml_check() { python3 "$here/../yaml-guards/check.py" "$@"; }
 
 # Every rust leg restores the cache; the stable legs save
 # only from main and the MSRV leg never saves, per job: a
@@ -10,7 +14,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 job_block() {
   awk -v job="  $1:" '
     $0 == job { in_job = 1; print; next }
-    in_job && /^  [a-z]/ { exit }
+    in_job && /^  [^ #]/ { exit }
     in_job { print }
   ' "$2"
 }
@@ -19,7 +23,7 @@ job_block() {
 step_block() {
   awk -v job="  $1:" -v needle="$2" '
     $0 == job { in_job = 1; next }
-    in_job && /^  [a-z]/ { exit }
+    in_job && /^  [^ #]/ { exit }
     in_job && /^      - / {
       if (found) { printf "%s", block; exit }
       block = ""; found = 0
@@ -44,16 +48,11 @@ grep -qx '          cache: "true"' <<< "$block" \
   || fail "rust template msrv rust-checks step does not set cache"
 grep -qx '          cache-restore-only: "true"' <<< "$block" \
   || fail "rust template msrv rust-checks step does not set cache-restore-only"
-if grep -qx '          cache-save-if-main: "true"' <<< "$block"; then
-  fail "rust template msrv rust-checks step saves the cache"
-fi
-for job in changes lint gate; do
-  block=$(job_block "$job" "$here/rust-ci.yml")
-  [ -n "$block" ] || fail "rust template has no $job job"
-  if grep -q 'cache' <<< "$block"; then
-    fail "rust template $job sets cache inputs"
-  fi
-done
+yaml_check no-step-with "$here/rust-ci.yml" msrv \
+  'shared-ci-actions/rust-checks' cache-save-if-main \
+  || fail "rust template msrv rust-checks step saves the cache"
+yaml_check no-cache-job "$here/rust-ci.yml" changes lint gate \
+  || fail "rust template cache-free job sets cache inputs"
 block=$(job_block docker "$here/docker.yml")
 [ -n "$block" ] || fail "docker template has no docker job"
 grep -qx '          cache-scope: tool' <<< "$block" \
@@ -67,9 +66,77 @@ grep -qx '          cache-save-if-main: "true"' <<< "$block" \
 # a source change that breaks the image build builds on the
 # pull request. paths and paths-ignore both filter.
 for template in rust-ci.yml docker.yml codeql.yml; do
-  if grep -Eq '^    paths(-ignore)?[[:space:]]*:' "$here/$template"; then
-    fail "$template trigger is paths-filtered"
-  fi
+  yaml_check no-trigger-paths "$here/$template" \
+    || fail "$template trigger is paths-filtered"
+done
+# The trigger set is exact in every template: an added
+# trigger (pull_request_target runs with the base
+# repository's secrets) passes positive trigger lines.
+test "$(yaml_check triggers "$here/rust-ci.yml")" \
+  = 'pull_request,push' || fail "rust template triggers"
+test "$(yaml_check triggers "$here/docker.yml")" \
+  = 'pull_request,push' || fail "docker template triggers"
+test "$(yaml_check triggers "$here/codeql.yml")" \
+  = 'pull_request,push,schedule' || fail "codeql template triggers"
+# The job set is exact in every template and every uses
+# value is the release placeholder: an added job or a
+# mutable third-party pin is not enumerated by named pins.
+test "$(yaml_check jobs "$here/rust-ci.yml")" \
+  = 'changes,gate,lint,msrv,rust-macos,rust-windows,test' \
+  || fail "rust template jobs"
+test "$(yaml_check jobs "$here/docker.yml")" = 'docker' \
+  || fail "docker template jobs"
+test "$(yaml_check jobs "$here/codeql.yml")" \
+  = 'analyze-actions,analyze-rust,changes' \
+  || fail "codeql template jobs"
+test "$(yaml_check jobs "$here/mutants.yml")" = 'mutants,report' \
+  || fail "mutants template jobs"
+test "$(yaml_check jobs "$here/cache-audit.yml")" = 'cache-audit' \
+  || fail "cache-audit template jobs"
+# Conditions and dependencies are enumerated exactly in
+# every template: a check step conditional on the event
+# skips on pull requests while the job and gate read
+# success, and an added needs skips the job when the added
+# dependency does not succeed.
+yaml_check if-exact "$here/rust-ci.yml" \
+  "job:test=needs.changes.outputs.code == 'true'" \
+  "job:msrv=needs.changes.outputs.code == 'true'" \
+  "job:rust-macos=needs.changes.outputs.code == 'true'" \
+  "job:rust-windows=needs.changes.outputs.code == 'true'" \
+  'job:gate=always()' \
+  'step:rust-macos:outcome=always()' \
+  || fail "rust template conditions"
+yaml_check needs-exact "$here/rust-ci.yml" \
+  'test=changes' 'msrv=changes' 'rust-macos=changes' \
+  'rust-windows=changes' \
+  'gate=changes,lint,msrv,rust-macos,rust-windows,test' \
+  || fail "rust template needs"
+yaml_check if-exact "$here/docker.yml" \
+  || fail "docker template conditions"
+yaml_check needs-exact "$here/docker.yml" \
+  || fail "docker template needs"
+yaml_check if-exact "$here/codeql.yml" \
+  "job:changes=github.event_name == 'pull_request'" \
+  "job:analyze-rust=!cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.code != 'false')" \
+  || fail "codeql template conditions"
+yaml_check needs-exact "$here/codeql.yml" \
+  'analyze-rust=changes' \
+  || fail "codeql template needs"
+yaml_check if-exact "$here/mutants.yml" \
+  "job:report=always() && github.event_name == 'schedule'" \
+  'step:mutants:=always()' 'step:mutants:=always()' \
+  'step:mutants:=always()' \
+  || fail "mutants template conditions"
+yaml_check needs-exact "$here/mutants.yml" \
+  'report=mutants' \
+  || fail "mutants template needs"
+yaml_check if-exact "$here/cache-audit.yml" \
+  || fail "cache-audit template conditions"
+yaml_check needs-exact "$here/cache-audit.yml" \
+  || fail "cache-audit template needs"
+for template in rust-ci.yml docker.yml codeql.yml mutants.yml cache-audit.yml; do
+  yaml_check template-uses "$here/$template" \
+    || fail "$template uses is not the placeholder"
 done
 # Every shared-ci pin in a template names the same release: the
 # template pins one release SHA for every action.
@@ -80,37 +147,40 @@ for template in rust-ci.yml docker.yml codeql.yml mutants.yml cache-audit.yml; d
     || fail "$template pin versions are not one v3.0.0: $versions"
 done
 # Each named pin is present: one version across the template
-# still passes when a pin line disappears.
-test "$(grep -c 'shared-ci-actions/paths-filter@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "1" \
-  || fail "rust template paths-filter pin"
-test "$(grep -c 'shared-ci-actions/lint@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "1" \
-  || fail "rust template lint pin"
-test "$(grep -c 'shared-ci-actions/rust-checks@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "4" \
-  || fail "rust template rust-checks pins"
-test "$(grep -c 'shared-ci-actions/read-rust-version@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "1" \
-  || fail "rust template read-rust-version pin"
-test "$(grep -c 'shared-ci-actions/gate@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "1" \
-  || fail "rust template gate pin"
-test "$(grep -c 'shared-ci-actions/rust-deny@<full-commit-sha> # v3.0.0' "$here/rust-ci.yml")" = "1" \
-  || fail "rust template rust-deny pin"
-test "$(grep -c 'shared-ci-actions/docker-build@<full-commit-sha> # v3.0.0' "$here/docker.yml")" = "1" \
-  || fail "docker template docker-build pin"
-test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' "$here/rust-ci.yml")" = "6" \
-  || fail "rust template checkout pins"
-test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' "$here/docker.yml")" = "1" \
-  || fail "docker template checkout pin"
+# still passes when a pin line disappears. The parser count
+# matches the commented-line count, so a respelled extra copy
+# without the version comment fails.
+assert_pin() { # template uses count version
+  local version_re=${4//./\\.}
+  test "$(grep -cE "$2 # $version_re\$" "$here/$1")" = "$3" \
+    || fail "$1 pin comment count: $2"
+  test "$(yaml_check uses-count "$here/$1" "$2")" = "$3" \
+    || fail "$1 pin count: $2"
+  # Occurrences by repository, any ref: an extra copy at a
+  # mutable ref is the incomplete-copy class, plain spelling
+  # included.
+  test "$(yaml_check uses-refs "${2%%@*}" "$here/$1" \
+    | wc -l | tr -d ' ')" = "$3" \
+    || fail "$1 pin occurrences: $2"
+}
+assert_pin rust-ci.yml 'geckonia/shared-ci-actions/paths-filter@<full-commit-sha>' 1 v3.0.0
+assert_pin rust-ci.yml 'geckonia/shared-ci-actions/lint@<full-commit-sha>' 1 v3.0.0
+assert_pin rust-ci.yml 'geckonia/shared-ci-actions/rust-checks@<full-commit-sha>' 4 v3.0.0
+assert_pin rust-ci.yml 'geckonia/shared-ci-actions/read-rust-version@<full-commit-sha>' 1 v3.0.0
+assert_pin rust-ci.yml 'geckonia/shared-ci-actions/gate@<full-commit-sha>' 1 v3.0.0
+assert_pin rust-ci.yml 'geckonia/shared-ci-actions/rust-deny@<full-commit-sha>' 1 v3.0.0
+assert_pin docker.yml 'geckonia/shared-ci-actions/docker-build@<full-commit-sha>' 1 v3.0.0
+assert_pin rust-ci.yml 'actions/checkout@<full-commit-sha>' 6 v7.0.1
+assert_pin docker.yml 'actions/checkout@<full-commit-sha>' 1 v7.0.1
 # Every template pin is a placeholder the copying repository
 # fills at one release: a real SHA here is tracked by no
 # Dependabot entry and goes stale silently.
 for template in rust-ci.yml docker.yml codeql.yml mutants.yml cache-audit.yml; do
-  if grep -Eq 'uses: [^ ]+@[0-9a-f]{40}' "$here/$template"; then
-    fail "$template carries a real pin SHA instead of the placeholder"
-  fi
+  yaml_check no-uses-sha "$here/$template" \
+    || fail "$template carries a real pin SHA instead of the placeholder"
 done
-test "$(grep -c 'actions/upload-artifact@<full-commit-sha> # v7.0.2' "$here/mutants.yml")" = "2" \
-  || fail "mutants template upload-artifact pins"
-test "$(grep -c 'actions/download-artifact@<full-commit-sha> # v8.0.2' "$here/mutants.yml")" = "1" \
-  || fail "mutants template download-artifact pin"
+assert_pin mutants.yml 'actions/upload-artifact@<full-commit-sha>' 2 v7.0.2
+assert_pin mutants.yml 'actions/download-artifact@<full-commit-sha>' 1 v8.0.2
 # The mutants matrix is concurrency-capped: the organisation
 # has 20 hosted runners in total, so an uncapped matrix eats
 # every runner and starves pull-request CI. Two parallel
@@ -196,9 +266,9 @@ done
 grep -qF 'Pull request variant: a separate workflow file' \
   "$here/mutants.yml" \
   || fail "mutants template pull-request variant is not separate"
-if grep -qF "github.event_name != 'pull_request'" "$here/mutants.yml"; then
-  fail "mutants template rotates by event in one workflow"
-fi
+yaml_check no-value-contains "$here/mutants.yml" \
+  "github.event_name != 'pull_request'" \
+  || fail "mutants template rotates by event in one workflow"
 # Scheduled templates queue rather than replace: schedule and
 # dispatch share one group on main, and cancel-in-progress
 # false alone lets a second dispatch replace a pending
@@ -209,19 +279,9 @@ fi
 # to be present still passes with pull_request added, and a
 # pull-request run consumes rotation numbers without
 # rotating. Both scheduled templates carry the same set.
-on_keys() {
-  awk '
-    /^on:/ { in_on = 1; next }
-    in_on && /^#/ { next }
-    in_on && /^[^ ]/ { exit }
-    in_on && /^  [\x27\x22]?[a-z_]+[\x27\x22]? *:/ {
-      sub(/:.*/, ""); gsub(/[\x27\x22 ]/, ""); print
-    }
-  ' "$1" | sort | paste -sd, -
-}
 for template in mutants.yml cache-audit.yml; do
-  test "$(on_keys "$here/$template")" = 'schedule,workflow_dispatch' \
-    || fail "$template triggers are not exactly schedule+workflow_dispatch: $(on_keys "$here/$template")"
+  test "$(yaml_check triggers "$here/$template")" = 'schedule,workflow_dispatch' \
+    || fail "$template triggers are not exactly schedule+workflow_dispatch"
   # shellcheck disable=SC2016
   for line in \
       '  schedule:' \
@@ -236,7 +296,7 @@ for template in mutants.yml cache-audit.yml; do
 done
 grep -qxF '  queue: max' "$here/../.github/workflows/cache-audit.yml" \
   || fail "cache-audit workflow does not wire:   queue: max"
-test "$(on_keys "$here/../.github/workflows/cache-audit.yml")" = 'schedule,workflow_dispatch' \
+test "$(yaml_check triggers "$here/../.github/workflows/cache-audit.yml")" = 'schedule,workflow_dispatch' \
   || fail "cache-audit workflow triggers are not exactly schedule+workflow_dispatch"
 sha256_stdin() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -276,12 +336,9 @@ assert_job_lines() {
       || fail "$template $job does not wire: $line"
   done
 }
-assert_no_job_line() {
-  local block
-  block=$(job_block "$1" "$here/$2")
-  if grep -q "$3" <<< "$block"; then
-    fail "$2 $1 must not carry: $3"
-  fi
+assert_no_job_key() {
+  yaml_check no-job-key "$here/$2" "$1" "$3" \
+    || fail "$2 $1 must not carry: $3"
 }
 # Triggers, permissions, and concurrency carry the documented
 # shape in both templates.
@@ -313,8 +370,8 @@ assert_job_lines changes rust-ci.yml \
   '      - id: filter' \
   '          persist-credentials: false' \
   '          fetch-depth: 0'
-assert_no_job_line changes rust-ci.yml '^    needs:'
-assert_no_job_line changes rust-ci.yml '^    if:'
+assert_no_job_key changes rust-ci.yml needs
+assert_no_job_key changes rust-ci.yml if
 # The lint job is unconditional, holds the pull-request write
 # permission dependency review needs, and checks out full
 # history for the narration scan.
@@ -327,8 +384,8 @@ assert_job_lines lint rust-ci.yml \
   '          persist-credentials: false' \
   '          fetch-depth: 0' \
   '          shellcheck-globs: "scripts/*.sh"'
-assert_no_job_line lint rust-ci.yml '^    needs:'
-assert_no_job_line lint rust-ci.yml '^    if:'
+assert_no_job_key lint rust-ci.yml needs
+assert_no_job_key lint rust-ci.yml if
 # Every heavy job needs changes and runs only on code.
 for job in test msrv rust-macos rust-windows; do
   assert_job_lines "$job" rust-ci.yml \
@@ -350,9 +407,8 @@ block=$(step_block test 'shared-ci-actions/rust-deny@' \
   "$here/rust-ci.yml")
 [ -n "$block" ] || fail "rust template test has no rust-deny step"
 for job in deny assets-drift; do
-  if grep -qx "  $job:" "$here/rust-ci.yml"; then
-    fail "rust template carries a separate $job job"
-  fi
+  yaml_check no-job "$here/rust-ci.yml" "$job" \
+    || fail "rust template carries a separate $job job"
 done
 # shellcheck disable=SC2016
 assert_job_lines msrv rust-ci.yml \
@@ -361,12 +417,26 @@ assert_job_lines msrv rust-ci.yml \
   '      - id: toolchain' \
   '          toolchain: ${{ steps.toolchain.outputs.value }}' \
   '          checks: check,test'
+# The macOS leg is continue-on-error with its checks outcome
+# published for the gate: a runner that never acquires the
+# job cancels it before any step, and only the gate verdict
+# separates that from a checks failure. The outcome step
+# always runs, so a cancellation after the checks finished
+# still publishes their outcome.
+# shellcheck disable=SC2016
 assert_job_lines rust-macos rust-ci.yml \
   '    runs-on: macos-latest' \
   '    timeout-minutes: 30' \
+  '    continue-on-error: true' \
+  '    outputs:' \
+  '      outcome: ${{ steps.outcome.outputs.value }}' \
+  '        id: checks' \
   '          toolchain: stable' \
   '          components: clippy,rustfmt' \
-  '          checks: clippy,test'
+  '          checks: clippy,test' \
+  '      - id: outcome' \
+  '        if: always()' \
+  '          CHECKS_OUTCOME: ${{ steps.checks.outcome }}'
 assert_job_lines rust-windows rust-ci.yml \
   '    runs-on: windows-latest' \
   '    timeout-minutes: 30' \
@@ -374,15 +444,89 @@ assert_job_lines rust-windows rust-ci.yml \
   '          components: clippy,rustfmt' \
   '          checks: clippy,test'
 # The gate needs every job, always runs, and aggregates the
-# needs results; it checks out nothing.
+# needs results; the macOS leg aggregates as an infra result
+# carrying its checks outcome, never in the plain results
+# where its cancellation would fail the gate. It checks out
+# nothing.
 # shellcheck disable=SC2016
 assert_job_lines gate rust-ci.yml \
   '    needs: [changes, lint, test, msrv, rust-macos, rust-windows]' \
   '    if: always()' \
   '    runs-on: ubuntu-latest' \
   '    timeout-minutes: 5' \
-  "          results: \${{ join(needs.*.result, ',') }}"
-assert_no_job_line gate rust-ci.yml 'actions/checkout@'
+  '            ${{ needs.changes.result }},${{ needs.lint.result }},${{ needs.test.result }},${{ needs.msrv.result }},${{ needs.rust-windows.result }}' \
+  '            rust-macos=${{ needs.rust-macos.result }}:${{ needs.rust-macos.outputs.outcome }}'
+yaml_check no-value-contains "$here/rust-ci.yml" 'join(needs' \
+  || fail "rust-ci.yml gate aggregates with join(needs)"
+# Only the macOS leg is continue-on-error, publishing its
+# checks outcome for the gate: anywhere else in a template
+# it masks the failure in needs or in the workflow
+# conclusion, at job level and at step level alike, in a
+# listed job or a newly added one. A literal false
+# condition disables a job or step the same way, the macOS
+# leg included: its continue-on-error publishes the checks
+# outcome, and a false condition on the leg itself skips the
+# checks while the gate reads the empty outcome as an infra
+# cancellation. The scheduled templates are pinned
+# whole-file above, so only the false-condition scan covers
+# them here; the mutants shard step is continue-on-error by
+# design inside that pin.
+for path in "$here"/*.yml "$here"/*.yaml; do
+  [ -e "$path" ] || continue
+  template=${path##*/}
+  yaml_check no-false-if "$path" \
+    || fail "$template carries a false condition"
+  case "$template" in
+    mutants.yml|cache-audit.yml) continue ;;
+    rust-ci.yml)
+      yaml_check coe "$path" --allow-job rust-macos \
+        || fail "$template continue-on-error outside the macOS leg"
+      ;;
+    *)
+      yaml_check coe "$path" \
+        || fail "$template is continue-on-error"
+      ;;
+  esac
+done
+# The checks id sits on the rust-checks step itself and the
+# outcome step publishes that outcome: either binding moved
+# or hardcoded masks a checks failure behind a warning.
+block=$(step_block rust-macos 'shared-ci-actions/rust-checks@' \
+  "$here/rust-ci.yml")
+grep -qx '        id: checks' <<< "$block" \
+  || fail "rust template checks id is not on the rust-checks step"
+block=$(step_block rust-macos 'id: outcome' "$here/rust-ci.yml")
+# shellcheck disable=SC2016
+for line in \
+    '        if: always()' \
+    '        env:' \
+    '          CHECKS_OUTCOME: ${{ steps.checks.outcome }}' \
+    '        run: echo "value=$CHECKS_OUTCOME" >> "$GITHUB_OUTPUT"'; do
+  grep -qxF "$line" <<< "$block" \
+    || fail "rust template outcome step does not wire: $line"
+done
+# The aggregated values sit inside the gate step itself: a
+# job-wide match still passes with a value moved to another
+# step, leaving the gate to read an empty input.
+block=$(step_block gate 'shared-ci-actions/gate@' "$here/rust-ci.yml")
+# shellcheck disable=SC2016
+for line in \
+    '        with:' \
+    '          results: >-' \
+    '            ${{ needs.changes.result }},${{ needs.lint.result }},${{ needs.test.result }},${{ needs.msrv.result }},${{ needs.rust-windows.result }}' \
+    '          infra-results: >-' \
+    '            rust-macos=${{ needs.rust-macos.result }}:${{ needs.rust-macos.outputs.outcome }}'; do
+  grep -qxF "$line" <<< "$block" \
+    || fail "rust template gate step does not wire: $line"
+done
+# A condition on the gate step skips the verdict while the
+# job still succeeds, masking every needed failure behind
+# the required check.
+yaml_check no-step-uses-key "$here/rust-ci.yml" gate \
+  'shared-ci-actions/gate' if \
+  || fail "rust template gate step carries a condition"
+yaml_check no-job-uses "$here/rust-ci.yml" gate 'actions/checkout' \
+  || fail "rust-ci.yml gate checks out"
 # The docker job builds the smoke image: context, tags, scope,
 # load, and no push, on the docker-build step itself.
 assert_job_lines docker docker.yml \
@@ -405,31 +549,12 @@ done
 # Every input a template passes exists on the action it names:
 # an unknown input only warns, so a renamed or not-yet-landed
 # input silently stops applying in the copying repository.
-template_inputs() {
-  awk '
-    /^      - uses: geckonia\/shared-ci-actions\// {
-      action = $3
-      sub(/^geckonia\/shared-ci-actions\//, "", action)
-      sub(/@.*/, "", action)
-      in_with = 0
-      next
-    }
-    /^      - / { action = ""; in_with = 0 }
-    action != "" && /^        with:$/ { in_with = 1; next }
-    in_with && /^          [a-z][a-z-]*:/ {
-      key = $1
-      sub(/:$/, "", key)
-      print action, key
-      next
-    }
-    in_with && !/^          / { in_with = 0 }
-  ' "$1"
-}
 for template in rust-ci.yml docker.yml codeql.yml; do
-  inputs=$(template_inputs "$here/$template")
+  inputs=$(yaml_check template-inputs "$here/$template")
   [ -n "$inputs" ] || fail "$template passes no action inputs"
   while read -r action key; do
-    grep -qx "  $key:" "$here/../$action/action.yml" \
+    grep -qxF "$key" \
+      <<< "$(yaml_check action-inputs "$here/../$action/action.yml")" \
       || fail "$template passes unknown $action input: $key"
   done <<< "$inputs"
 done
@@ -456,8 +581,8 @@ assert_job_lines changes codeql.yml \
   '          persist-credentials: false' \
   '          fetch-depth: 0' \
   '      - id: filter'
-assert_no_job_line changes codeql.yml '^    needs:'
-assert_no_job_line changes codeql.yml '^    permissions:'
+assert_no_job_key changes codeql.yml needs
+assert_no_job_key changes codeql.yml permissions
 assert_job_lines analyze-rust codeql.yml \
   '    name: Analyze (rust, none)' \
   '    needs: changes' \
@@ -484,8 +609,8 @@ assert_job_lines analyze-actions codeql.yml \
   '          language: actions' \
   '          build-mode: none' \
   '          queries: security-and-quality'
-assert_no_job_line analyze-actions codeql.yml '^    if:'
-assert_no_job_line analyze-actions codeql.yml '^    needs:'
+assert_no_job_key analyze-actions codeql.yml if
+assert_no_job_key analyze-actions codeql.yml needs
 # The scan inputs sit on the codeql step itself and the
 # classification inputs on their own steps, not on another
 # step of the job.
@@ -523,12 +648,10 @@ grep -qxF '          language: actions' <<< "$block" \
   || fail "codeql template analyze-actions codeql step does not wire language"
 # The analyze jobs carry the required check names directly:
 # no gate job sits behind either scan.
-if grep -Eq '^  gate' "$here/codeql.yml"; then
-  fail "codeql template carries a gate job"
-fi
-if grep -q 'shared-ci-actions/gate@' "$here/codeql.yml"; then
-  fail "codeql template pins the gate action"
-fi
+yaml_check no-job "$here/codeql.yml" gate \
+  || fail "codeql template carries a gate job"
+yaml_check no-uses "$here/codeql.yml" 'shared-ci-actions/gate' \
+  || fail "codeql template pins the gate action"
 # Triggers, permissions, and concurrency carry the documented
 # shape: push to main and the weekly schedule stay, the pull
 # request trigger carries no branch or path filter, the
@@ -559,15 +682,11 @@ grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' || (gi
   "$here/codeql.yml" || fail "codeql template cancel condition"
 # The query suite is named on both scans and results upload:
 # a downgraded suite or a suppressed upload fails here.
-test "$(grep -c '          queries: security-and-quality' \
-  "$here/codeql.yml")" = "2" || fail "codeql template query suites"
-if grep -q 'upload:' "$here/codeql.yml"; then
-  fail "codeql template sets upload"
-fi
-test "$(grep -c 'shared-ci-actions/paths-filter@<full-commit-sha> # v3.0.0' \
-  "$here/codeql.yml")" = "1" || fail "codeql template paths-filter pin"
-test "$(grep -c 'shared-ci-actions/codeql@<full-commit-sha> # v3.0.0' \
-  "$here/codeql.yml")" = "2" || fail "codeql template codeql pins"
-test "$(grep -c 'actions/checkout@<full-commit-sha> # v7.0.1' \
-  "$here/codeql.yml")" = "3" || fail "codeql template checkout pins"
+test "$(yaml_check with-count "$here/codeql.yml" queries \
+  security-and-quality)" = "2" || fail "codeql template query suites"
+yaml_check no-with-key "$here/codeql.yml" upload \
+  || fail "codeql template sets upload"
+assert_pin codeql.yml 'geckonia/shared-ci-actions/paths-filter@<full-commit-sha>' 1 v3.0.0
+assert_pin codeql.yml 'geckonia/shared-ci-actions/codeql@<full-commit-sha>' 2 v3.0.0
+assert_pin codeql.yml 'actions/checkout@<full-commit-sha>' 3 v7.0.1
 echo "templates tests passed"

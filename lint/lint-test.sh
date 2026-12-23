@@ -63,6 +63,16 @@ done
 # selection, and shellcheck presence asserts whenever the
 # actionlint check is selected, globs or not.
 action="$here/action.yml"
+yaml_check() { python3 "$here/../yaml-guards/check.py" "$@"; }
+# No step is disabled by a false condition, named or new.
+yaml_check no-false-if "$action" \
+  || fail "lint action carries a false condition"
+# Continue-on-error only on the named check steps: a new
+# coe step masks its failure behind the result step.
+yaml_check coe-allow-steps "$action" validate-typos \
+  validate-dependency-review install actionlint typos \
+  narration dependency-review-skip dependency-review \
+  || fail "lint action continue-on-error outside check steps"
 # Each step carries its own condition: a count of always()
 # gates passes with one step gated on another check, so
 # assert every step's exact condition and error handling.
@@ -79,20 +89,16 @@ step_lines() {
   ' "$action"
 }
 assert_step() {
-  local block
-  block=$(step_lines "      id: $1")
-  [ -n "$block" ] || fail "missing step id: $1"
+  # Parsed per step id: a quoted, spaced, or flow condition
+  # or continue-on-error key is the same key to GitHub.
+  local coe=none
+  [ "$3" = yes ] && coe=true
   if [ -n "$2" ]; then
-    grep -qxF "      if: $2" <<< "$block" \
-      || fail "step $1 condition is not: $2"
-  elif grep -q '^      if:' <<< "$block"; then
-    fail "step $1 has a condition"
-  fi
-  if [ "$3" = yes ]; then
-    grep -qx '      continue-on-error: true' <<< "$block" \
-      || fail "step $1 is not continue-on-error"
-  elif grep -q 'continue-on-error' <<< "$block"; then
-    fail "step $1 is continue-on-error"
+    yaml_check step "$action" "$1" "if=$2" "coe=$coe" \
+      || fail "step $1 condition or error handling differs"
+  else
+    yaml_check step "$action" "$1" if=none "coe=$coe" \
+      || fail "step $1 condition or error handling differs"
   fi
 }
 # shellcheck disable=SC2016
@@ -124,11 +130,9 @@ assert_step dependency-review \
 result_block=$(step_lines '    - name: Lint result')
 [ -n "$result_block" ] || fail "missing Lint result step"
 # shellcheck disable=SC2016
-grep -qxF '      if: ${{ always() }}' <<< "$result_block" \
-  || fail "result step does not always run"
-if grep -q 'continue-on-error' <<< "$result_block"; then
-  fail "result step is continue-on-error"
-fi
+yaml_check step "$action" 'Lint result' \
+  'if=${{ always() }}' coe=none \
+  || fail "result step does not always run without continue-on-error"
 # The narration step runs the checker self-test.
 grep -qx '        INPUT_SELF_TEST: "true"' \
   <<< "$(step_lines '      id: narration')" \
@@ -142,13 +146,8 @@ grep -q 'bash "$action_path/result.sh"' "$action" \
 # root, where their checks run: no working-directory on those
 # steps.
 for id in validate-typos validate-dependency-review; do
-  if awk -v id="id: $id" '
-      $0 ~ id { in_step = 1; next }
-      in_step && /^    - name:/ { exit }
-      in_step && /working-directory:/ { found = 1 }
-      END { exit(found ? 0 : 1) }' "$action"; then
-    fail "$id runs in inputs.working-directory, not the checkout root"
-  fi
+  yaml_check step "$action" "$id" no-key=working-directory \
+    || fail "$id runs in inputs.working-directory, not the checkout root"
 done
 
 # Input defaults and step wiring are asserted where they sit:

@@ -2,9 +2,13 @@
 name: gate
 description: >-
   Aggregate needed-job results for an always-run gate job:
-  success and skipped pass, failure and cancelled fail. The
-  gate job carries the required status check name while heavy
-  jobs behind paths-filter skip documentation-only changes.
+  success and skipped pass, failure, cancelled, and abandoned fail. An
+  infra-results leg passes with a warning when its runner
+  never finished the checks (cancelled, abandoned, or timed out) and
+  fails when the checks ran and failed or never ran on an
+  acquired runner. The gate job
+  carries the required status check name while heavy jobs
+  behind paths-filter skip documentation-only changes.
 author: Tomáš Chvátal
 inputs:
   results:
@@ -13,6 +17,17 @@ inputs:
       for example the needs context results of the heavy jobs.
       An unknown or empty result fails.
     required: true
+  infra-results:
+    description: >-
+      Continue-on-error legs whose runner may never acquire
+      the job, as name=result:outcome entries separated like
+      results. An outcome of failure fails the gate, as
+      does a success result with a skipped or empty outcome.
+      A cancelled or abandoned result or a cancelled outcome passes with
+      a warning naming the leg. An unknown, repeated,
+      malformed, or impossible entry fails.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -20,6 +35,7 @@ runs:
       shell: bash
       env:
         INPUT_RESULTS: ${{ inputs.results }}
+        INPUT_INFRA_RESULTS: ${{ inputs.infra-results }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         action_path=$(printf '%s' "$ACTION_PATH" | tr '\134' '/')

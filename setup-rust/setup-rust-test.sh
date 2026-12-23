@@ -227,9 +227,17 @@ mkdir -p "$pins/freshness" "$pins/rust-deny" "$pins/setup-rust" \
   "$pins/rust-checks" "$pins/actionlint"
 sha=$(printf '%040d' 0)
 cat >"$pins/freshness/action.yml" <<EOF
-      uses: taiki-e/install-action@$sha
+runs:
+  using: composite
+  steps:
+    - uses: taiki-e/install-action@$sha
+      with:
         tool: cargo-machete@0.10.1
+    - uses: taiki-e/install-action@$sha
+      with:
         tool: cargo-audit@0.23.0
+    - uses: taiki-e/install-action@$sha
+      with:
         tool: cargo-deny@0.21.0
 EOF
 cat >"$pins/freshness/freshness.sh" <<'EOF'
@@ -240,6 +248,11 @@ outdated_version=0.19.0
 cargo install "cargo-outdated@$outdated_version" --locked
 EOF
 cat >"$pins/rust-deny/action.yml" <<'EOF'
+runs:
+  using: composite
+  steps:
+    - uses: taiki-e/install-action@0000000000000000000000000000000000000000
+      with:
         tool: cargo-audit@0.23.0
 EOF
 cat >"$pins/rust-deny/rust-deny.sh" <<'EOF'
@@ -247,25 +260,45 @@ version=0.21.0
 audit_version=0.23.0
 EOF
 cat >"$pins/setup-rust/action.yml" <<EOF
-      uses: dtolnay/rust-toolchain@$sha
-      uses: Swatinem/rust-cache@$sha
-      uses: actions/github-script@$sha
-      uses: crate-ci/typos@$sha
-      uses: actions/dependency-review-action@$sha
-      uses: actions/attest-build-provenance@$sha
-      uses: github/codeql-action/init@$sha
-      uses: github/codeql-action/analyze@$sha
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@$sha
+    - uses: Swatinem/rust-cache@$sha
+    - uses: actions/github-script@$sha
+    - uses: crate-ci/typos@$sha
+    - uses: actions/dependency-review-action@$sha
+    - uses: actions/attest-build-provenance@$sha
+    - uses: github/codeql-action/init@$sha
+    - uses: github/codeql-action/analyze@$sha
+    - uses: taiki-e/install-action@$sha
+      with:
         tool: cargo-nextest@0.9.154
+    - uses: taiki-e/install-action@$sha
+      with:
         tool: sccache@0.21.0
+    - uses: taiki-e/install-action@$sha
+      with:
         tool: mold@3.0.0
-        sudo apt-get install -y -qq lld
+    - shell: bash
+      run: sudo apt-get install -y -qq lld
 EOF
 cat >"$pins/rust-checks/action.yml" <<'EOF'
-        sudo apt-get install -y -qq lld
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: sudo apt-get install -y -qq lld
 EOF
 {
-  echo 'ACTIONLINT_VERSION: 1.7.12'
-  printf 'ACTIONLINT_SHA256: %064d\n' 0
+  echo 'runs:'
+  echo '  using: composite'
+  echo '  steps:'
+  echo '    - shell: bash'
+  echo '      env:'
+  echo '        ACTIONLINT_VERSION: 1.7.12'
+  printf '        ACTIONLINT_SHA256: %064d\n' 0
+  echo '      run: "true"'
 } >"$pins/actionlint/action.yml"
 bash "$here/pin-guard.sh" "$pins" >"$tmp/log" 2>&1 \
   || { cat "$tmp/log"; fail "pin guard fixture"; }
@@ -281,24 +314,30 @@ pin_case() { # name mutation-command...
 pin_case "rust-cache pin vanished" \
   sed -i '/Swatinem\/rust-cache/d' "$tmp/pins-case/setup-rust/action.yml"
 pin_case "second sccache value" \
-  bash -c "echo '        tool: sccache@9.9.9' >>'$tmp/pins-case/rust-checks/action.yml'"
+  bash -c "printf '    - uses: taiki-e/install-action@$sha\n      with:\n        tool: sccache@9.9.9\n' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "script pin apart from action pin" \
   sed -i 's/^machete_version=.*/machete_version=0.0.1/' \
     "$tmp/pins-case/freshness/freshness.sh"
 pin_case "outdated pin vanished" \
   sed -i '/^outdated_version=/d' "$tmp/pins-case/freshness/freshness.sh"
 pin_case "apt install outside lld exemption" \
-  bash -c "echo '        sudo apt-get install -y -qq gcc' >>'$tmp/pins-case/rust-checks/action.yml'"
+  bash -c "printf '    - shell: bash\n      run: sudo apt-get install -y -qq gcc\n' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "lld line vanished" \
   sed -i '/apt-get install/d' "$tmp/pins-case/rust-checks/action.yml"
 pin_case "incomplete typos copy" \
-  bash -c "echo '      uses: crate-ci/typos@v1' >>'$tmp/pins-case/rust-checks/action.yml'"
+  bash -c "echo '    - uses: crate-ci/typos@v1' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "incomplete tool copy" \
-  bash -c "echo '        tool: sccache@latest' >>'$tmp/pins-case/rust-checks/action.yml'"
+  bash -c "printf '    - uses: taiki-e/install-action@$sha\n      with:\n        tool: sccache@latest\n' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "incomplete actionlint version copy" \
-  bash -c "echo 'ACTIONLINT_VERSION: latest' >>'$tmp/pins-case/rust-checks/action.yml'"
+  bash -c "printf '    - shell: bash\n      env:\n        ACTIONLINT_VERSION: latest\n      run: true\n' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "incomplete codeql copy" \
-  bash -c "echo '      uses: github/codeql-action/init@v3' >>'$tmp/pins-case/rust-checks/action.yml'"
+  bash -c "echo '    - uses: github/codeql-action/init@v3' >>'$tmp/pins-case/rust-checks/action.yml'"
+pin_case "quoted typos copy" \
+  bash -c "echo '    - \"uses\" : crate-ci/typos@v1' >>'$tmp/pins-case/rust-checks/action.yml'"
+pin_case "flow tool copy" \
+  bash -c "printf '    - uses: taiki-e/install-action@$sha\n      with: {tool: sccache@latest}\n' >>'$tmp/pins-case/rust-checks/action.yml'"
+pin_case "quoted actionlint version copy" \
+  bash -c "printf '    - shell: bash\n      env: {\"ACTIONLINT_VERSION\" : latest}\n      run: true\n' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "codeql pair split" \
   sed -i "s|codeql-action/analyze@$sha|codeql-action/analyze@$(printf '%040d' 1)|" \
     "$tmp/pins-case/setup-rust/action.yml"

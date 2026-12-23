@@ -1302,16 +1302,26 @@ grep -qF 'steps.validate.outputs.result' "$here/action.yml" \
   || fail "shard-cap result not read from validate step"
 grep -qF "'tool-failed'" "$here/action.yml" \
   || fail "install/cache failure result not named"
-[ "$(grep -cF "steps.mutants.outcome == 'failure'" "$here/action.yml")" -eq 6 ] \
+[ "$(python3 "$here/../yaml-guards/check.py" value-count \
+    "$here/action.yml" "steps.mutants.outcome == 'failure'")" -eq 6 ] \
   || fail "mutants step failure not synthesised in every output"
 grep -qF "steps.mutants.outputs.result || steps.validate.outputs.result || ((steps.validate.outcome" "$here/action.yml" \
   || fail "emitted outputs do not take precedence over synthesis"
-grep -qF "validate.outputs.result == 'budget-exceeded'" "$here/action.yml" \
-  && fail "shard cap reruns the mutants step"
-[ "$(grep -cF 'MUTANTS_VALIDATE_ONLY: "1"' "$here/action.yml")" -eq 1 ] \
+python3 "$here/../yaml-guards/check.py" no-value-contains \
+  "$here/action.yml" "validate.outputs.result == 'budget-exceeded'" \
+  || fail "shard cap reruns the mutants step"
+# Parsed env counts: a quoted or spaced env key is the same
+# key to GitHub and invisible to a plain-spelling count.
+[ "$(python3 "$here/../yaml-guards/check.py" env-count \
+    "$here/action.yml" MUTANTS_VALIDATE_ONLY 1)" -eq 1 ] \
   || fail "validate step does not pin validate-only on"
-[ "$(grep -cF 'MUTANTS_VALIDATE_ONLY: "0"' "$here/action.yml")" -eq 1 ] \
+[ "$(python3 "$here/../yaml-guards/check.py" env-count \
+    "$here/action.yml" MUTANTS_VALIDATE_ONLY 0)" -eq 1 ] \
   || fail "run step does not pin validate-only off against inherited job env"
+[ "$(python3 "$here/../yaml-guards/check.py" env-values \
+    MUTANTS_VALIDATE_ONLY "$here/action.yml" \
+    | wc -l | tr -d ' ')" -eq 2 ] \
+  || fail "validate-only env occurrences"
 reset_case; VALIDATE_ONLY=yes expect_rc 1
 grep_q 'result=tool-failed' "$tmp/output.txt"
 grep_q 'invalid MUTANTS_VALIDATE_ONLY' "$tmp/log"
@@ -1331,8 +1341,14 @@ grep_q 'args must not name --copy-vcs=false; use the copy-vcs input' "$tmp/log"
 reset_case; ARGS='--no-shuffle --copy_git true' expect_rc 1
 grep_q 'args must not name --copy_git; use the copy-vcs input' "$tmp/log"
 # shellcheck disable=SC2016 # literal action expression
-[ "$(grep -cF 'MUTANTS_COPY_VCS: ${{ inputs.copy-vcs }}' "$here/action.yml")" -eq 2 ] \
+[ "$(python3 "$here/../yaml-guards/check.py" env-count \
+    "$here/action.yml" MUTANTS_COPY_VCS \
+    '${{ inputs.copy-vcs }}')" -eq 2 ] \
   || fail "action does not pass copy-vcs to both steps"
+[ "$(python3 "$here/../yaml-guards/check.py" env-values \
+    MUTANTS_COPY_VCS "$here/action.yml" \
+    | wc -l | tr -d ' ')" -eq 2 ] \
+  || fail "copy-vcs env occurrences"
 # Step blocks are extracted before asserting wiring: a
 # whole-file count passes with a line moved to another
 # step, and the harness supplies the variables itself, so

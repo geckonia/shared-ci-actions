@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# This repository's own workflows carry no false condition,
+# and continue-on-error only where enumerated: the
+# macos-tests job, the designed-failure fixture steps, the
+# gate infra-leg checks steps, and the verdict steps whose
+# outcomes the verdict assertion reads. Every other workflow
+# carries none. Run from two jobs (test and
+# gate-infra-verdict) so a false condition disabling either
+# job is caught by the other.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+cd "$here"
+python3 yaml-guards/check.py no-false-if \
+  '.github/workflows/*.yml' '.github/workflows/*.yaml'
+# The ci workflow runs on every pull request and main push:
+# a paths filter or an added trigger disables or reroutes
+# the guard jobs themselves.
+test "$(python3 yaml-guards/check.py trigger-config \
+  .github/workflows/ci.yml)" \
+  = "pull_request=;push={branches=[main]}"
+test "$(python3 yaml-guards/check.py trigger-config \
+  .github/workflows/cache-audit.yml)" \
+  = "schedule=[{cron=17 4 * * 3}];workflow_dispatch="
+python3 yaml-guards/check.py no-trigger-paths \
+  '.github/workflows/*.yml' '.github/workflows/*.yaml'
+python3 yaml-guards/check.py coe .github/workflows/ci.yml \
+  --allow-job macos-tests \
+    --allow-step fixtures:flagged \
+    --allow-step fixtures:typos-isolated \
+    --allow-step fixtures:lockfile-base \
+    --allow-step fixtures:read-rust-version-invalid \
+    --allow-step fixtures:freshness-check \
+    --allow-step fixtures:freshness-deny-args \
+    --allow-step fixtures:codeql-combo \
+    --allow-step fixtures:codeql-manual \
+    --allow-step fixtures:dependency-review-severity \
+    --allow-step fixtures:assets-drift-mode \
+    --allow-step fixtures:assets-drift-overlap \
+    --allow-step fixtures:debug-rerun-repository \
+    --allow-step fixtures:toolchain-pin-ref \
+    --allow-step fixtures:toolchain-pin-flow \
+    --allow-step fixtures:codeql-whitespace \
+    --allow-step fixtures:codeql-noop \
+    --allow-step fixtures:rust-deny-manifest \
+    --allow-step fixtures:rust-checks-toolchain \
+    --allow-step fixtures:rust-checks-cache \
+    --allow-step fixtures:setup-rust-linker \
+    --allow-step fixtures:setup-rust-cache \
+    --allow-step fixtures:rust-checks-runner \
+    --allow-step fixtures:setup-rust-sccache-stack \
+    --allow-step fixtures:cache-audit-budget \
+    --allow-step fixtures:lint-checks \
+    --allow-step fixtures:gate-failure \
+    --allow-step fixtures:docker-push-tags \
+    --allow-step fixtures:paths-filter-base \
+    --allow-step fixtures:paths-filter-option-base \
+    --allow-step fixtures:docker-empty-push \
+    --allow-step fixtures:docker-load-push \
+    --allow-step fixtures:docker-empty-cache-restore \
+    --allow-step fixtures:mutants-shard-cap \
+    --allow-step gate-infra-failure-leg:fixture-failure-checks \
+    --allow-step gate-infra-timeout-leg:fixture-timeout-checks \
+    --allow-step gate-infra-verdict:failure-verdict \
+    --allow-step gate-infra-verdict:timeout-verdict \
+    --allow-step gate-infra-verdict:macos-verdict
+# Conditions and dependencies are enumerated too: a guard
+# job conditional on the event, or needing the
+# continue-on-error leg, skips exactly where it is needed.
+python3 yaml-guards/check.py if-exact .github/workflows/ci.yml \
+  'job:gate-infra-verdict=always()' \
+  'step:macos-tests:outcome=always()' \
+  'step:gate-infra-failure-leg:outcome=always()' \
+  'step:gate-infra-timeout-leg:outcome=always()'
+python3 yaml-guards/check.py needs-exact .github/workflows/ci.yml \
+  'gate-infra-verdict=gate-infra-failure-leg,gate-infra-timeout-leg,macos-tests'
+for workflow in .github/workflows/*.yml .github/workflows/*.yaml; do
+  [ -e "$workflow" ] || continue
+  [ "$workflow" = .github/workflows/ci.yml ] && continue
+  python3 yaml-guards/check.py coe "$workflow"
+  python3 yaml-guards/check.py if-exact "$workflow"
+  python3 yaml-guards/check.py needs-exact "$workflow"
+done

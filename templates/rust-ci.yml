@@ -88,22 +88,36 @@ jobs:
           cache: "true"
           cache-restore-only: "true"
 
+  # The macOS leg is continue-on-error: a runner that never
+  # acquires the job cancels it before any step runs, and
+  # that cancellation must not fail the workflow. The checks
+  # outcome travels to the gate job, which fails when the
+  # checks ran and failed and warns when they did not run.
   rust-macos:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
+    continue-on-error: true
+    outputs:
+      outcome: ${{ steps.outcome.outputs.value }}
     steps:
       - uses: actions/checkout@<full-commit-sha> # v7.0.1
         with:
           persist-credentials: false
       - uses: geckonia/shared-ci-actions/rust-checks@<full-commit-sha> # v3.0.0
+        id: checks
         with:
           toolchain: stable
           components: clippy,rustfmt
           checks: clippy,test
           cache: "true"
           cache-save-if-main: "true"
+      - id: outcome
+        if: always()
+        env:
+          CHECKS_OUTCOME: ${{ steps.checks.outcome }}
+        run: echo "value=$CHECKS_OUTCOME" >> "$GITHUB_OUTPUT"
 
   rust-windows:
     needs: changes
@@ -123,7 +137,11 @@ jobs:
           cache-save-if-main: "true"
 
   # The required status check. A skipped heavy job passes the
-  # gate; a failed or cancelled one fails it.
+  # gate; a failed or cancelled one fails it. The macOS leg
+  # aggregates as an infra result instead: its cancellation
+  # warns, its checks failure fails. The plain results list
+  # names every other needed job explicitly; a job added to
+  # needs without a results entry is ungated.
   gate:
     needs: [changes, lint, test, msrv, rust-macos, rust-windows]
     if: always()
@@ -132,4 +150,7 @@ jobs:
     steps:
       - uses: geckonia/shared-ci-actions/gate@<full-commit-sha> # v3.0.0
         with:
-          results: ${{ join(needs.*.result, ',') }}
+          results: >-
+            ${{ needs.changes.result }},${{ needs.lint.result }},${{ needs.test.result }},${{ needs.msrv.result }},${{ needs.rust-windows.result }}
+          infra-results: >-
+            rust-macos=${{ needs.rust-macos.result }}:${{ needs.rust-macos.outputs.outcome }}

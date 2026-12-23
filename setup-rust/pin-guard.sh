@@ -14,26 +14,51 @@ set -euo pipefail
 
 fail() { echo "::error::$*" >&2; exit 1; }
 
+checker=$(cd "$(dirname "$0")/.." && pwd)/yaml-guards/check.py
 cd "${1:-.}"
+
+yaml_check() { python3 "$checker" "$@"; }
 
 check_single() { # label pattern files...
   local label=$1 pattern=$2; shift 2
-  local values occurrence total complete
-  # Every occurrence counts: an incomplete copy does not match
-  # the complete pattern, so counting complete forms alone
-  # lets a mutable-tag copy hide beside them.
+  local values total complete
+  # Every occurrence counts, parsed: a quoted, spaced, flow,
+  # or anchored copy is the same pin to GitHub and invisible
+  # to a plain-spelling grep, so the occurrence count comes
+  # from the parser and the complete-form count from the
+  # text, version comment included where the pattern has one.
   case "$pattern" in
-    *@*) occurrence="${pattern%%@*}@" ;;
-    *) occurrence="${pattern%%:*}:" ;;
+    'tool: '*)
+      local tool=${pattern#tool: }
+      tool=${tool%%@*}
+      values=$(yaml_check tool-values "$tool" "$@")
+      ;;
+    *@*)
+      local repo=${pattern%%@*}
+      repo=${repo%%/\(*}
+      values=$(yaml_check uses-refs "$repo" "$@")
+      ;;
+    *)
+      values=$(yaml_check env-values "${pattern%%:*}" "$@")
+      ;;
   esac
-  total=$(grep -rhoF "$occurrence" "$@" 2>/dev/null | wc -l | tr -d ' ')
-  complete=$(grep -rhoE "$pattern" "$@" 2>/dev/null | wc -l | tr -d ' ')
+  # Empty lines are occurrences with no ref or value.
+  if [ -z "$values" ]; then total=0; else
+    total=$(printf '%s\n' "$values" | wc -l | tr -d ' ')
+  fi
+  if [ "$#" -eq 0 ]; then
+    fail "$label pin: no action files"
+  fi
+  complete=$(grep -rhoE "$pattern" "$@" 2>/dev/null | wc -l | tr -d ' ' || true)
   if [ "$total" -ne "$complete" ]; then
     fail "$label pin has incomplete copies: $total occurrences, $complete complete"
   fi
-  values=$(grep -rhoE "$pattern" "$@" 2>/dev/null | sort -u || true)
+  if [ -z "$values" ]; then
+    fail "$label pin not found"
+  fi
+  values=$(printf '%s\n' "$values" | sort -u)
   local count
-  count=$(printf '%s' "$values" | grep -c . || true)
+  count=$(printf '%s\n' "$values" | wc -l | tr -d ' ')
   if [ "$count" -eq 0 ]; then
     fail "$label pin not found"
   fi
@@ -47,8 +72,7 @@ check_script_pin() { # label script variable action-file tool
   local label=$1 script=$2 variable=$3 action=$4 tool=$5
   local script_value action_value
   script_value=$(sed -n "s/^$variable=//p" "$script")
-  action_value=$(grep -rhoE "tool: $tool@[0-9.]+" "$action" \
-    | sed "s/tool: $tool@//" | sort -u || true)
+  action_value=$(yaml_check tool-values "$tool" "$action" | sort -u)
   if [ -z "$script_value" ] || [ -z "$action_value" ]; then
     fail "$label pin missing: script $script, action $action"
   fi
@@ -64,8 +88,8 @@ check_script_pin() { # label script variable action-file tool
   echo "$label: $tool@$script_value"
 }
 
-# shellcheck disable=SC2086
-action_files=$(printf '%s ' */action.yml)
+action_files=$(find . -path ./.git -prune -o \
+  \( -name action.yml -o -name action.yaml \) -print)
 # shellcheck disable=SC2086
 check_single dtolnay/rust-toolchain 'dtolnay/rust-toolchain@[0-9a-f]{40}' $action_files
 # shellcheck disable=SC2086
@@ -83,28 +107,11 @@ check_single actions/dependency-review-action \
 check_single actions/attest-build-provenance \
   'actions/attest-build-provenance@[0-9a-f]{40}' $action_files
 # The codeql init and analyze steps are one pin pair: the SHA
-# holds one value across both step names.
+# holds one value across both step names, parsed like the
+# other action pins.
 # shellcheck disable=SC2086
-# shellcheck disable=SC2086
-codeql_total=$(grep -rhoE 'github/codeql-action/(init|analyze)@' \
-  $action_files | wc -l | tr -d ' ')
-# shellcheck disable=SC2086
-codeql_complete=$(grep -rhoE 'github/codeql-action/(init|analyze)@[0-9a-f]{40}' \
-  $action_files | wc -l | tr -d ' ')
-if [ "$codeql_total" -ne "$codeql_complete" ]; then
-  fail "github/codeql-action pin has incomplete copies: $codeql_total occurrences, $codeql_complete complete"
-fi
-# shellcheck disable=SC2086
-codeql_values=$(grep -rhoE 'github/codeql-action/(init|analyze)@[0-9a-f]{40}' \
-  $action_files | sed 's/.*@//' | sort -u || true)
-codeql_count=$(printf '%s' "$codeql_values" | grep -c . || true)
-if [ "$codeql_count" -eq 0 ]; then
-  fail "github/codeql-action pin not found"
-fi
-if [ "$codeql_count" -gt 1 ]; then
-  fail "github/codeql-action pin holds more than one value: $codeql_values"
-fi
-echo "github/codeql-action: $codeql_values"
+check_single github/codeql-action \
+  'github/codeql-action/(init|analyze)@[0-9a-f]{40}' $action_files
 for tool in cargo-audit cargo-deny cargo-machete cargo-nextest \
             sccache mold; do
   # shellcheck disable=SC2086
@@ -150,7 +157,10 @@ echo "cargo-outdated: cargo-outdated@$outdated_pin"
 # The exemption is exactly the setup-rust and rust-checks lld
 # installs; any other apt-get install, or either line changing
 # or vanishing, fails.
-apt_lines=$(grep -rh 'apt-get install' -- */action.yml || true)
+# Parsed install lines from run and env values, apt and
+# apt-get, continuations joined.
+# shellcheck disable=SC2086
+apt_lines=$(yaml_check install-lines $action_files)
 apt_count=$(printf '%s' "$apt_lines" | grep -c . || true)
 if [ "$apt_count" -ne 2 ]; then
   fail "apt-get install lines: want the two exempt lld installs, found $apt_count: $apt_lines"

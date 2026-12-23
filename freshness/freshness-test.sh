@@ -252,10 +252,18 @@ grep -qx 'deny=false' "$tmp/out" || fail "validate output deny"
 
 # The run step pins validate-only off against an inherited job
 # environment, and an unknown value fails instead of running.
-[ "$(grep -cF 'FRESHNESS_VALIDATE_ONLY: "1"' "$script_dir/action.yml")" -eq 1 ] \
+# Parsed env counts: a quoted or spaced env key is the same
+# key to GitHub and invisible to a plain-spelling count.
+[ "$(python3 "$script_dir/../yaml-guards/check.py" env-count \
+    "$script_dir/action.yml" FRESHNESS_VALIDATE_ONLY 1)" -eq 1 ] \
   || fail "validate step does not pin validate-only on"
-[ "$(grep -cF 'FRESHNESS_VALIDATE_ONLY: "0"' "$script_dir/action.yml")" -eq 1 ] \
+[ "$(python3 "$script_dir/../yaml-guards/check.py" env-count \
+    "$script_dir/action.yml" FRESHNESS_VALIDATE_ONLY 0)" -eq 1 ] \
   || fail "run step does not pin validate-only off against inherited job env"
+[ "$(python3 "$script_dir/../yaml-guards/check.py" env-values \
+    FRESHNESS_VALIDATE_ONLY "$script_dir/action.yml" \
+    | wc -l | tr -d ' ')" -eq 2 ] \
+  || fail "validate-only env occurrences"
 if FRESHNESS_VALIDATE_ONLY=yes INPUT_CHECKS="lockfile" \
     bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
   fail "unknown validate-only value accepted"

@@ -64,6 +64,9 @@ bash narration-check/narration-test.sh
 bash dependabot-automerge/dependabot-automerge-test.sh
 bash attest-provenance/attest-provenance-test.sh
 python3 -m unittest discover -s narration-check/tests
+python3 -m unittest discover -s yaml-guards/tests
+python3 yaml-guards/check.py parse '**/action.yml' '**/action.yaml' 'templates/*.yml' 'templates/*.yaml' '.github/workflows/*.yml' '.github/workflows/*.yaml'
+bash yaml-guards/workflow-guards.sh
 python3 -m unittest discover -s read-rust-version
 python3 narration-check/scripts/check-narration-comments.py --self-test
 python3 narration-check/scripts/check-narration-comments.py --all
@@ -78,8 +81,11 @@ repeated in `lint`, every occurrence counted so an incomplete
 copy fails), the setup-rust pin guard (one value, existence,
 and complete form per repeated toolchain, cache, installer,
 and prebuilt-tool pin, script pins against action pins, and
-the lld apt exemption shape), the release suites on macOS
-bash 3.2, a `lockfile-crates` fixture run and `mutants`
+and lld apt exemption shape), the release and gate suites
+on macOS bash 3.2 in a continue-on-error `macos-tests` leg
+whose outcome the `gate-infra-verdict` job aggregates with
+the gate infra-leg fixtures (a checks-failure leg and a
+timeout leg), a `lockfile-crates` fixture run and `mutants`
 fixture runs (no-scope and nonempty diff) in the `test`
 job, a `lint` job running the local `lint` action
 (actionlint with shellcheck, typos, narration, and
@@ -133,7 +139,13 @@ shared repository has no Cargo project for them to check.
   invalid-YAML workflow file, a duplicate mapping key, a non-string job or step `uses:` value, a
   ref-less dtolnay uses value, a non-SHA pin, more than one pin, or a future-dated pin exit
   non-zero. `toolchain-pin` parses workflow YAML with PyYAML and exits non-zero when `python3`
-  cannot import it. An empty or installation-token `post-release-bump` token, a non-bare released or
+  cannot import it. The `yaml-guards` checker parses the templates, actions, and
+  workflows for the suites' absence and count guards (no paths-filtered trigger, no
+  false condition, continue-on-error only on the named leg, input defaults, repeated
+  pin occurrences), so a quoted, spaced, flow, anchored, or block-scalar spelling of
+  a guarded key fails the same way; it exits non-zero on invalid YAML, a duplicate
+  mapping key, or a `python3` that cannot import PyYAML. Positive exact-line greps
+  stay: a respelling there fails the test instead of evading it. An empty or installation-token `post-release-bump` token, a non-bare released or
   next version, a dirty checkout, a bump changing nothing, and a change outside the allowed paths
   exit non-zero; a pre-release or an already-moved main is a no-op success. An empty or
   installation-token `lockfile-refresh` token, a token without push or pull-requests write, a dirty
@@ -182,7 +194,7 @@ shared repository has no Cargo project for them to check.
   `crates-publish` unknown registry state exit non-zero.
   An option-like or unresolvable `paths-filter` base exits 2, and an empty diff, an
   all-zero base, and a rename or copy with a code side classify as code, never docs-only.
-  An unknown or empty `gate` result exits 2; `failure` and `cancelled` fail the gate. An
+  An unknown or empty `gate` result exits 2; `failure`, `cancelled`, and `abandoned` fail the gate. A `gate` infra-results entry that is unknown, repeated, malformed, or impossible exits 2; its `failure` outcome or result fails the gate, a success result with a skipped or empty outcome fails it, and a cancelled or abandoned result or cancelled outcome warns and passes. An
   unknown, empty, or repeated `lint` check exits 2; the typos and dependency-review
   sibling validators run at the checkout root and only for a selected check, every
   selected check runs after an installer or validator failure, and the result step names

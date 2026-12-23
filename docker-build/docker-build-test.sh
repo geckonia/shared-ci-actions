@@ -3,6 +3,17 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# Simulated cache reports never append to the runner
+# summary this suite runs under: clear it for the whole
+# suite (the dedicated summary assertion sets its own
+# file) and pin the ambient file size across the report
+# invocations below.
+ambient_summary=${GITHUB_STEP_SUMMARY:-}
+ambient_size=0
+if [ -n "$ambient_summary" ] && [ -f "$ambient_summary" ]; then
+  ambient_size=$(wc -c < "$ambient_summary")
+fi
+unset GITHUB_STEP_SUMMARY
 mkdir -p "$tmp/context"
 printf 'FROM scratch\n' > "$tmp/context/Dockerfile"
 
@@ -266,6 +277,10 @@ for var in CACHE_SCOPE CACHE_MODE CACHE_WRITE CACHE_RESTORE \
     fail "report accepted an empty $var"
   fi
 done
+if [ -n "$ambient_summary" ] && [ -f "$ambient_summary" ]; then
+  test "$(wc -c < "$ambient_summary")" = "$ambient_size" \
+    || fail "simulated cache report wrote to the ambient summary"
+fi
 
 # The outputs name the build step values, and the buildx
 # setup step is present with a complete pin: without it the
