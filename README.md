@@ -1186,9 +1186,22 @@ gating mistake runs heavy jobs
 instead of skipping them. Heavy jobs gate on the `code`
 output; an always-run `gate` job needs them, aggregates their
 results (`success` and `skipped` pass, `failure` and
-`cancelled` fail), and carries the required status check name,
+`cancelled` and `abandoned` fail), and carries the required status check name,
 so a documentation-only change leaves no required check
-pending. Live and end-to-end jobs stay unconditional and do
+pending. A leg whose runner may never acquire the job (the
+macOS leg in the template) is `continue-on-error`, publishes
+its checks outcome as a job output, and aggregates through
+the gate `infra-results` input as `name=result:outcome`: a
+checks outcome of `failure` fails the gate, a success result
+with a skipped or empty outcome fails it too (the runner
+acquired the job but the checks never ran), and a cancelled or
+abandoned result or a cancelled outcome passes with a warning naming
+the leg, so runner capacity cancelling the job before any
+step runs does not fail the workflow and a real checks
+failure still does. The plain results list names every other
+needed job explicitly; a job added to `needs` without a
+results entry is ungated. The gate job, not the leg, carries
+the required status check name for such a leg. Live and end-to-end jobs stay unconditional and do
 not consume the paths-filter output. The checkout needs full
 history for the diff base. `templates/rust-ci.yml` is the
 whole shape with timeout defaults: the lint checks run in
@@ -1432,7 +1445,8 @@ saves it; the MSRV leg restores and never saves.
 | `mutants` | `rotate-slice` / `rotation` | `false` / empty | Rotating window over an oversized scope; rotation required with rotate-slice, refused without it, consecutive across rotating runs, and rotation refuses a diff scope. Applied slice in the `rotation`/`window` outputs, empty on a whole-scope run. |
 | `dependabot-automerge` | `mode` / `token` / `pr-number` / `dependencies-json` / `excluded-dependencies` / `repository` | required / required / required / empty / empty / calling repo | Policy inputs. |
 | `paths-filter` | `base` / `ignore-patterns` / `working-directory` | empty / documentation set / `.` | Diff classification; outputs `docs-only`, `code`, `changed-count`. |
-| `gate` | `results` | required | Needed-job results; `success` and `skipped` pass, `failure` and `cancelled` fail. |
+| `gate` | `results` | required | Needed-job results; `success` and `skipped` pass, `failure`, `cancelled`, and `abandoned` fail. |
+| `gate` | `infra-results` | empty | Continue-on-error legs as `name=result:outcome`; a `failure` outcome or result fails, a success result with a skipped or empty outcome fails, a cancelled or abandoned result or cancelled outcome warns and passes. Unknown, repeated, malformed, or impossible entries fail. |
 | `lint` | `checks` | `actionlint,typos,narration,dependency-review` | Checks to run in one job. Unknown, empty, or repeated checks fail. |
 | `lint` | `shellcheck-globs` | `scripts/*.sh .github/workflows/*.sh` | Shellcheck globs; empty skips shellcheck. |
 | `lint` | `typos-files` / `typos-config` / `typos-isolated` | empty / empty / `false` | Typos inputs, as the `typos` action. |

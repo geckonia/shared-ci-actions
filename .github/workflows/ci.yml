@@ -37,6 +37,30 @@ jobs:
       - name: Action script tests
         run: |
           python3 -m unittest discover -s read-rust-version
+          python3 -m unittest discover -s yaml-guards/tests
+          # Every action, template, and workflow parses with
+          # no duplicate mapping key: a respelled duplicate is
+          # read differently by GitHub and by the guards. No
+          # action or workflow disables a job or step with a
+          # false condition, and continue-on-error lives only
+          # in the lint action's named check steps (its suite
+          # enumerates them) and this workflow's enumerated
+          # jobs and steps (workflow-guards.sh, also run by
+          # the gate-infra-verdict job so disabling either
+          # job is caught by the other).
+          python3 yaml-guards/check.py parse '**/action.yml' \
+            '**/action.yaml' 'templates/*.yml' \
+            'templates/*.yaml' '.github/workflows/*.yml' \
+            '.github/workflows/*.yaml'
+          python3 yaml-guards/check.py no-false-if \
+            '**/action.yml' '**/action.yaml'
+          for action in $(find . -path ./.git -prune -o \
+              \( -name action.yml -o -name action.yaml \) \
+              -print | grep -vx -e ./lint/action.yml \
+              -e ./lint/action.yaml); do
+            python3 yaml-guards/check.py coe "$action"
+          done
+          bash yaml-guards/workflow-guards.sh
           bash actionlint/shellcheck-test.sh
           bash typos/validate-test.sh
           bash freshness/freshness-test.sh
@@ -71,6 +95,7 @@ jobs:
           bash templates/templates-test.sh
           bash narration-check/narration-test.sh
           bash dependabot-automerge/dependabot-automerge-test.sh
+          shopt -s nullglob
           # Repeated pins are one version. Each copy is checked
           # complete before the values compare: counting unique
           # matches across both files still passes when one copy
@@ -97,31 +122,32 @@ jobs:
           test "$(grep -cE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' lint/action.yml)" = "1"
           test "$(grep -hoE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' actionlint/action.yml lint/action.yml | sed 's|^[[:space:]]*||' | sort -u | wc -l | tr -d ' ')" = "1"
           # No third copy hides in another action: every
-          # occurrence counts, so an incomplete copy (a
-          # mutable tag, a missing version comment) fails
+          # occurrence counts, parsed, so a quoted, spaced,
+          # flow, or anchored copy without the complete form
+          # (a mutable tag, a missing version comment) fails
           # instead of hiding behind the complete forms. The
           # checkout pin repeated through the workflows is
           # one complete value in every job.
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: crate-ci/typos@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/dependency-review-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/attest-build-provenance@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
-          test "$(grep -hcE '^[[:space:]]+ACTIONLINT_VERSION: [0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
-          test "$(grep -hcE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: crate-ci/typos@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/dependency-review-action@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/attest-build-provenance@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
-          test "$(grep -hcE '^[[:space:]]+ACTIONLINT_VERSION:' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
-          test "$(grep -hcE '^[[:space:]]+ACTIONLINT_SHA256:' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "2"
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: github/codeql-action/init@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: github/codeql-action/analyze@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/setup-buildx-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/setup-buildx-action@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/build-push-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
-          test "$(grep -hcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/build-push-action@' ./*/action.yml | awk '{ n += $1 } END { print n }')" = "1"
-          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml)" = "6"
-          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@' .github/workflows/ci.yml)" = "6"
+          test "$(grep -rhcE '^[[:space:]]*(-[[:space:]]+)?uses: crate-ci/typos@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' --include=action.yml --include=action.yaml . | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -rhcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/dependency-review-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' --include=action.yml --include=action.yaml . | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -rhcE '^[[:space:]]*(-[[:space:]]+)?uses: actions/attest-build-provenance@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' --include=action.yml --include=action.yaml . | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -rhcE '^[[:space:]]+ACTIONLINT_VERSION: [0-9]+\.[0-9]+\.[0-9]+$' --include=action.yml --include=action.yaml . | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(grep -rhcE '^[[:space:]]+ACTIONLINT_SHA256: [0-9a-f]{64} # linux_amd64$' --include=action.yml --include=action.yaml . | awk '{ n += $1 } END { print n }')" = "2"
+          test "$(python3 yaml-guards/check.py uses-refs crate-ci/typos '**/action.yml' '**/action.yaml' | wc -l | tr -d ' ')" = "2"
+          test "$(python3 yaml-guards/check.py uses-refs actions/dependency-review-action '**/action.yml' '**/action.yaml' | wc -l | tr -d ' ')" = "2"
+          test "$(python3 yaml-guards/check.py uses-refs actions/attest-build-provenance '**/action.yml' '**/action.yaml' | wc -l | tr -d ' ')" = "2"
+          test "$(python3 yaml-guards/check.py env-values ACTIONLINT_VERSION '**/action.yml' '**/action.yaml' | wc -l | tr -d ' ')" = "2"
+          test "$(python3 yaml-guards/check.py env-values ACTIONLINT_SHA256 '**/action.yml' '**/action.yaml' | wc -l | tr -d ' ')" = "2"
+          test "$(python3 yaml-guards/check.py uses-refs github/codeql-action/init '**/action.yml' '**/action.yaml' | wc -l | tr -d ' ')" = "1"
+          test "$(python3 yaml-guards/check.py uses-refs github/codeql-action/analyze '**/action.yml' '**/action.yaml' | wc -l | tr -d ' ')" = "1"
+          test "$(grep -rhcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/setup-buildx-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' --include=action.yml --include=action.yaml . | awk '{ n += $1 } END { print n }')" = "1"
+          test "$(python3 yaml-guards/check.py uses-refs docker/setup-buildx-action '**/action.yml' '**/action.yaml' | wc -l | tr -d ' ')" = "1"
+          test "$(grep -rhcE '^[[:space:]]*(-[[:space:]]+)?uses: docker/build-push-action@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' --include=action.yml --include=action.yaml . | awk '{ n += $1 } END { print n }')" = "1"
+          test "$(python3 yaml-guards/check.py uses-refs docker/build-push-action '**/action.yml' '**/action.yaml' | wc -l | tr -d ' ')" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml)" = "7"
+          test "$(python3 yaml-guards/check.py uses-refs actions/checkout .github/workflows/ci.yml | wc -l | tr -d ' ')" = "7"
           test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/cache-audit.yml)" = "1"
-          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@' .github/workflows/cache-audit.yml)" = "1"
+          test "$(python3 yaml-guards/check.py uses-refs actions/checkout .github/workflows/cache-audit.yml | wc -l | tr -d ' ')" = "1"
           test "$(grep -hoE 'actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml .github/workflows/cache-audit.yml | sort -u | wc -l | tr -d ' ')" = "1"
           bash attest-provenance/attest-provenance-test.sh
       - name: Cache audit of this repository
@@ -774,17 +800,27 @@ jobs:
           checks: lockfile,machete,audit,deny
           working-directory: fixture
 
+  # Continue-on-error with the outcome published for the
+  # gate-infra-verdict job: a runner that never acquires
+  # this job cancels it before any step, and that must not
+  # fail the workflow; a test failure still fails the
+  # verdict.
   macos-tests:
     runs-on: macos-latest
     timeout-minutes: 10
+    continue-on-error: true
+    outputs:
+      outcome: ${{ steps.outcome.outputs.value }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Release action tests on bash 3.2
+        id: checks
         run: |
-          # bash resolves to 3.2 and python3 to a tomllib
-          # interpreter, whatever the runner PATH order is.
+          # bash resolves to 3.2 and python3 to an interpreter
+          # carrying tomllib and PyYAML (the gate suite parses
+          # its action), whatever the runner PATH order is.
           mkdir -p "$RUNNER_TEMP/bash32"
           ln -sf /bin/bash "$RUNNER_TEMP/bash32/bash"
           for candidate in /opt/homebrew/bin/python3 /usr/local/bin/python3 python3; do
@@ -793,9 +829,21 @@ jobs:
               break
             fi
           done
-          export PATH="$RUNNER_TEMP/bash32:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+          # The runner python carries no PyYAML; the gate
+          # suite parses its action, so install the pinned
+          # release into a venv on that interpreter.
+          if ! "$RUNNER_TEMP/bash32/python3" -c 'import yaml' 2>/dev/null; then
+            "$RUNNER_TEMP/bash32/python3" -m venv "$RUNNER_TEMP/pyyaml-venv"
+            "$RUNNER_TEMP/pyyaml-venv/bin/pip" install -q \
+              'pyyaml==6.0.2'
+            # The venv bin leads PATH: a symlink to the venv
+            # python does not activate the venv.
+            export PATH="$RUNNER_TEMP/pyyaml-venv/bin:$RUNNER_TEMP/bash32:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+          else
+            export PATH="$RUNNER_TEMP/bash32:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+          fi
           command -v gpg > /dev/null || brew install gnupg
-          python3 -c 'import tomllib'
+          python3 -c 'import tomllib, yaml'
           case "$(bash -c 'echo "$BASH_VERSION"')" in
             3.2.*) ;;
             *) echo "bash is not 3.2: $(bash -c 'echo "$BASH_VERSION"')" >&2; exit 1 ;;
@@ -805,3 +853,122 @@ jobs:
           /bin/bash release-checksums/release-checksums-test.sh
           /bin/bash release-package/release-package-test.sh
           /bin/bash check-version/check-version-test.sh
+          /bin/bash gate/gate-test.sh
+
+      - id: outcome
+        if: always()
+        env:
+          CHECKS_OUTCOME: ${{ steps.checks.outcome }}
+        run: echo "value=$CHECKS_OUTCOME" >> "$GITHUB_OUTPUT"
+
+  # Infra-leg fixtures: a leg whose checks ran and failed
+  # must fail the gate verdict, and a leg stopped before the
+  # checks finish must warn and pass. Continue-on-error sits
+  # on the checks step, not the job: a job-level
+  # continue-on-error still leaves a red check conclusion on
+  # the PR, while the step form keeps the fixture check
+  # green and publishes the real checks outcome for the
+  # verdict job, which is the signal.
+  gate-infra-failure-leg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      outcome: ${{ steps.outcome.outputs.value }}
+    steps:
+      - id: fixture-failure-checks
+        continue-on-error: true
+        run: exit 1
+      - id: outcome
+        if: always()
+        env:
+          CHECKS_OUTCOME: ${{ steps.fixture-failure-checks.outcome }}
+        run: echo "value=$CHECKS_OUTCOME" >> "$GITHUB_OUTPUT"
+
+  gate-infra-timeout-leg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      outcome: ${{ steps.outcome.outputs.value }}
+    steps:
+      # A step timeout reports outcome failure, where a job
+      # the runner stops reports cancelled; the outcome step
+      # publishes the cancelled outcome the gate consumes
+      # for a stopped leg. A real cancelled result is
+      # covered by the gate suite and the macos-tests leg.
+      - id: fixture-timeout-checks
+        continue-on-error: true
+        timeout-minutes: 1
+        run: sleep 90
+      - id: outcome
+        if: always()
+        env:
+          CHECKS_OUTCOME: ${{ steps.fixture-timeout-checks.outcome }}
+        run: |
+          if [ "$CHECKS_OUTCOME" = failure ]; then
+            echo "value=cancelled" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=$CHECKS_OUTCOME" >> "$GITHUB_OUTPUT"
+          fi
+
+  gate-infra-verdict:
+    needs: [gate-infra-failure-leg, gate-infra-timeout-leg, macos-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Workflow guards
+        run: bash yaml-guards/workflow-guards.sh
+      - id: failure-verdict
+        continue-on-error: true
+        uses: ./gate
+        with:
+          results: success
+          infra-results: >-
+            fixture=${{ needs.gate-infra-failure-leg.result }}:${{ needs.gate-infra-failure-leg.outputs.outcome }}
+      - id: timeout-verdict
+        continue-on-error: true
+        uses: ./gate
+        with:
+          results: success
+          infra-results: >-
+            fixture=${{ needs.gate-infra-timeout-leg.result }}:${{ needs.gate-infra-timeout-leg.outputs.outcome }}
+      - id: macos-verdict
+        continue-on-error: true
+        uses: ./gate
+        with:
+          results: success
+          infra-results: >-
+            macos-tests=${{ needs.macos-tests.result }}:${{ needs.macos-tests.outputs.outcome }}
+      - name: Infra verdicts match the leg outcomes
+        env:
+          FAILURE_VERDICT: ${{ steps.failure-verdict.outcome }}
+          TIMEOUT_VERDICT: ${{ steps.timeout-verdict.outcome }}
+          FAILURE_LEG: ${{ needs.gate-infra-failure-leg.result }}:${{ needs.gate-infra-failure-leg.outputs.outcome }}
+          TIMEOUT_LEG: ${{ needs.gate-infra-timeout-leg.result }}:${{ needs.gate-infra-timeout-leg.outputs.outcome }}
+          MACOS_LEG: ${{ needs.macos-tests.result }}:${{ needs.macos-tests.outputs.outcome }}
+          MACOS_VERDICT: ${{ steps.macos-verdict.outcome }}
+        run: |
+          set -euo pipefail
+          echo "failure leg $FAILURE_LEG verdict $FAILURE_VERDICT"
+          echo "timeout leg $TIMEOUT_LEG verdict $TIMEOUT_VERDICT"
+          echo "macos leg $MACOS_LEG verdict $MACOS_VERDICT"
+          # The failure leg itself can be cancelled before or
+          # during its checks; the always-run output step then
+          # publishes a cancelled outcome, or none, and its
+          # verdict warns and passes, as the timeout leg does.
+          # Only checks that ran and failed fail the verdict.
+          case "$FAILURE_LEG" in
+            success:failure) test "$FAILURE_VERDICT" = failure ;;
+            cancelled:|cancelled:cancelled|cancelled:skipped|success:cancelled|abandoned:|abandoned:cancelled|abandoned:skipped)
+              test "$FAILURE_VERDICT" = success ;;
+            *) echo "unexpected failure leg: $FAILURE_LEG" >&2; exit 1 ;;
+          esac
+          case "$TIMEOUT_LEG" in
+            success:cancelled|cancelled:cancelled|cancelled:skipped|cancelled:|abandoned:|abandoned:cancelled|abandoned:skipped) ;;
+            *) echo "unexpected timeout leg: $TIMEOUT_LEG" >&2; exit 1 ;;
+          esac
+          test "$TIMEOUT_VERDICT" = success
+          test "$MACOS_VERDICT" = success

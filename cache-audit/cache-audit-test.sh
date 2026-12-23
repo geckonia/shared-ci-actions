@@ -3,6 +3,21 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# Simulated audits never append to the runner summary or
+# step output this suite runs under: clear both for the
+# whole suite (run_audit sets its own files) and pin the
+# ambient sizes across the invocations below.
+ambient_summary=${GITHUB_STEP_SUMMARY:-}
+ambient_output=${GITHUB_OUTPUT:-}
+ambient_summary_size=0
+ambient_output_size=0
+if [ -n "$ambient_summary" ] && [ -f "$ambient_summary" ]; then
+  ambient_summary_size=$(wc -c < "$ambient_summary")
+fi
+if [ -n "$ambient_output" ] && [ -f "$ambient_output" ]; then
+  ambient_output_size=$(wc -c < "$ambient_output")
+fi
+unset GITHUB_STEP_SUMMARY GITHUB_OUTPUT
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -85,6 +100,14 @@ PATH="$tmp/bin:$PATH" GH_LOG="$tmp/gh.log" GH_FIXTURE="$tmp/empty.json" \
   bash "$here/cache-audit.sh" >"$tmp/log" 2>&1 || fail "empty pool run"
 grep -q 'pool: 0.00 GB of 10 GB budget (0%), 0 entries' "$tmp/log" \
   || fail "empty pool line"
+if [ -n "$ambient_summary" ] && [ -f "$ambient_summary" ]; then
+  test "$(wc -c < "$ambient_summary")" = "$ambient_summary_size" \
+    || fail "simulated audit wrote to the ambient summary"
+fi
+if [ -n "$ambient_output" ] && [ -f "$ambient_output" ]; then
+  test "$(wc -c < "$ambient_output")" = "$ambient_output_size" \
+    || fail "simulated audit wrote to the ambient step output"
+fi
 
 # Invalid inputs and a malformed list fail closed.
 for bad in \
@@ -131,8 +154,17 @@ template="$here/../templates/cache-audit.yml"
 grep -qx '    - cron: "17 4 \* \* 3"' "$template" \
   || fail "template weekly schedule"
 grep -qx '  actions: read' "$template" || fail "template permissions"
-test "$(grep -c 'shared-ci-actions/cache-audit@<full-commit-sha> # v3.0.0' \
+test "$(grep -cE 'shared-ci-actions/cache-audit@<full-commit-sha> # v3\.0\.0$' \
   "$template")" = "1" || fail "template cache-audit pin"
+# The parser count matches the commented-line count, so a
+# respelled extra copy without the version comment fails.
+test "$(python3 "$here/../yaml-guards/check.py" uses-count \
+  "$template" 'geckonia/shared-ci-actions/cache-audit@<full-commit-sha>')" \
+  = "1" || fail "template cache-audit pin count"
+test "$(python3 "$here/../yaml-guards/check.py" uses-refs \
+  geckonia/shared-ci-actions/cache-audit "$template" \
+  | wc -l | tr -d ' ')" = "1" \
+  || fail "template cache-audit pin occurrences"
 
 # The action pins the test clock hook empty against an inherited
 # job environment moving "now".
