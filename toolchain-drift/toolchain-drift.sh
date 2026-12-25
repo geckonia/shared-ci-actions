@@ -328,17 +328,29 @@ for line in concatenated.split("\n"):
     separators = [""] + parts[1::2]
     first = words[0].lower() if words and words[0] else ""
     offset = 1
-    if first == "onbuild":
+    onbuild = first == "onbuild"
+    if onbuild:
         offset = 2
         first = words[1].lower() if len(words) > 1 else ""
-    if offset == 2 and first == "from":
+        if first == "--":
+            # A lone -- ends flag parsing; the subcommand
+            # follows it.
+            offset = 3
+            first = words[2].lower() if len(words) > 2 else ""
+            if first == "--":
+                refuse(
+                    "ONBUILD -- -- cannot be checked exactly"
+                )
+    if onbuild and first == "from":
         refuse("ONBUILD FROM cannot be checked exactly")
-    if offset == 2 and first == "onbuild":
+    if onbuild and first == "onbuild":
         refuse("ONBUILD ONBUILD cannot be checked exactly")
     if first in ("cmd", "entrypoint", "from"):
         continue
     for index in range(offset, len(words)):
         token = words[index]
+        if token == "--":
+            break
         if not token.startswith("--"):
             stripped = token.lstrip("\"'\\").lower()
             if stripped.startswith("--") or re.fullmatch(
@@ -395,7 +407,7 @@ for line in concatenated.split("\n"):
                 "and cannot be checked exactly"
             )
         if first == "copy" and token.startswith("--from="):
-            if offset == 2:
+            if onbuild:
                 refuse(
                     f"ONBUILD COPY {token} resolves in the child "
                     "build, not against a stage defined earlier "
@@ -437,7 +449,7 @@ for line in concatenated.split("\n"):
                         f"flag '{token}' is not in the plain "
                         "spelling and cannot be checked exactly"
                     )
-                if offset == 2:
+                if onbuild:
                     refuse(
                         f"ONBUILD RUN {token} resolves in the "
                         "child build, not against a stage defined "
@@ -498,7 +510,7 @@ plain_pin = re.compile(
     + r"=([0-9]+\.[0-9]+\.[0-9]+)[ \t]*"
 )
 assignment = re.compile(
-    r"[ \t]*(?:onbuild[ \t]+)?(arg|env)(?:[ \t]+(.*))?[ \t]*$",
+    r"[ \t]*(?:onbuild[ \t]+(?:--[ \t]+)?)?(arg|env)(?:[ \t]+(.*))?[ \t]*$",
     re.I,
 )
 entries = []
@@ -513,8 +525,9 @@ for line in concatenated.split("\n"):
         stage += 1
         continue
     onbuild = first == "onbuild"
+    sub = 2 if onbuild and len(words) > 1 and words[1] == "--" else 1
     instruction = (
-        words[1].lower() if onbuild and len(words) > 1 else first
+        words[sub].lower() if onbuild and len(words) > sub else first
     )
     if instruction not in ("arg", "env"):
         continue
@@ -539,6 +552,13 @@ for line in concatenated.split("\n"):
                 "cannot be checked exactly"
             )
         continue
+    if tokens and tokens[0] == "--":
+        tokens = tokens[1:]
+        if tokens and tokens[0] == "--":
+            refuse(
+                f"{arg_name} assignment syntax is ambiguous and "
+                "cannot be checked exactly"
+            )
     if instruction == "env" and tokens and "=" not in tokens[0]:
         # Legacy ENV form: only the first token is the key,
         # the rest is its value text.
