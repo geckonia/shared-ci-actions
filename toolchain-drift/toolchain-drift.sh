@@ -14,8 +14,10 @@ arg_name=${ARG_NAME:-RUST_VERSION}
 # The name is compared as literal data below, never as a
 # pattern; anything but a plain identifier is not a
 # Dockerfile argument name and cannot be checked.
-[[ $arg_name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] \
-  || fail "arg input '$arg_name' is not a plain identifier and cannot be checked exactly"
+case "$arg_name" in
+  ''|[0-9]*|*[!A-Za-z0-9_]*)
+    fail "arg input '$arg_name' is not a plain identifier and cannot be checked exactly" ;;
+esac
 [ -f "$dockerfile" ] || fail "$dockerfile not found"
 [ -f "$toolchain_file" ] || fail "$toolchain_file not found"
 channel=$(python3 - "$toolchain_file" <<'PYEOF'
@@ -123,10 +125,9 @@ for number, line in enumerate(lines, 1):
             f"line {number} starts with whitespace other than "
             "space or tab and cannot be checked exactly"
         )
-    # FROM, ARG and ENV lines: the ARG/ENV scan below counts
-    # assignments with a locale-dependent grep character class
-    # that never matches NBSP, so exotic whitespace there is
-    # refused here, locale-independently, like on FROM lines.
+    # FROM, ARG and ENV lines: exotic whitespace there would
+    # hide the instruction separator from the exact-key scan
+    # below, so it is refused here, locale-independently.
     for instruction in ("from", "arg", "env"):
         width = len(instruction)
         if (
@@ -416,8 +417,7 @@ for line in concatenated.split("\n"):
                     )
 # The exotic-whitespace refusal also runs over the concatenated
 # logical lines: a token-split instruction (AR\ + G) hides its
-# separator from the physical-line scan above, and the grep
-# assignment count never matches NBSP.
+# separator from the physical-line scan above.
 for line in concatenated.split("\n"):
     stripped = line.lstrip(" \t")
     for instruction in ("from", "arg", "env"):
@@ -519,7 +519,11 @@ for line in concatenated.split("\n"):
     pin_match = plain_pin.fullmatch(line)
     if instruction == "arg" and pin_match and len(tokens) == 1:
         entries.append(("plain", stage, pin_match.group(1)))
-    elif instruction == "arg" and tokens == [arg_name]:
+    elif (
+        instruction == "arg"
+        and tokens == [arg_name]
+        and (match.group(2) or "").strip(" \t") == arg_name
+    ):
         entries.append(("bare", stage, ""))
     else:
         entries.append(("other", stage, ""))
