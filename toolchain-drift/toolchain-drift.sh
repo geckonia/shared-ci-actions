@@ -10,7 +10,7 @@ cd "${WORKING_DIRECTORY:-.}"
 dockerfile=${DOCKERFILE:-Dockerfile}
 toolchain_file=${TOOLCHAIN_FILE:-rust-toolchain.toml}
 image=${IMAGE:-rust}
-arg_name=${ARG_NAME:-RUST_VERSION}
+arg_name=${ARG_NAME-RUST_VERSION}
 # The name is compared as literal data below, never as a
 # pattern; anything but a plain identifier is not a
 # Dockerfile argument name and cannot be checked.
@@ -49,9 +49,11 @@ PYEOF
 # plain shape (a quoted or bracketed ref, platform, or stage
 # included), a COPY --from or RUN --mount from= naming
 # anything but a stage defined earlier by alias or index
-# (an image pulled that
-# way has no FROM line to check; both count only in
-# COPY/RUN flag position, literal LABEL/RUN text aside), an
+# (an image pulled that way has no FROM line to check; both
+# count only in COPY/RUN/ADD flag position, literal
+# LABEL/RUN text aside, and a cross-instruction flag, a
+# non-lowercase flag spelling, an empty flag value, and an
+# ONBUILD COPY/RUN flag refuse), an
 # ONBUILD assignment of the pin name (a trigger overriding
 # it in a child build), a pin-name assignment other than
 # the sole plain pin scoped to a stage (or a global pin
@@ -391,8 +393,9 @@ for line in concatenated.split("\n"):
                     "in this file, and cannot be checked exactly"
                 )
             value = token[len("--from="):]
-            plain_stage = value.lower() in stages or (
-                value.isdigit() and int(value) < len(stages)
+            plain_stage = bool(value) and (
+                value.lower() in stages
+                or (value.isdigit() and int(value) < len(stages))
             )
             if not plain_stage:
                 refuse(
@@ -417,8 +420,9 @@ for line in concatenated.split("\n"):
                         "checked exactly"
                     )
                 value = option[len("from="):]
-                plain_stage = value.lower() in stages or (
-                    value.isdigit() and int(value) < len(stages)
+                plain_stage = bool(value) and (
+                    value.lower() in stages
+                    or (value.isdigit() and int(value) < len(stages))
                 )
                 if not plain_stage:
                     refuse(

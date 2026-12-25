@@ -4,7 +4,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 printf '[toolchain]\nchannel = "1.96.1"\n' >"$tmp/rust-toolchain.toml"
-run() { (cd "$tmp" && DOCKERFILE=Dockerfile TOOLCHAIN_FILE=rust-toolchain.toml IMAGE=rust ARG_NAME=${ARG_NAME:-RUST_VERSION} WORKING_DIRECTORY=. bash "$here/toolchain-drift.sh"); }
+run() { (cd "$tmp" && DOCKERFILE=Dockerfile TOOLCHAIN_FILE=rust-toolchain.toml IMAGE=rust ARG_NAME=${ARG_NAME-RUST_VERSION} WORKING_DIRECTORY=. bash "$here/toolchain-drift.sh"); }
 printf 'FROM rust:1.96.1-slim AS build\nFROM debian:bookworm\n' >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "matching"; }
 printf 'FROM rust:1.95.0 AS build\n' >"$tmp/Dockerfile"
@@ -438,7 +438,7 @@ printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG CUST
 grep -q drifts "$tmp/log" || fail "drifting custom arg pin unnamed"
 # The arg name is literal data, never a pattern: a name that
 # is not a plain identifier fails before any scan.
-for name in 'RUST.VERSION' '1RUST_VERSION' 'RUST-VERSION' $'RUST_VERSION\n'; do
+for name in 'RUST.VERSION' '1RUST_VERSION' 'RUST-VERSION' $'RUST_VERSION\n' ''; do
   printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUSTXVERSION=1.96.1\n' \
     >"$tmp/Dockerfile"
   ( ARG_NAME=$name; run ) >"$tmp/log" 2>&1 \
@@ -584,4 +584,12 @@ printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST
 run >"$tmp/log" 2>&1 && fail "drifting patch pin minor channel accepted"
 grep -q drifts "$tmp/log" || fail "drifting patch pin unnamed"
 printf '[toolchain]\nchannel = "1.96.1"\n' >"$tmp/rust-toolchain.toml"
+# An empty flag value names no stage, unnamed stage or not.
+for form in 'COPY --from= /x /y' \
+    'RUN --mount=type=bind,from=,source=/x,target=/y true'; do
+  printf 'FROM rust:1.96.1\n%s\n' "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "empty flag value accepted: $form"
+  grep -q 'does not name a stage' "$tmp/log" \
+    || fail "empty flag value unnamed: $form"
+done
 echo "toolchain-drift tests passed"
