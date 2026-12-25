@@ -333,6 +333,8 @@ for line in concatenated.split("\n"):
         first = words[1].lower() if len(words) > 1 else ""
     if offset == 2 and first == "from":
         refuse("ONBUILD FROM cannot be checked exactly")
+    if offset == 2 and first == "onbuild":
+        refuse("ONBUILD ONBUILD cannot be checked exactly")
     if first in ("cmd", "entrypoint", "from"):
         continue
     for index in range(offset, len(words)):
@@ -352,6 +354,11 @@ for line in concatenated.split("\n"):
             refuse(
                 f"flag '{token}' is not in the plain spelling "
                 "and cannot be checked exactly"
+            )
+        if re.fullmatch(r"--[A-Za-z][A-Za-z0-9-]*=", token):
+            refuse(
+                f"flag '{token}' has an empty value and cannot "
+                "be checked exactly"
             )
         lower = token.lower()
         if re.fullmatch(
@@ -417,6 +424,13 @@ for line in concatenated.split("\n"):
                         f"flag '{token}' is not in the plain "
                         "spelling and cannot be checked exactly"
                     )
+                if "=" in option:
+                    key, _, value = option.partition("=")
+                    if not key or not value:
+                        refuse(
+                            f"flag '{token}' is not in the plain "
+                            "spelling and cannot be checked exactly"
+                        )
                 if not option.lower().startswith("from="):
                     continue
                 if option[:5] != "from=":
@@ -563,6 +577,8 @@ if any(kind == "other" for kind, _, _ in entries):
 plains = [entry for entry in entries if entry[0] == "plain"]
 bares = [entry for entry in entries if entry[0] == "bare"]
 if len(plains) > 1:
+    refuse(sole)
+if any(bare_stage == 0 for _, bare_stage, _ in bares):
     refuse(sole)
 pin_value = ""
 global_only = False

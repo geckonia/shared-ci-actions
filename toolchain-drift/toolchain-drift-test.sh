@@ -593,7 +593,7 @@ for form in 'COPY --from= /x /y' \
     'RUN --mount=FROM true'; do
   printf 'FROM rust:1.96.1\n%s\n' "$form" >"$tmp/Dockerfile"
   run >"$tmp/log" 2>&1 && fail "empty flag value accepted: $form"
-  grep -Eq 'does not name a stage|not in the plain spelling' \
+  grep -Eq 'does not name a stage|not in the plain spelling|empty value' \
     "$tmp/log" || fail "empty flag value unnamed: $form"
 done
 # An empty --mount value, a bare from option, and
@@ -606,5 +606,27 @@ for form in 'RUN --mount= true' \
   printf 'FROM rust:1.96.1 AS build\n%s\n' "$form" >"$tmp/Dockerfile"
   run >"$tmp/log" 2>&1 && fail "non-plain mount option accepted: $form"
   grep -q flag "$tmp/log" || fail "non-plain mount option unnamed: $form"
+done
+# A bare global ARG beside the global pin, empty mount
+# option components, empty flag values, and a chained
+# ONBUILD trigger are not the plain form.
+for form in 'ARG RUST_VERSION\nARG RUST_VERSION=1.96.1\nFROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION' \
+    'ARG RUST_VERSION=1.96.1\nARG RUST_VERSION\nFROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION'; do
+  printf '%b\n' "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "bare global ARG accepted: $form"
+  grep -q 'sole plain ARG' "$tmp/log" || fail "bare global ARG unnamed: $form"
+done
+for form in 'RUN --mount=type=,from=build true' \
+    'RUN --mount==foo,from=build true' \
+    'RUN --mount=type=bind,from=build,target= true' \
+    'COPY --chmod= --from=build /x /y' \
+    'COPY --chown= --from=build /x /y' \
+    'RUN --network= --mount=from=build true' \
+    'ONBUILD ONBUILD ARG RUST_VERSION=1.95.0' \
+    'ONBUILD ONBUILD COPY --from=rust:1.95.0 /x /y'; do
+  printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\n%s\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "non-plain form accepted: $form"
+  grep -Eq 'flag|ONBUILD' "$tmp/log" || fail "non-plain form unnamed: $form"
 done
 echo "toolchain-drift tests passed"
