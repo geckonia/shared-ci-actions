@@ -304,10 +304,13 @@ for line in concatenated.split("\n"):
         )
         stages.append(alias.group(1).lower() if alias else "")
         continue
-    # --from/--mount count only in COPY/RUN/ADD flag
-    # position: the flag tokens after the instruction,
-    # behind ONBUILD too. The same text in LABEL or RUN
-    # command text is literal text, not a flag. Exotic
+    # --from/--mount count only in flag position: the flag
+    # tokens after the instruction, behind ONBUILD too, on
+    # every instruction that parses leading flags (all but
+    # CMD/ENTRYPOINT, whose leading token is literal command
+    # text, and FROM, whose plain shape refuses flags). The
+    # same text after the first operand is literal text, not
+    # a flag. Exotic
     # whitespace before a flag in that position hides it
     # from a space/tab scan. An ONBUILD --from/--mount
     # resolves in the child build, where a parent stage
@@ -323,17 +326,17 @@ for line in concatenated.split("\n"):
     if first == "onbuild":
         offset = 2
         first = words[1].lower() if len(words) > 1 else ""
-    if first not in ("copy", "run", "add"):
-        if offset == 2 and first == "from":
-            refuse(
-                "ONBUILD FROM cannot be checked exactly"
-            )
+    if offset == 2 and first == "from":
+        refuse("ONBUILD FROM cannot be checked exactly")
+    if first in ("cmd", "entrypoint", "from"):
         continue
     for index in range(offset, len(words)):
         token = words[index]
         if not token.startswith("--"):
             if token.lstrip("\"'\\").lower().startswith(
                 ("--from=", "--mount=")
+            ) or re.fullmatch(
+                r"-+(from|mount)(=.*)?", token.lower()
             ):
                 refuse(
                     f"flag '{token}' is not in the plain spelling "
@@ -346,6 +349,14 @@ for line in concatenated.split("\n"):
                 "and cannot be checked exactly"
             )
         lower = token.lower()
+        if re.fullmatch(
+            r"-+(from|mount)(=.*)?", lower
+        ) and not lower.startswith(("--from=", "--mount=")) \
+                and lower not in ("--from", "--mount"):
+            refuse(
+                f"flag '{token}' is not in the plain spelling "
+                "and cannot be checked exactly"
+            )
         if any(
             char in exotic for char in separators[index]
         ) and lower.startswith(("--from=", "--mount=")):

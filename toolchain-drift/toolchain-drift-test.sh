@@ -544,6 +544,29 @@ for form in 'RUN --from=rust:1.95.0 true' \
   run >"$tmp/log" 2>&1 && fail "non-plain flag accepted: $form"
   grep -q flag "$tmp/log" || fail "non-plain flag unnamed: $form"
 done
+# Flag position is not COPY/RUN-only: HEALTHCHECK parses
+# leading flags before CMD, and the builder parses leading
+# flag tokens on the remaining instructions too, so an
+# image-naming flag there is not literal text. Extra-dash
+# spellings are the same non-plain class.
+for form in 'HEALTHCHECK --from=rust:1.95.0 CMD true' \
+    'HEALTHCHECK --mount=from=rust:1.95.0 CMD true' \
+    'HEALTHCHECK --interval=5s --from=rust:1.95.0 CMD true' \
+    'ONBUILD HEALTHCHECK --from=rust:1.95.0 CMD true' \
+    'LABEL --from=rust:1.95.0 other=y' \
+    'WORKDIR --from=rust:1.95.0 /app' \
+    'COPY ---from=rust:1.95.0 /x /y' \
+    'RUN ---mount=from=rust:1.95.0 true' \
+    'HEALTHCHECK ---from=rust:1.95.0 CMD true'; do
+  printf 'FROM rust:1.96.1 AS build\n%s\n' "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "flag-position form accepted: $form"
+  grep -q flag "$tmp/log" || fail "flag-position form unnamed: $form"
+done
+# CMD/ENTRYPOINT leading tokens and text after the first
+# operand stay literal.
+printf 'FROM rust:1.96.1 AS build\nCMD --from=rust:1.95.0\nENTRYPOINT --mount=from=rust:1.95.0\nHEALTHCHECK CMD echo --from=rust:1.95.0\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "literal command flag text"; }
 # --from/--mount text outside COPY/RUN flag position is
 # literal text: LABEL descriptions and RUN command text,
 # behind exotic whitespace too, stay allowed.
