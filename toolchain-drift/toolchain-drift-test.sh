@@ -338,4 +338,77 @@ done
 printf '# syntax=docker/dockerfile:1\n\n# comment\nFROM\trust:1.96.1 AS build\r\nLABEL name="Tom\303\241s" description="a\302\240b"\nRUN echo \\\n  hi\nFROM debian:bookworm\n' \
   >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "plain Dockerfile"; }
+# The ARG pin form: a build stage that installs the compiler
+# itself (openSUSE base plus rustup) names the version in a plain
+# ARG RUST_VERSION pin instead of a rust image tag.
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\nFROM registry.opensuse.org/opensuse/bci/bci-micro:latest\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "matching ARG pin"; }
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.95.0\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "drifting ARG pin accepted"
+grep -q drifts "$tmp/log" || fail "drifting ARG pin unnamed"
+# Any other RUST_VERSION assignment form overrides the plain pin
+# at build time: beside the pin, and beside a matching FROM tag
+# too, each refuses naming the form. Judged on logical lines, so
+# continuation-joined assignments count.
+for form in 'arg RUST_VERSION=1.95.0' '  ARG RUST_VERSION=1.95.0' \
+    'ENV RUST_VERSION=1.95.0' 'ENV RUST_VERSION 1.95.0' \
+    'ARG RUST_VERSION="1.95.0"' 'ENV "RUST_VERSION"=1.95.0' \
+    "ENV 'RUST_VERSION'=1.95.0" 'ARG OTHER=1 RUST_VERSION=1.95.0' \
+    'ARG RUST_VERSION' 'ARG RUST_VERSION =1.95.0'; do
+  printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\n%s\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "ARG override form accepted: $form"
+  grep -q 'sole plain ARG' "$tmp/log" \
+    || fail "ARG override form unnamed: $form"
+done
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\nARG OTHER=1 \\\n    RUST_VERSION=1.95.0\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "continuation ARG override accepted"
+grep -q 'sole plain ARG' "$tmp/log" \
+  || fail "continuation ARG override unnamed"
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG \\\n    RUST_VERSION=1.96.1\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "continuation-split ARG pin accepted"
+# A comment naming the pin is not an assignment.
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\n# ARG RUST_VERSION=1.95.0\nARG RUST_VERSION=1.96.1\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "commented ARG pin"; }
+# Exotic whitespace separating ARG/ENV from the assignment is
+# refused locale-independently, beside pin and matching FROM.
+for form in 'ARG\302\240RUST_VERSION=1.95.0' \
+    'ENV\302\240RUST_VERSION=1.95.0'; do
+  printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\n%b\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "exotic ARG/ENV separator accepted: $form"
+  grep -q 'whitespace other than space or tab' "$tmp/log" \
+    || fail "exotic ARG/ENV separator unnamed: $form"
+done
+# A token-split plain pin joins to the exact value and compares.
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VER\\\nSION=1.96.1\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "token-split ARG pin"; }
+# A token-split instruction hides its exotic separator from a
+# physical-line scan; the logical-line refusal catches it.
+for form in 'AR\\\nG\302\240RUST_VERSION=1.95.0' \
+    'EN\\\nV\302\240RUST_VERSION=1.95.0' \
+    'FR\\\nOM\302\240rust:1.95.0'; do
+  printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\n%b\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "split exotic separator accepted: $form"
+  grep -q 'whitespace other than space or tab' "$tmp/log" \
+    || fail "split exotic separator unnamed: $form"
+done
+# Exotic whitespace before a --from/--mount flag hides the
+# image pull from the flag scans; refused on logical lines.
+for form in 'COPY\302\240--from=rust:1.95.0 /a /b' \
+    'RUN\302\240--mount=from=rust:1.95.0 echo hi' \
+    'COPY --chown=1:1\302\240--from=rust:1.95.0 /a /b'; do
+  printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\n%b\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "exotic flag separator accepted: $form"
+  grep -q 'exotic whitespace before' "$tmp/log" \
+    || fail "exotic flag separator unnamed: $form"
+done
 echo "toolchain-drift tests passed"

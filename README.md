@@ -728,7 +728,15 @@ calling workflow keeps the schedule, concurrency,
 
 Fails when the Dockerfile Rust image tag drifts from the
 `rust-toolchain.toml` channel; a variant suffix (`1.96.1-slim`)
-compares by its version part. An untagged or digest-only
+compares by its version part. A build stage that installs the
+compiler itself (an openSUSE base plus rustup) instead names
+the version in a plain `ARG RUST_VERSION=x.y.z` pin, compared
+the same way; any other `RUST_VERSION` assignment form
+(lowercase or indented `ARG`, `ENV` in either separator form,
+a quoted key or value, a multi-assignment line, a bare
+`ARG`) fails: it would override the plain pin at build time.
+A token-split plain pin (`ARG RUST_VER\` + `SION=x.y.z`)
+compares by its joined exact value. An untagged or digest-only
 `FROM` naming the image fails: it names no comparable tag. A
 `FROM` ref containing a build argument fails naming the ref:
 the image it resolves to cannot be checked. A build argument

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# The Dockerfile Rust tag and the rust-toolchain channel name the
+# The Dockerfile Rust tag -- or, for a build stage that installs
+# the compiler itself (an openSUSE base plus rustup), the plain
+# ARG RUST_VERSION pin -- and the rust-toolchain channel name the
 # same compiler; drift means the image builds with a different
 # toolchain than CI tests.
 set -euo pipefail
@@ -8,6 +10,7 @@ cd "${WORKING_DIRECTORY:-.}"
 dockerfile=${DOCKERFILE:-Dockerfile}
 toolchain_file=${TOOLCHAIN_FILE:-rust-toolchain.toml}
 image=${IMAGE:-rust}
+arg_name=${ARG_NAME:-RUST_VERSION}
 [ -f "$dockerfile" ] || fail "$dockerfile not found"
 [ -f "$toolchain_file" ] || fail "$toolchain_file not found"
 channel=$(python3 - "$toolchain_file" <<'PYEOF'
@@ -105,19 +108,26 @@ for number, line in enumerate(lines, 1):
             f"line {number} starts with whitespace other than "
             "space or tab and cannot be checked exactly"
         )
-    if (
-        stripped[:4].lower() == "from"
-        and (
-            len(stripped) == 4
-            or stripped[4] in " \t"
-            or stripped[4] in exotic
-        )
-        and any(char in exotic for char in line)
-    ):
-        refuse(
-            f"line {number} is a FROM line containing whitespace "
-            "other than space or tab and cannot be checked exactly"
-        )
+    # FROM, ARG and ENV lines: the ARG/ENV scan below counts
+    # assignments with a locale-dependent grep character class
+    # that never matches NBSP, so exotic whitespace there is
+    # refused here, locale-independently, like on FROM lines.
+    for instruction in ("from", "arg", "env"):
+        width = len(instruction)
+        if (
+            stripped[:width].lower() == instruction
+            and (
+                len(stripped) == width
+                or stripped[width] in " \t"
+                or stripped[width] in exotic
+            )
+            and any(char in exotic for char in line)
+        ):
+            refuse(
+                f"line {number} is a {instruction.upper()} line "
+                "containing whitespace other than space or tab "
+                "and cannot be checked exactly"
+            )
 
 # Parser directives count only in the leading block of exact
 # directive lines. A malformed known directive in that block,
@@ -309,6 +319,42 @@ for line in concatenated.split("\n"):
                     "defined earlier in the file and cannot be "
                     "checked exactly"
                 )
+# The exotic-whitespace refusal also runs over the concatenated
+# logical lines: a token-split instruction (AR\ + G) hides its
+# separator from the physical-line scan above, and the grep
+# assignment count never matches NBSP.
+for line in concatenated.split("\n"):
+    stripped = line.lstrip(" \t")
+    for instruction in ("from", "arg", "env"):
+        width = len(instruction)
+        if (
+            stripped[:width].lower() == instruction
+            and (
+                len(stripped) == width
+                or stripped[width] in " \t"
+                or stripped[width] in exotic
+            )
+            and any(char in exotic for char in line)
+        ):
+            refuse(
+                f"a {instruction.upper()} line contains whitespace "
+                "other than space or tab and cannot be checked "
+                "exactly"
+            )
+# Exotic whitespace immediately before a --from=/--mount= flag
+# hides it from the flag scans above, which require space, tab
+# or line start before the flag; refuse it on the logical lines
+# (token-split COPY/RUN included) without refusing exotic
+# whitespace in ordinary RUN/LABEL text.
+for line in concatenated.split("\n"):
+    for index, char in enumerate(line):
+        if char in exotic and line[index + 1 :].startswith(
+            ("--from=", "--mount=")
+        ):
+            refuse(
+                "exotic whitespace before a --from/--mount flag "
+                "cannot be checked exactly"
+            )
 # The tag comparison reads the concatenated form, so a FROM
 # instruction token split across a continuation compares
 # like any other stage.
@@ -329,12 +375,32 @@ tags=$(printf '%s\n' "$joined" | awk -v image="$image" '
     } else if (substr(name, 1, length(prefix)) == prefix) {
       tag = substr(name, length(prefix) + 1)
       if (tag == "") print "!" ref
-      else print tag
+      else print "tag " tag
     }
   }')
-[ -n "$tags" ] || fail "no FROM $image:<tag> line in $dockerfile"
+# The ARG pin form, judged on the same logical lines: any
+# RUST_VERSION token on an ARG/ENV line other than the sole plain
+# `ARG RUST_VERSION=x.y.z` line refuses -- lowercase or indented
+# ARG, ENV in either separator form, a quoted key or value, a
+# multi-assignment or continuation-joined line all override the
+# plain pin at build time, and a bare ARG names no version to
+# compare. A matching FROM tag beside such a form must not cover
+# for it, so this runs before the tag comparison.
+arg_lines=$(printf '%s\n' "$joined" |
+  grep -ciE "^[[:space:]]*(arg|env)[[:space:]].*$arg_name" || true)
+pin=$(printf '%s\n' "$joined" |
+  sed -nE "s/^ARG $arg_name=([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p")
+if [ "$arg_lines" != 0 ]; then
+  if [ "$arg_lines" != 1 ] || [ -z "$pin" ]; then
+    fail "$dockerfile $arg_name assignment is not the sole plain ARG $arg_name=x.y.z line and cannot be checked exactly"
+  fi
+  tags=${tags:+$tags$'\n'}pin\ $pin
+fi
+[ -n "$tags" ] || fail "no FROM $image:<tag> line or ARG $arg_name pin in $dockerfile"
 status=0
-while IFS= read -r tag; do
+while IFS= read -r entry; do
+  form=${entry%% *}
+  tag=${entry#* }
   case "$tag" in
     '!'*)
       echo "::error::$dockerfile ${tag#!} names $image with no comparable tag" >&2
@@ -361,9 +427,17 @@ while IFS= read -r tag; do
   fi
   if [ "$tag" != "$channel" ] && [ "$version" != "$channel" ] \
       && [ "$minor_match" = 0 ]; then
-    echo "::error::$dockerfile $image tag $tag drifts from $toolchain_file channel $channel" >&2
+    if [ "$form" = pin ]; then
+      echo "::error::$dockerfile $arg_name pin $tag drifts from $toolchain_file channel $channel" >&2
+    else
+      echo "::error::$dockerfile $image tag $tag drifts from $toolchain_file channel $channel" >&2
+    fi
     status=1
   fi
 done <<<"$tags"
 [ "$status" = 0 ] || exit 1
-echo "$dockerfile $image tag matches channel $channel"
+if [ -n "$pin" ]; then
+  echo "$dockerfile $arg_name pin matches channel $channel"
+else
+  echo "$dockerfile $image tag matches channel $channel"
+fi
