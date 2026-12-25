@@ -742,7 +742,9 @@ or indented `ARG` with a value, `ENV` in either separator
 form, a quoted key or value, a multi-assignment line, a bare
 `ARG` naming no version, an `ONBUILD` assignment running as
 a trigger in a child build) fails: it would override or hide
-the plain pin at build time.
+the plain pin at build time. `ONBUILD COPY --from` and
+`ONBUILD RUN --mount` `from=` fail the same way: they resolve
+in the child build, not against parent stages.
 A token-split plain pin (`ARG RUST_VER\` + `SION=x.y.z`)
 compares by its joined exact value. An untagged or digest-only
 `FROM` naming the image fails: it names no comparable tag. A

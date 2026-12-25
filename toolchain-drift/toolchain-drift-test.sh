@@ -508,6 +508,32 @@ printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\nONBUILD RUN --mount=typ
   >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 && fail "ONBUILD RUN mount image accepted"
 grep -q mount "$tmp/log" || fail "ONBUILD RUN mount unnamed"
+# An ONBUILD --from/--mount resolves in the child build,
+# where a parent stage alias or index names a child stage
+# or an image pull: alias, index, and mount forms refuse
+# beside the external-value forms above.
+for form in 'ONBUILD COPY --from=rust /x /y' \
+    'ONBUILD COPY --from=0 /x /y' \
+    'ONBUILD RUN --mount=type=bind,from=rust,source=/x,target=/y true'; do
+  printf 'FROM alpine AS rust\n%s\nFROM rust:1.96.1 AS build\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "ONBUILD stage flag accepted: $form"
+  grep -q ONBUILD "$tmp/log" || fail "ONBUILD stage flag unnamed: $form"
+done
+# Image-naming flags in flag position on an instruction
+# that does not take them, and non-lowercase flag spellings,
+# are not the plain form.
+for form in 'RUN --from=rust:1.95.0 true' \
+    'COPY --mount=type=bind,from=rust:1.95.0,target=/y /x /y' \
+    'ADD --from=rust:1.95.0 /x /y' \
+    'ONBUILD RUN --from=rust:1.95.0 true' \
+    'ONBUILD COPY --mount=from=rust:1.95.0 /x /y' \
+    'COPY --FROM=rust:1.95.0 /x /y' \
+    'RUN --mount=type=bind,From=rust:1.95.0,source=/x,target=/y true'; do
+  printf 'FROM rust:1.96.1 AS build\n%s\n' "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "non-plain flag accepted: $form"
+  grep -q flag "$tmp/log" || fail "non-plain flag unnamed: $form"
+done
 # --from/--mount text outside COPY/RUN flag position is
 # literal text: LABEL descriptions and RUN command text,
 # behind exotic whitespace too, stay allowed.
