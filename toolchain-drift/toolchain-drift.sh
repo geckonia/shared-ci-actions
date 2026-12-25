@@ -11,6 +11,11 @@ dockerfile=${DOCKERFILE:-Dockerfile}
 toolchain_file=${TOOLCHAIN_FILE:-rust-toolchain.toml}
 image=${IMAGE:-rust}
 arg_name=${ARG_NAME:-RUST_VERSION}
+# The name is compared as literal data below, never as a
+# pattern; anything but a plain identifier is not a
+# Dockerfile argument name and cannot be checked.
+[[ $arg_name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] \
+  || fail "arg input '$arg_name' is not a plain identifier and cannot be checked exactly"
 [ -f "$dockerfile" ] || fail "$dockerfile not found"
 [ -f "$toolchain_file" ] || fail "$toolchain_file not found"
 channel=$(python3 - "$toolchain_file" <<'PYEOF'
@@ -43,7 +48,12 @@ PYEOF
 # included), a COPY --from or RUN --mount from= naming
 # anything but a stage defined earlier by alias or index
 # (an image pulled that
-# way has no FROM line to check), a heredoc marker outside
+# way has no FROM line to check; both count only in
+# COPY/RUN flag position, literal LABEL/RUN text aside), an
+# ONBUILD assignment of the pin name (a trigger overriding
+# it in a child build), a pin-name assignment other than
+# the sole plain pin scoped to a stage (or a global pin
+# redeclared bare in a stage), a heredoc marker outside
 # a comment, and a
 # directive in the leading directive block outside the plain
 # known forms: a custom or labs syntax frontend, a quoted
@@ -52,11 +62,13 @@ PYEOF
 # plain comment, or an instruction is a plain comment, so the
 # backslash escape applies. Remaining continuations join, so a
 # FROM joined into another instruction is not a stage.
-joined=$(python3 - "$dockerfile" <<'PYEOF'
+joined=$(python3 - "$dockerfile" "$arg_name" <<'PYEOF'
 import re
+import shlex
 import sys
 
 path = sys.argv[1]
+arg_name = sys.argv[2]
 
 
 def refuse(message):
@@ -80,6 +92,9 @@ exotic = set(
     "\v\f\x85\xa0\u1680"
     "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
     "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+separator = re.compile(
+    r"([ \t" + "".join(re.escape(char) for char in exotic) + r"]+)"
 )
 
 
@@ -288,37 +303,74 @@ for line in concatenated.split("\n"):
         )
         stages.append(alias.group(1).lower() if alias else "")
         continue
-    for token in re.split(r"[ \t]+", line.strip(" \t")):
-        if token.startswith("--") and any(
-            char in token for char in "\"'\\"
-        ):
+    # --from/--mount count only in COPY/RUN flag position:
+    # the flag tokens after the instruction, behind ONBUILD
+    # too. The same text in LABEL or RUN command text is
+    # literal text, not a flag. Exotic whitespace before a
+    # flag in that position hides it from a space/tab scan.
+    parts = separator.split(line.lstrip(" \t"))
+    words = parts[::2]
+    separators = [""] + parts[1::2]
+    first = words[0].lower() if words and words[0] else ""
+    offset = 1
+    if first == "onbuild":
+        offset = 2
+        first = words[1].lower() if len(words) > 1 else ""
+    if first not in ("copy", "run"):
+        continue
+    for index in range(offset, len(words)):
+        token = words[index]
+        if not token.startswith("--"):
+            if token.lstrip("\"'\\").startswith(
+                ("--from=", "--mount=")
+            ):
+                refuse(
+                    f"flag '{token}' is not in the plain spelling "
+                    "and cannot be checked exactly"
+                )
+            break
+        if any(char in token for char in "\"'\\"):
             refuse(
                 f"flag '{token}' is not in the plain spelling "
                 "and cannot be checked exactly"
             )
-    for value in re.findall(r"(?:^|[ \t])--from=(\S+)", line):
-        plain_stage = value.lower() in stages or (
-            value.isdigit() and int(value) < len(stages)
-        )
-        if not plain_stage:
+        if any(
+            char in exotic for char in separators[index]
+        ) and token.startswith(("--from=", "--mount=")):
             refuse(
-                f"--from={value} does not name a stage defined "
-                "earlier in the file and cannot be checked exactly"
+                "exotic whitespace before a --from/--mount flag "
+                "cannot be checked exactly"
             )
-    for mount in re.findall(r"(?:^|[ \t])--mount=(\S+)", line):
-        for option in mount.split(","):
-            if not option.startswith("from="):
-                continue
-            value = option[len("from="):]
+        if token in ("--from", "--mount"):
+            refuse(
+                f"flag '{token}' without '=' cannot be checked "
+                "exactly"
+            )
+        if first == "copy" and token.startswith("--from="):
+            value = token[len("--from="):]
             plain_stage = value.lower() in stages or (
                 value.isdigit() and int(value) < len(stages)
             )
             if not plain_stage:
                 refuse(
-                    f"--mount from={value} does not name a stage "
-                    "defined earlier in the file and cannot be "
-                    "checked exactly"
+                    f"--from={value} does not name a stage defined "
+                    "earlier in the file and cannot be checked "
+                    "exactly"
                 )
+        if first == "run" and token.startswith("--mount="):
+            for option in token[len("--mount="):].split(","):
+                if not option.startswith("from="):
+                    continue
+                value = option[len("from="):]
+                plain_stage = value.lower() in stages or (
+                    value.isdigit() and int(value) < len(stages)
+                )
+                if not plain_stage:
+                    refuse(
+                        f"--mount from={value} does not name a stage "
+                        "defined earlier in the file and cannot be "
+                        "checked exactly"
+                    )
 # The exotic-whitespace refusal also runs over the concatenated
 # logical lines: a token-split instruction (AR\ + G) hides its
 # separator from the physical-line scan above, and the grep
@@ -341,26 +393,134 @@ for line in concatenated.split("\n"):
                 "other than space or tab and cannot be checked "
                 "exactly"
             )
-# Exotic whitespace immediately before a --from=/--mount= flag
-# hides it from the flag scans above, which require space, tab
-# or line start before the flag; refuse it on the logical lines
-# (token-split COPY/RUN included) without refusing exotic
-# whitespace in ordinary RUN/LABEL text.
+# The ARG pin, judged on the same logical lines by exact,
+# case-sensitive assignment key (the instruction alone is
+# case-insensitive): a longer key sharing the name as a
+# prefix, the name inside a value, and a differently cased
+# key are other variables, not assignments of the pin. The
+# sole plain `ARG <name>=x.y.z` pin counts scoped to its
+# stage; a global pin before the first FROM counts only
+# when a stage redeclares it bare, inheriting the global
+# value -- a stage does not inherit a global ARG on its
+# own. Any other assignment of the exact key refuses:
+# lowercase or indented ARG with a value, ENV in either
+# separator form, a quoted key or value, a multi-assignment
+# line, a bare ARG naming no version -- each would override
+# or hide the pin at build time, beside a matching FROM
+# tag too. An ONBUILD assignment refuses the same way: the
+# trigger runs in a child build FROM this stage and
+# overrides the version there.
+plain_pin = re.compile(
+    r"ARG " + re.escape(arg_name)
+    + r"=([0-9]+\.[0-9]+\.[0-9]+)[ \t]*"
+)
+assignment = re.compile(
+    r"[ \t]*(?:onbuild[ \t]+)?(arg|env)(?:[ \t]+(.*))?[ \t]*$",
+    re.I,
+)
+entries = []
+stage = 0
 for line in concatenated.split("\n"):
-    for index, char in enumerate(line):
-        if char in exotic and line[index + 1 :].startswith(
-            ("--from=", "--mount=")
+    stripped = line.lstrip(" \t")
+    if not stripped:
+        continue
+    words = separator.split(stripped)[::2]
+    first = words[0].lower() if words and words[0] else ""
+    if first == "from":
+        stage += 1
+        continue
+    onbuild = first == "onbuild"
+    instruction = (
+        words[1].lower() if onbuild and len(words) > 1 else first
+    )
+    if instruction not in ("arg", "env"):
+        continue
+    if any(char in exotic for char in line):
+        refuse(
+            f"an {instruction.upper()} line contains whitespace "
+            "other than space or tab and cannot be checked exactly"
+        )
+    match = assignment.fullmatch(line)
+    if not match:
+        continue
+    try:
+        tokens = shlex.split(match.group(2) or "")
+    except ValueError:
+        if re.search(
+            r"(?<![A-Za-z0-9_])" + re.escape(arg_name)
+            + r"(?![A-Za-z0-9_])",
+            match.group(2) or "",
         ):
             refuse(
-                "exotic whitespace before a --from/--mount flag "
+                f"{arg_name} assignment syntax is ambiguous and "
                 "cannot be checked exactly"
             )
+        continue
+    if instruction == "env" and tokens and "=" not in tokens[0]:
+        # Legacy ENV form: only the first token is the key,
+        # the rest is its value text.
+        relevant = tokens[0].strip("\"'") == arg_name
+    else:
+        relevant = any(
+            token.split("=", 1)[0].strip("\"'") == arg_name
+            for token in tokens
+        )
+    if not relevant:
+        continue
+    if onbuild:
+        refuse(
+            f"ONBUILD {instruction.upper()} {arg_name} assignment "
+            "runs as a trigger in a child build and cannot be "
+            "checked exactly"
+        )
+    pin_match = plain_pin.fullmatch(line)
+    if instruction == "arg" and pin_match and len(tokens) == 1:
+        entries.append(("plain", stage, pin_match.group(1)))
+    elif instruction == "arg" and tokens == [arg_name]:
+        entries.append(("bare", stage, ""))
+    else:
+        entries.append(("other", stage, ""))
+sole = (
+    f"{arg_name} assignment is not the sole plain "
+    f"ARG {arg_name}=x.y.z line and cannot be checked exactly"
+)
+if any(kind == "other" for kind, _, _ in entries):
+    refuse(sole)
+plains = [entry for entry in entries if entry[0] == "plain"]
+bares = [entry for entry in entries if entry[0] == "bare"]
+if len(plains) > 1:
+    refuse(sole)
+pin_value = ""
+global_only = False
+if plains:
+    _, pin_stage, pin_value = plains[0]
+    if pin_stage == 0:
+        # Global pin: a stage inherits it only through a bare
+        # redeclaration in that stage.
+        if not any(bare_stage >= 1 for _, bare_stage, _ in bares):
+            global_only = True
+            pin_value = ""
+    elif bares:
+        refuse(sole)
+elif bares:
+    refuse(sole)
 # The tag comparison reads the concatenated form, so a FROM
 # instruction token split across a continuation compares
-# like any other stage.
+# like any other stage. The first line carries the pin
+# verdict: its value, "global" for an unredeclared global
+# pin, or empty for no pin.
+print("pin\t" + (pin_value or ("global" if global_only else "")))
 print(concatenated)
 PYEOF
 ) || exit 1
+pin_state=${joined%%$'\n'*}
+if [ "$pin_state" = "$joined" ]; then
+  joined=""
+else
+  joined=${joined#*$'\n'}
+fi
+pin=${pin_state#pin$'\t'}
+[ "$pin" != "$pin_state" ] || pin=""
 tags=$(printf '%s\n' "$joined" | awk -v image="$image" '
   tolower($1) == "from" {
     ref = $2
@@ -378,22 +538,16 @@ tags=$(printf '%s\n' "$joined" | awk -v image="$image" '
       else print "tag " tag
     }
   }')
-# The ARG pin form, judged on the same logical lines: any
-# RUST_VERSION token on an ARG/ENV line other than the sole plain
-# `ARG RUST_VERSION=x.y.z` line refuses -- lowercase or indented
-# ARG, ENV in either separator form, a quoted key or value, a
-# multi-assignment or continuation-joined line all override the
-# plain pin at build time, and a bare ARG names no version to
-# compare. A matching FROM tag beside such a form must not cover
-# for it, so this runs before the tag comparison.
-arg_lines=$(printf '%s\n' "$joined" |
-  grep -ciE "^[[:space:]]*(arg|env)[[:space:]].*$arg_name" || true)
-pin=$(printf '%s\n' "$joined" |
-  sed -nE "s/^ARG $arg_name=([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p")
-if [ "$arg_lines" != 0 ]; then
-  if [ "$arg_lines" != 1 ] || [ -z "$pin" ]; then
-    fail "$dockerfile $arg_name assignment is not the sole plain ARG $arg_name=x.y.z line and cannot be checked exactly"
-  fi
+# The pin verdict from the scan above joins the tag
+# comparison: both forms present, both must match. An
+# unredeclared global pin names no stage version, so beside
+# a checked FROM tag it is inert, and without one there is
+# no pin to compare.
+if [ "$pin" = global ]; then
+  [ -n "$tags" ] || fail "$dockerfile $arg_name pin is global, before the first FROM, and no stage redeclares it; a stage does not inherit it and it cannot be checked exactly"
+  pin=""
+fi
+if [ -n "$pin" ]; then
   tags=${tags:+$tags$'\n'}pin\ $pin
 fi
 [ -n "$tags" ] || fail "no FROM $image:<tag> line or ARG $arg_name pin in $dockerfile"

@@ -4,7 +4,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 printf '[toolchain]\nchannel = "1.96.1"\n' >"$tmp/rust-toolchain.toml"
-run() { (cd "$tmp" && DOCKERFILE=Dockerfile TOOLCHAIN_FILE=rust-toolchain.toml IMAGE=rust WORKING_DIRECTORY=. bash "$here/toolchain-drift.sh"); }
+run() { (cd "$tmp" && DOCKERFILE=Dockerfile TOOLCHAIN_FILE=rust-toolchain.toml IMAGE=rust ARG_NAME=${ARG_NAME:-RUST_VERSION} WORKING_DIRECTORY=. bash "$here/toolchain-drift.sh"); }
 printf 'FROM rust:1.96.1-slim AS build\nFROM debian:bookworm\n' >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "matching"; }
 printf 'FROM rust:1.95.0 AS build\n' >"$tmp/Dockerfile"
@@ -411,4 +411,118 @@ for form in 'COPY\302\240--from=rust:1.95.0 /a /b' \
   grep -q 'exotic whitespace before' "$tmp/log" \
     || fail "exotic flag separator unnamed: $form"
 done
+
+# Two valid pins together: both must match, so only the FROM
+# drifting and only the ARG drifting each fail.
+printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "both pins matching"; }
+printf 'FROM rust:1.95.0 AS build\nARG RUST_VERSION=1.96.1\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "only FROM drifting accepted"
+grep -q drifts "$tmp/log" || fail "only FROM drifting unnamed"
+printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.95.0\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "only ARG drifting accepted"
+grep -q drifts "$tmp/log" || fail "only ARG drifting unnamed"
+# A custom argument name is the pin; the default name and a
+# longer key sharing the custom name are other variables.
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG CUSTOM_RUST_VERSION=1.96.1\nARG CUSTOM_RUST_VERSION_SUFFIX=stable\nARG RUST_VERSION=1.95.0\n' \
+  >"$tmp/Dockerfile"
+( ARG_NAME=CUSTOM_RUST_VERSION; run ) >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "custom arg pin"; }
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG CUSTOM_RUST_VERSION=1.95.0\n' \
+  >"$tmp/Dockerfile"
+( ARG_NAME=CUSTOM_RUST_VERSION; run ) >"$tmp/log" 2>&1 \
+  && fail "drifting custom arg pin accepted"
+grep -q drifts "$tmp/log" || fail "drifting custom arg pin unnamed"
+# The arg name is literal data, never a pattern: a name that
+# is not a plain identifier fails before any scan.
+for name in 'RUST.VERSION' '1RUST_VERSION' 'RUST-VERSION'; do
+  printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUSTXVERSION=1.96.1\n' \
+    >"$tmp/Dockerfile"
+  ( ARG_NAME=$name; run ) >"$tmp/log" 2>&1 \
+    && fail "non-identifier arg name accepted: $name"
+  grep -q 'not a plain identifier' "$tmp/log" \
+    || fail "non-identifier arg name unnamed: $name"
+done
+# Exact keys only: a longer key, the name inside a value, and
+# a differently cased key are other variables beside a
+# matching FROM; a quoted key is ambiguous and refuses.
+printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION_SUFFIX=stable\nARG OTHER=RUST_VERSION\nENV OTHER="x RUST_VERSION=1.95.0"\nENV OTHER2 legacy RUST_VERSION=1.95.0 text\nARG rust_version=1.95.0\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "exact-key neighbours"; }
+printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\nARG "RUST_VERSION"=1.95.0\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "quoted ARG key accepted"
+grep -q 'sole plain ARG' "$tmp/log" || fail "quoted ARG key unnamed"
+# A pin before the first FROM is global: a stage does not
+# inherit it, so alone it names no stage version; a bare
+# redeclaration in a stage resolves it, matching or
+# drifting. Beside a checked FROM tag the unredeclared
+# global pin is inert.
+printf 'ARG RUST_VERSION=1.96.1\nFROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nRUN echo hi\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "global-only pin accepted"
+grep -q 'pin is global' "$tmp/log" || fail "global-only pin unnamed"
+printf 'ARG RUST_VERSION=1.96.1\nFROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION\nFROM registry.opensuse.org/opensuse/bci/bci-micro:latest\nARG RUST_VERSION\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "global pin redeclared"; }
+printf 'ARG RUST_VERSION=1.95.0\nFROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "drifting global pin accepted"
+grep -q drifts "$tmp/log" || fail "drifting global pin unnamed"
+printf 'ARG RUST_VERSION=1.95.0\nFROM rust:1.96.1 AS build\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "inert global pin beside FROM"; }
+# A bare redeclaration in a stage without the pin names no
+# version, even beside a stage-scoped pin elsewhere.
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\nFROM registry.opensuse.org/opensuse/bci/bci-micro:latest\nARG RUST_VERSION\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "bare ARG in pinless stage accepted"
+grep -q 'sole plain ARG' "$tmp/log" || fail "bare ARG in pinless stage unnamed"
+# An ONBUILD assignment runs as a trigger in a child build
+# FROM the parent stage and overrides the version there:
+# ENV and ARG forms, either instruction case, refuse beside
+# a matching pin; a longer key is another variable. The
+# same trigger position keeps COPY --from and RUN --mount
+# flag checks.
+for form in 'ONBUILD ENV RUST_VERSION=1.95.0' \
+    'ONBUILD ARG RUST_VERSION=1.95.0' \
+    'onbuild env RUST_VERSION 1.95.0' \
+    'ONBUILD ARG RUST_VERSION'; do
+  printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS base\n%s\nFROM base AS build\nARG RUST_VERSION=1.96.1\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "ONBUILD override accepted: $form"
+  grep -q ONBUILD "$tmp/log" || fail "ONBUILD override unnamed: $form"
+done
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS base\nONBUILD ENV RUST_VERSION_SUFFIX=stable\nFROM base AS build\nARG RUST_VERSION=1.96.1\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "ONBUILD suffix key"; }
+printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\nONBUILD COPY --from=rust:1.95.0 /x /y\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "ONBUILD COPY --from image accepted"
+grep -q -- '--from' "$tmp/log" || fail "ONBUILD COPY --from unnamed"
+printf 'FROM rust:1.96.1 AS build\nFROM debian:bookworm\nONBUILD RUN --mount=type=bind,from=rust:1.95.0,source=/x,target=/y true\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "ONBUILD RUN mount image accepted"
+grep -q mount "$tmp/log" || fail "ONBUILD RUN mount unnamed"
+# --from/--mount text outside COPY/RUN flag position is
+# literal text: LABEL descriptions and RUN command text,
+# behind exotic whitespace too, stay allowed.
+printf 'FROM rust:1.96.1 AS build\nLABEL description="example\302\240--from=source"\nLABEL other="--from=rust:1.95.0 --mount=from=rust:1.95.0"\nRUN echo\302\240--from=rust:1.95.0\nRUN echo --mount=from=rust:1.95.0\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "flag text outside flag position"; }
+# A patch pin against a minor channel matches by minor, and
+# a drifting patch still fails.
+printf '[toolchain]\nchannel = "1.96"\n' >"$tmp/rust-toolchain.toml"
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "patch pin minor channel"; }
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.95.9\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "drifting patch pin minor channel accepted"
+grep -q drifts "$tmp/log" || fail "drifting patch pin unnamed"
+printf '[toolchain]\nchannel = "1.96.1"\n' >"$tmp/rust-toolchain.toml"
 echo "toolchain-drift tests passed"
