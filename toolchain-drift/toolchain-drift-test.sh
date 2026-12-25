@@ -438,7 +438,7 @@ printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG CUST
 grep -q drifts "$tmp/log" || fail "drifting custom arg pin unnamed"
 # The arg name is literal data, never a pattern: a name that
 # is not a plain identifier fails before any scan.
-for name in 'RUST.VERSION' '1RUST_VERSION' 'RUST-VERSION'; do
+for name in 'RUST.VERSION' '1RUST_VERSION' 'RUST-VERSION' $'RUST_VERSION\n'; do
   printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUSTXVERSION=1.96.1\n' \
     >"$tmp/Dockerfile"
   ( ARG_NAME=$name; run ) >"$tmp/log" 2>&1 \
@@ -476,6 +476,16 @@ printf 'ARG RUST_VERSION=1.95.0\nFROM rust:1.96.1 AS build\n' \
   >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 \
   || { cat "$tmp/log"; fail "inert global pin beside FROM"; }
+# A quoted or escaped bare redeclaration is not the plain
+# spelling and does not make the global pin count.
+for form in 'ARG "RUST_VERSION"' "ARG 'RUST_VERSION'" \
+    'ARG RUST\_VERSION' 'ARG RUST_"VERSION"'; do
+  printf 'ARG RUST_VERSION=1.96.1\nFROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\n%s\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "non-plain bare redeclaration accepted: $form"
+  grep -q 'sole plain ARG' "$tmp/log" \
+    || fail "non-plain bare redeclaration unnamed: $form"
+done
 # A bare redeclaration in a stage without the pin names no
 # version, even beside a stage-scoped pin elsewhere.
 printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\nFROM registry.opensuse.org/opensuse/bci/bci-micro:latest\nARG RUST_VERSION\n' \
