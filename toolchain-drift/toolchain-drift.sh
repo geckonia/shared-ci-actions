@@ -408,7 +408,11 @@ for line in concatenated.split("\n"):
                 )
         if first == "run" and token.startswith("--mount="):
             for option in token[len("--mount="):].split(","):
-                if not option or option.lower() == "from":
+                if (
+                    not option
+                    or option.lower() == "from"
+                    or re.fullmatch(r"-+from(=.*)?", option.lower())
+                ):
                     refuse(
                         f"flag '{token}' is not in the plain "
                         "spelling and cannot be checked exactly"
