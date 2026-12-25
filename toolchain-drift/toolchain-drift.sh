@@ -303,11 +303,17 @@ for line in concatenated.split("\n"):
         )
         stages.append(alias.group(1).lower() if alias else "")
         continue
-    # --from/--mount count only in COPY/RUN flag position:
-    # the flag tokens after the instruction, behind ONBUILD
-    # too. The same text in LABEL or RUN command text is
-    # literal text, not a flag. Exotic whitespace before a
-    # flag in that position hides it from a space/tab scan.
+    # --from/--mount count only in COPY/RUN/ADD flag
+    # position: the flag tokens after the instruction,
+    # behind ONBUILD too. The same text in LABEL or RUN
+    # command text is literal text, not a flag. Exotic
+    # whitespace before a flag in that position hides it
+    # from a space/tab scan. An ONBUILD --from/--mount
+    # resolves in the child build, where a parent stage
+    # alias or index names a child stage or an image, so
+    # it refuses whatever value it carries; a --from
+    # outside COPY or a --mount outside RUN, and a
+    # non-lowercase flag spelling, are not the plain form.
     parts = separator.split(line.lstrip(" \t"))
     words = parts[::2]
     separators = [""] + parts[1::2]
@@ -316,12 +322,16 @@ for line in concatenated.split("\n"):
     if first == "onbuild":
         offset = 2
         first = words[1].lower() if len(words) > 1 else ""
-    if first not in ("copy", "run"):
+    if first not in ("copy", "run", "add"):
+        if offset == 2 and first == "from":
+            refuse(
+                "ONBUILD FROM cannot be checked exactly"
+            )
         continue
     for index in range(offset, len(words)):
         token = words[index]
         if not token.startswith("--"):
-            if token.lstrip("\"'\\").startswith(
+            if token.lstrip("\"'\\").lower().startswith(
                 ("--from=", "--mount=")
             ):
                 refuse(
@@ -334,19 +344,40 @@ for line in concatenated.split("\n"):
                 f"flag '{token}' is not in the plain spelling "
                 "and cannot be checked exactly"
             )
+        lower = token.lower()
         if any(
             char in exotic for char in separators[index]
-        ) and token.startswith(("--from=", "--mount=")):
+        ) and lower.startswith(("--from=", "--mount=")):
             refuse(
                 "exotic whitespace before a --from/--mount flag "
                 "cannot be checked exactly"
             )
-        if token in ("--from", "--mount"):
+        if lower in ("--from", "--mount"):
             refuse(
                 f"flag '{token}' without '=' cannot be checked "
                 "exactly"
             )
+        if lower.startswith("--from=") and (
+            first != "copy" or token[:7] != "--from="
+        ):
+            refuse(
+                f"flag '{token}' is not in the plain spelling "
+                "and cannot be checked exactly"
+            )
+        if lower.startswith("--mount=") and (
+            first != "run" or token[:8] != "--mount="
+        ):
+            refuse(
+                f"flag '{token}' is not in the plain spelling "
+                "and cannot be checked exactly"
+            )
         if first == "copy" and token.startswith("--from="):
+            if offset == 2:
+                refuse(
+                    f"ONBUILD COPY {token} resolves in the child "
+                    "build, not against a stage defined earlier "
+                    "in this file, and cannot be checked exactly"
+                )
             value = token[len("--from="):]
             plain_stage = value.lower() in stages or (
                 value.isdigit() and int(value) < len(stages)
@@ -359,8 +390,20 @@ for line in concatenated.split("\n"):
                 )
         if first == "run" and token.startswith("--mount="):
             for option in token[len("--mount="):].split(","):
-                if not option.startswith("from="):
+                if not option.lower().startswith("from="):
                     continue
+                if option[:5] != "from=":
+                    refuse(
+                        f"flag '{token}' is not in the plain "
+                        "spelling and cannot be checked exactly"
+                    )
+                if offset == 2:
+                    refuse(
+                        f"ONBUILD RUN {token} resolves in the "
+                        "child build, not against a stage defined "
+                        "earlier in this file, and cannot be "
+                        "checked exactly"
+                    )
                 value = option[len("from="):]
                 plain_stage = value.lower() in stages or (
                     value.isdigit() and int(value) < len(stages)
