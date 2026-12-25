@@ -148,6 +148,15 @@ printf '# escape=\nFROM rust:1.96.1 AS build\n' >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 && fail "empty escape directive accepted"
 grep -q 'escape directive is not in the plain' "$tmp/log" \
   || fail "empty escape directive unnamed"
+# Trailing text after the escape value is not the plain form
+# either, for the backtick and the backslash value alike.
+# shellcheck disable=SC2016 # the escape forms are literal Dockerfile text
+for form in '# escape=` junk' '# escape=\ junk' '# escape=`junk'; do
+  printf '%s\nFROM rust:1.96.1 AS build\n' "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "escape trailing text accepted: $form"
+  grep -q 'escape directive' "$tmp/log" \
+    || fail "escape trailing text unnamed: $form"
+done
 # An escape line after a plain comment, a blank line, or an
 # instruction is a plain comment: the backslash escape applies
 # and a matching FROM still passes.
@@ -375,6 +384,28 @@ run >"$tmp/log" 2>&1 && fail "continuation-split ARG pin accepted"
 printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\n# ARG RUST_VERSION=1.95.0\nARG RUST_VERSION=1.96.1\n' \
   >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "commented ARG pin"; }
+# A comment line ending in a backslash does not swallow the
+# next instruction: the comment is dropped first, so an ENV
+# override behind it still refuses beside the matching pin.
+for form in "# comment \\" "  # comment \\" "# comment \\   "; do
+  printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\n%s\nENV RUST_VERSION=1.95.0\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "comment continuation ENV accepted: $form"
+  grep -q 'sole plain ARG' "$tmp/log" \
+    || fail "comment continuation ENV unnamed: $form"
+done
+# A blank line inside a continuation, and an escaped backslash
+# ending one, refuse the same way with the override behind them.
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\nRUN echo \\\n\nENV RUST_VERSION=1.95.0\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "blank continuation ENV accepted"
+grep -q 'blank line inside a continuation' "$tmp/log" \
+  || fail "blank continuation ENV unnamed"
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\nRUN echo \\\\\nENV RUST_VERSION=1.95.0\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "escaped backslash ENV accepted"
+grep -q 'escaped backslash' "$tmp/log" \
+  || fail "escaped backslash ENV unnamed"
 # Exotic whitespace separating ARG/ENV from the assignment is
 # refused locale-independently, beside pin and matching FROM.
 for form in 'ARG\302\240RUST_VERSION=1.95.0' \
