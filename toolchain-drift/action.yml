@@ -2,8 +2,9 @@
 name: toolchain-drift
 description: >-
   Fail when the Dockerfile Rust image tag, or its plain
-  ARG RUST_VERSION pin, drifts from the rust-toolchain.toml
-  channel.
+  stage-scoped ARG RUST_VERSION pin (a global pin counts
+  only when a stage redeclares it bare), drifts from the
+  rust-toolchain.toml channel.
 author: Tomáš Chvátal
 inputs:
   dockerfile:
@@ -19,7 +20,7 @@ inputs:
     required: false
     default: rust
   arg:
-    description: Build-arg name holding the pinned Rust version.
+    description: Plain-identifier build-arg name holding the pinned Rust version.
     required: false
     default: RUST_VERSION
   working-directory:

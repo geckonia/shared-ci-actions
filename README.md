@@ -730,11 +730,19 @@ Fails when the Dockerfile Rust image tag drifts from the
 `rust-toolchain.toml` channel; a variant suffix (`1.96.1-slim`)
 compares by its version part. A build stage that installs the
 compiler itself (an openSUSE base plus rustup) instead names
-the version in a plain `ARG RUST_VERSION=x.y.z` pin, compared
-the same way; any other `RUST_VERSION` assignment form
-(lowercase or indented `ARG`, `ENV` in either separator form,
-a quoted key or value, a multi-assignment line, a bare
-`ARG`) fails: it would override the plain pin at build time.
+the version in a plain `ARG RUST_VERSION=x.y.z` pin scoped to
+its stage, compared the same way; a global pin before the
+first `FROM` counts only when a stage redeclares it bare,
+since a stage does not inherit a global `ARG` on its own.
+The pin name (the `arg` input, a plain identifier) matches
+by exact, case-sensitive assignment key: a longer key, the
+name inside a value, and a differently cased key are other
+variables. Any other assignment of the exact key (lowercase
+or indented `ARG` with a value, `ENV` in either separator
+form, a quoted key or value, a multi-assignment line, a bare
+`ARG` naming no version, an `ONBUILD` assignment running as
+a trigger in a child build) fails: it would override or hide
+the plain pin at build time.
 A token-split plain pin (`ARG RUST_VER\` + `SION=x.y.z`)
 compares by its joined exact value. An untagged or digest-only
 `FROM` naming the image fails: it names no comparable tag. A
@@ -1442,7 +1450,7 @@ saves it; the MSRV leg restores and never saves.
 | `pin-bump` | `token` / `upstream` / `current-command` / `update-command` / `paths` | required | PAT, upstream repo, pin read/rewrite commands, allowed paths. |
 | `pin-bump` | `token-name` / `tag-pattern` / `branch` / `base` / `title` / `body` / `auto-merge` / `working-directory` | defaults in action.yml | Naming, tag shape, branch and PR shape. |
 | `attest-provenance` | `subject-name` / `subject-digest` | empty | Registry subject, alternative to `subject-path`. |
-| `toolchain-drift` | `dockerfile` / `toolchain-file` / `image` / `working-directory` | `Dockerfile` / `rust-toolchain.toml` / `rust` / `.` | Drift pair. |
+| `toolchain-drift` | `dockerfile` / `toolchain-file` / `image` / `arg` / `working-directory` | `Dockerfile` / `rust-toolchain.toml` / `rust` / `RUST_VERSION` / `.` | Drift pair. |
 | `cache-prune` | `token` / `repository` / `limit` | required / calling repo / `1000` | Prune target. |
 | `cache-audit` | `token` / `repository` / `limit` / `budget-gb` / `stale-days` / `fail-over-budget` | required / calling repo / `1000` / `10` / `7` / `false` | Weekly pool report against the budget; read-only, over budget warns unless fail-over-budget is true. |
 | `mutants` | `version` / `shard` / `shards` / `files` / `args` / `working-directory` | `25.3.1` / required / required / empty / `--no-shuffle` / `.` | Shard run. |
