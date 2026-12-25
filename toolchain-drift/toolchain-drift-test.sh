@@ -596,4 +596,15 @@ for form in 'COPY --from= /x /y' \
   grep -Eq 'does not name a stage|not in the plain spelling' \
     "$tmp/log" || fail "empty flag value unnamed: $form"
 done
+# An empty --mount value, a bare from option, and
+# dash-prefixed from option keys are not the plain form.
+for form in 'RUN --mount= true' \
+    'RUN --mount=type=bind,from,target=/y true' \
+    'RUN --mount=type=bind,-from=rust:1.95.0,target=/y true' \
+    'RUN --mount=type=bind,--from=rust:1.95.0,target=/y true' \
+    'RUN --mount=type=bind,---from=rust:1.95.0,target=/y true'; do
+  printf 'FROM rust:1.96.1 AS build\n%s\n' "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "non-plain mount option accepted: $form"
+  grep -q flag "$tmp/log" || fail "non-plain mount option unnamed: $form"
+done
 echo "toolchain-drift tests passed"
