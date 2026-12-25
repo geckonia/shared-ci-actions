@@ -50,8 +50,11 @@ PYEOF
 # included), a COPY --from or RUN --mount from= naming
 # anything but a stage defined earlier by alias or index
 # (an image pulled that way has no FROM line to check; both
-# count only in COPY/RUN/ADD flag position, literal
-# LABEL/RUN text aside, and a cross-instruction flag, a
+# count only in flag position on every instruction that
+# parses leading flags (all but CMD/ENTRYPOINT, whose
+# leading token is literal command text), literal text
+# after the first operand aside, and a cross-instruction
+# flag, a
 # non-lowercase flag spelling, an empty flag value, and an
 # ONBUILD COPY/RUN flag refuse), an
 # ONBUILD assignment of the pin name (a trigger overriding
@@ -405,6 +408,11 @@ for line in concatenated.split("\n"):
                 )
         if first == "run" and token.startswith("--mount="):
             for option in token[len("--mount="):].split(","):
+                if not option or option.lower() == "from":
+                    refuse(
+                        f"flag '{token}' is not in the plain "
+                        "spelling and cannot be checked exactly"
+                    )
                 if not option.lower().startswith("from="):
                     continue
                 if option[:5] != "from=":

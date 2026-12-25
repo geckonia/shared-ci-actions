@@ -586,10 +586,14 @@ grep -q drifts "$tmp/log" || fail "drifting patch pin unnamed"
 printf '[toolchain]\nchannel = "1.96.1"\n' >"$tmp/rust-toolchain.toml"
 # An empty flag value names no stage, unnamed stage or not.
 for form in 'COPY --from= /x /y' \
-    'RUN --mount=type=bind,from=,source=/x,target=/y true'; do
+    'RUN --mount=type=bind,from=,source=/x,target=/y true' \
+    'RUN --mount= true' 'RUN --mount=, true' \
+    'RUN --mount=from true' \
+    'RUN --mount=type=bind,from true' \
+    'RUN --mount=FROM true'; do
   printf 'FROM rust:1.96.1\n%s\n' "$form" >"$tmp/Dockerfile"
   run >"$tmp/log" 2>&1 && fail "empty flag value accepted: $form"
-  grep -q 'does not name a stage' "$tmp/log" \
-    || fail "empty flag value unnamed: $form"
+  grep -Eq 'does not name a stage|not in the plain spelling' \
+    "$tmp/log" || fail "empty flag value unnamed: $form"
 done
 echo "toolchain-drift tests passed"
