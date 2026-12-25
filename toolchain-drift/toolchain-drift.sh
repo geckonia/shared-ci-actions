@@ -340,10 +340,9 @@ for line in concatenated.split("\n"):
     for index in range(offset, len(words)):
         token = words[index]
         if not token.startswith("--"):
-            if token.lstrip("\"'\\").lower().startswith(
-                ("--from=", "--mount=")
-            ) or re.fullmatch(
-                r"-+(from|mount)(=.*)?", token.lower()
+            stripped = token.lstrip("\"'\\").lower()
+            if stripped.startswith("--") or re.fullmatch(
+                r"-+(from|mount)(=.*)?", stripped
             ):
                 refuse(
                     f"flag '{token}' is not in the plain spelling "

@@ -629,4 +629,20 @@ for form in 'RUN --mount=type=,from=build true' \
   run >"$tmp/log" 2>&1 && fail "non-plain form accepted: $form"
   grep -Eq 'flag|ONBUILD' "$tmp/log" || fail "non-plain form unnamed: $form"
 done
+# A quoted or escaped flag token is still a flag: it does
+# not literalise a following image flag.
+for form in 'COPY "--chown=1:1" --from=rust:1.95.0 /x /y' \
+    "COPY '--chown=1:1' --from=rust:1.95.0 /x /y" \
+    'COPY \\--chown=1:1 --from=rust:1.95.0 /x /y' \
+    'RUN "--network=none" --mount=from=rust:1.95.0 true' \
+    'ONBUILD COPY "--chown=1:1" --from=rust:1.95.0 /x /y' \
+    'COPY "--from" /x /y' 'COPY "---from=rust:1.95.0" /x /y' \
+    'COPY "-from=rust:1.95.0" /x /y' \
+    'RUN "---mount=from=rust:1.95.0" true' \
+    'COPY "--chmod=" --from=build /x /y'; do
+  printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\n%s\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "quoted flag accepted: $form"
+  grep -q flag "$tmp/log" || fail "quoted flag unnamed: $form"
+done
 echo "toolchain-drift tests passed"
