@@ -645,4 +645,21 @@ for form in 'COPY "--chown=1:1" --from=rust:1.95.0 /x /y' \
   run >"$tmp/log" 2>&1 && fail "quoted flag accepted: $form"
   grep -q flag "$tmp/log" || fail "quoted flag unnamed: $form"
 done
+# A lone -- ends flag parsing; what follows is the
+# assignment or ONBUILD subcommand and is judged.
+for form in 'ENV -- RUST_VERSION=1.95.0' \
+    'ENV -- RUST_VERSION 1.95.0' \
+    'ONBUILD -- ENV RUST_VERSION=1.95.0' \
+    'ONBUILD -- ARG RUST_VERSION=1.95.0' \
+    'ONBUILD -- COPY --from=rust:1.95.0 /x /y' \
+    'ONBUILD -- RUN --mount=from=rust:1.95.0 true'; do
+  printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\n%s\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "lone -- form accepted: $form"
+  grep -Eq 'RUST_VERSION|ONBUILD' "$tmp/log" \
+    || fail "lone -- form unnamed: $form"
+done
+printf 'FROM rust:1.96.1 AS build\nENV -- OTHER=1\nCOPY -- --from=source /y\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "lone -- literal operands"; }
 echo "toolchain-drift tests passed"
