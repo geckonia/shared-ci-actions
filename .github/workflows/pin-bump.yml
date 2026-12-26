@@ -1,0 +1,140 @@
+---
+# Bump pinned upstream tags Dependabot cannot see. Each pin is
+# a matrix entry; the pin-bump action finds the newest matching
+# upstream tag and, when the pin is behind, runs the entry
+# update-command and opens or updates the bump PR. Adding a pin
+# is adding a matrix entry.
+name: pin-bump
+
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+# Writes authenticate with the PAT; GITHUB_TOKEN reads only. A
+# PR opened with GITHUB_TOKEN starts no workflows, so CI would
+# never run on the bump.
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    name: Bump ${{ matrix.name }} pin
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ${{ github.workflow }}-${{ matrix.name }}
+      cancel-in-progress: false
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The actionlint version and digest pair repeats in
+          # the actionlint and lint actions, with the version
+          # named in the README. The update downloads the
+          # release checksums and the linux_amd64 tarball,
+          # verifies the tarball against the checksums entry,
+          # and rewrites version and digest as a pair.
+          - name: actionlint
+            upstream: rhysd/actionlint
+            current-command: >-
+              sed -n 's/^[[:space:]]*ACTIONLINT_VERSION:
+              \([0-9][0-9.]*\)$/v\1/p' actionlint/action.yml
+            update-command: |
+              set -euo pipefail
+              version=${LATEST#v}
+              current_version=${CURRENT#v}
+              case $version in
+                [0-9]*.[0-9]*.[0-9]*) ;;
+                *) echo "latest tag $LATEST is not a release version" >&2; exit 1 ;;
+              esac
+              case $version in
+                *[!0-9.]*) echo "latest tag $LATEST is not a release version" >&2; exit 1 ;;
+              esac
+              tmp=$(mktemp -d)
+              trap 'rm -rf -- "$tmp"' EXIT
+              base="https://github.com/$UPSTREAM/releases/download/$LATEST"
+              curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
+                -o "$tmp/checksums.txt" \
+                "$base/actionlint_${version}_checksums.txt"
+              tarball="actionlint_${version}_linux_amd64.tar.gz"
+              sha256=$(awk -v f="$tarball" '$2 == f { print $1 }' \
+                "$tmp/checksums.txt")
+              case $sha256 in
+                ''|*[!0-9a-f]*)
+                  echo "no linux_amd64 digest in the $LATEST checksums" >&2
+                  exit 1 ;;
+              esac
+              [ "${#sha256}" = 64 ] || {
+                echo "linux_amd64 digest in the $LATEST checksums is not sha256" >&2
+                exit 1
+              }
+              curl -fsSL --retry 3 --connect-timeout 10 --max-time 300 \
+                -o "$tmp/$tarball" "$base/$tarball"
+              if command -v sha256sum >/dev/null 2>&1; then
+                got=$(sha256sum "$tmp/$tarball" | awk '{ print $1 }')
+              else
+                got=$(shasum -a 256 "$tmp/$tarball" | awk '{ print $1 }')
+              fi
+              [ "$got" = "$sha256" ] || {
+                echo "downloaded $tarball digest $got does not match checksums $sha256" >&2
+                exit 1
+              }
+              current_re=$(printf '%s' "$current_version" | sed 's/\./\\./g')
+              version_re=$(printf '%s' "$version" | sed 's/\./\\./g')
+              for file in actionlint/action.yml lint/action.yml; do
+                sed -i.bak \
+                  -e "s/^\([[:space:]]*ACTIONLINT_VERSION: \)$current_re\$/\1$version/" \
+                  -e "s/^\([[:space:]]*ACTIONLINT_SHA256: \)[0-9a-f]\{64\}\( # linux_amd64\)\$/\1$sha256\2/" \
+                  "$file"
+                rm -f "$file.bak"
+                grep -qxF "        ACTIONLINT_VERSION: $version" "$file" || {
+                  echo "$file does not carry actionlint $version" >&2
+                  exit 1
+                }
+                grep -qxF "        ACTIONLINT_SHA256: $sha256 # linux_amd64" "$file" || {
+                  echo "$file does not carry the $version digest" >&2
+                  exit 1
+                }
+              done
+              sed -i.bak \
+                "s/^Installs actionlint $current_re by sha256 digest,/Installs actionlint $version by sha256 digest,/" \
+                README.md
+              rm -f README.md.bak
+              grep -q "^Installs actionlint $version_re by sha256 digest," README.md || {
+                echo "README.md does not name actionlint $version" >&2
+                exit 1
+              }
+              echo "actionlint pin bumped $CURRENT -> $LATEST (sha256 $sha256)"
+            paths: |
+              actionlint/action.yml
+              lint/action.yml
+              README.md
+            branch: pin-bump-actionlint
+            title: "chore(actionlint): bump pin to {latest}"
+            body: >-
+              Weekly pin bump: upstream released actionlint
+              {latest}, newer than the {current} pin repeated in
+              the actionlint and lint actions. The linux_amd64
+              tarball digest was verified against the release
+              checksums and pinned alongside the version in both
+              copies and the README. Not auto-merged: same CI and
+              review gate as a Dependabot PR.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./pin-bump
+        with:
+          token: ${{ secrets.PIN_BUMP_PAT }}
+          token-name: PIN_BUMP_PAT
+          upstream: ${{ matrix.upstream }}
+          current-command: ${{ matrix.current-command }}
+          update-command: ${{ matrix.update-command }}
+          paths: ${{ matrix.paths }}
+          branch: ${{ matrix.branch }}
+          title: ${{ matrix.title }}
+          body: ${{ matrix.body }}

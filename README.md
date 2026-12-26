@@ -22,12 +22,15 @@ fail. Globs are space-separated, or one per line to name files
 with spaces in their names. An empty `shellcheck-globs` skips the
 shellcheck step. Linux x86_64 runners only: the pinned tarball is
 the `linux_amd64` build, and another platform fails with that
-named. Dependabot does not track the actionlint pin; it moves by
-hand with its digest. The pinned actionlint schema has no
-concurrency `queue` key, so the `actionlint` and `lint` actions
-ignore that exact diagnostic only; GitHub accepts `queue: max`
-with `cancel-in-progress: false`, and every other unexpected
-key still fails.
+named. Dependabot does not track the actionlint pin; the
+`pin-bump` workflow in this repository tracks upstream
+releases weekly and proposes the bump, version and digest
+together in both copies and here. The pinned actionlint
+schema has no concurrency `queue` key, so the `actionlint`
+and `lint` actions ignore that exact diagnostic only;
+GitHub accepts `queue: max` with
+`cancel-in-progress: false`, and every other unexpected key
+still fails.
 
 ```yaml
       - uses: actions/checkout@<full-commit-sha> # v7.0.1

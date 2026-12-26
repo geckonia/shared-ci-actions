@@ -8,9 +8,10 @@ updates:
   # attest-provenance, and the typos and dependency-review pins
   # repeated in lint. A CI guard checks each copy of every
   # repeated pin complete and holds the copies to one value,
-  # including the hand-moved actionlint version and
-  # digest pair in actionlint and lint, which Dependabot does
-  # not track. Every directory holding a pin has an entry, so
+  # including the actionlint version and digest pair in
+  # actionlint and lint, which Dependabot does not track;
+  # the pin-bump workflow tracks that pair against upstream
+  # releases. Every directory holding a pin has an entry, so
   # every tracked pin is tracked.
   - package-ecosystem: "github-actions"
     directory: "/"

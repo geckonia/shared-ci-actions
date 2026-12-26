@@ -71,7 +71,7 @@ python3 -m unittest discover -s read-rust-version
 python3 narration-check/scripts/check-narration-comments.py --self-test
 python3 narration-check/scripts/check-narration-comments.py --all
 shellcheck */*.sh
-actionlint -color
+actionlint -color -pyflakes= -ignore 'unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'
 typos
 ```
 
@@ -117,11 +117,13 @@ shared repository has no Cargo project for them to check.
   is missing. A sibling action is never a `uses:` step: a
   relative `uses:` resolves against the consuming checkout.
 - Workflow and action pins are full commit SHAs with the version in
-  a comment. The actionlint binary is pinned by version and sha256 digest and moves by hand;
-  Dependabot proposes the other updates, grouping the codeql init/analyze pair, the
+  a comment. The actionlint binary is pinned by version and sha256 digest; the
+  pin-bump workflow tracks upstream releases weekly and proposes the bump,
+  version and digest together in both copies and the README. Dependabot
+  proposes the other updates, grouping the codeql init/analyze pair, the
   attest-build-provenance pin pair, and the typos and dependency-review pins repeated in
   `lint` so each pair moves together. A CI guard checks each copy of every repeated
-  pin complete, the hand-moved actionlint pair included, counts every occurrence
+  pin complete, the actionlint pair included, counts every occurrence
   so an incomplete copy fails, and holds the copies to one value.
 - Fail closed: an empty or unresolvable `lockfile-crates` `base`,
   an empty `output` or one naming the Cargo.lock, no Cargo.lock at the base or `HEAD` exit non-zero.
