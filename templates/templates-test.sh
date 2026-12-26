@@ -312,7 +312,7 @@ sha256_stdin() {
 # assertion covers it. Regenerate after an intentional
 # change: sha256sum templates/mutants.yml
 test "$(sha256_stdin <"$here/mutants.yml")" \
-  = 1e413195d06706691ad8933131c8eff8adbf7cee893018bfc761f0739f973a73 \
+  = 863e7b7720cfb9ab9852e5cd178b415823d2eb7c2c62364e5fa20eaf0530d180 \
   || fail "mutants template changed; update the pin if intentional"
 test "$(sha256_stdin <"$here/cache-audit.yml")" \
   = 68aa0cf741c6a2e1bd16efc9dc4c18666e4180b9ddc094f7e6d203c7939ead86 \

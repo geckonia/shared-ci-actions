@@ -788,8 +788,8 @@ fi
 # The window starts at rotation x shards modulo the virtual
 # count, so successive rotations tile the scope and every
 # virtual shard runs within ceil(virtual / shards) rotations.
-# The cap check below stays the fail-closed guard on the
-# listed share; it is no longer the sizing mechanism.
+# The cap check below is the fail-closed guard on the
+# listed share.
 effective_shard=$MUTANTS_SHARD
 effective_shards=$MUTANTS_SHARDS
 if [ "$list_failed" -eq 0 ] && [ "$rotate_slice" = true ] \
