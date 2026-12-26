@@ -109,7 +109,7 @@ run() {
     MUTANTS_CACHE_WORKSPACES="${CACHE_WORKSPACES-. -> target}" \
     MUTANTS_COPY_VCS="${COPY_VCS-true}" \
     MUTANTS_VALIDATE_ONLY="${VALIDATE_ONLY:-}" \
-    TMPDIR="${TMPDIR_OVERRIDE:-/tmp}" \
+    TMPDIR=/tmp \
     LIST_SHARD_COUNT="${LIST_SHARD_COUNT:-3}" \
     LIST_TOTAL_COUNT="${LIST_TOTAL_COUNT:-}" \
     LIST_LIB_COUNT="${LIST_LIB_COUNT:-}" \
@@ -132,7 +132,7 @@ reset_case() {
   rm -f "$tmp/bin/timeout" "$tmp/bin/gtimeout" "$tmp/bin/gnutimeout" "$tmp/bin/date" "$tmp/bin/python3" "$tmp/bin/stat" "$tmp/bin/mktemp" "$tmp/cargo.log.date-count"
   unset SUMMARY OUTPUT SHARD SHARDS ROTATE ROTATION FILES ARGS DIFF_BASE MAX_SHARDS MAX_MUTANTS BUDGET STUB_VERSION LIST_RC MUTANTS_RC \
     CAUGHT MISSED TIMEDOUT UNVIABLE MISSED_UNTERMINATED UNREADABLE_CAUGHT UNREADABLE_MISSED CAUGHT_DIR \
-    WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES COPY_VCS VALIDATE_ONLY LIST_SHARD_COUNT LIST_TOTAL_COUNT LIST_LIB_COUNT LIST_OTHER_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC TMPDIR_OVERRIDE PATH_OVERRIDE
+    WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES COPY_VCS VALIDATE_ONLY LIST_SHARD_COUNT LIST_TOTAL_COUNT LIST_LIB_COUNT LIST_OTHER_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC PATH_OVERRIDE
 }
 expect_rc() {
   local want=$1; shift
@@ -423,12 +423,10 @@ rm -rf "$tmp/[x]" "$tmp/  [x]"
 reset_case; FILES=' src/lib.rs ' expect_rc 0
 grep -qx "mutants --no-shuffle --copy-vcs=true --output . --shard 1/16 --file=src/lib.rs" \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "padded line without variant"; }
-# Unhandled failures before the run still emit a verdict:
-# mktemp with no TMPDIR and a missing working directory.
-reset_case; TMPDIR_OVERRIDE="$tmp/no-such-tmpdir" expect_rc 1
-grep_q "result=tool-failed" "$tmp/output.txt"
-grep_q "exit-code=1" "$tmp/output.txt"
-grep_q "caught=0" "$tmp/output.txt"
+# Unhandled failures before the run still emit a verdict.
+# The mktemp failure is stubbed: BSD mktemp ignores a bogus
+# TMPDIR and creates the file in the Darwin temp directory,
+# so a bogus TMPDIR cannot trigger the failure there.
 # The trap emits the actual exit code, not a collapsed 1: an
 # unhandled non-1 failure reports that code in the outputs.
 reset_case
