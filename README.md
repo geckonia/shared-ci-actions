@@ -742,9 +742,18 @@ or indented `ARG` with a value, `ENV` in either separator
 form, a quoted key or value, a multi-assignment line, a bare
 `ARG` naming no version, an `ONBUILD` assignment running as
 a trigger in a child build) fails: it would override or hide
-the plain pin at build time. `ONBUILD COPY --from` and
-`ONBUILD RUN --mount` `from=` fail the same way: they resolve
-in the child build, not against parent stages.
+the plain pin at build time. An expandable assignment key
+(`ENV ${PIN_KEY}=...` in either `ENV` form, or in `ARG`)
+fails the same way: the builder expands keys as well as
+values, so the key it assigns cannot be checked exactly;
+expansions in values stay allowed. An overlong `ARG`/`ENV`
+assignment line fails before tokenization. `ONBUILD COPY
+--from` and `ONBUILD RUN --mount` `from=` fail the same way:
+they resolve in the child build, not against parent stages.
+An image flag in leading flag position fails on every
+instruction that parses leading flags, `CMD`/`ENTRYPOINT`
+and the `CMD` of a `HEALTHCHECK` included; literal text
+after the first operand stays allowed.
 A token-split plain pin (`ARG RUST_VER\` + `SION=x.y.z`)
 compares by its joined exact value. An untagged or digest-only
 `FROM` naming the image fails: it names no comparable tag. A
