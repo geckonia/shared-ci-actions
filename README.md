@@ -948,7 +948,7 @@ cache generation per repository and no per-shard cache
 entry: the 10 GB per-repository cache pool is already at
 its limit in most repositories, and per-shard saves only
 evict entries pull-request CI restores. It pairs mutants with
-`setup-rust` from the same v3.0.0 release (#13): setup-rust
+`setup-rust` from the same v3.0.0 release: setup-rust
 owns the cargo cache, so the template sets `cache: "false"`.
 Cache saves happen on main only, in setup-rust by its
 cache-save-if-main default and in the mutants cache alike;
