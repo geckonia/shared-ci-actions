@@ -718,8 +718,8 @@ calling workflow keeps the schedule, concurrency,
           token: ${{ secrets.SKILL_TAG_BUMP_PAT }}
           token-name: SKILL_TAG_BUMP_PAT
           upstream: openSUSE/openSUSE-packaging-skill
-          current-command: grep -oP '^ARG PACKAGING_SKILL_TAG=\K.*' Dockerfile
-          update-command: sed -i "s/$CURRENT/$LATEST/g" Dockerfile
+          current-command: sed -n 's/^ARG PACKAGING_SKILL_TAG=//p' Dockerfile
+          update-command: sed -i.bak "s/$CURRENT/$LATEST/g" Dockerfile && rm -f Dockerfile.bak
           paths: Dockerfile
           branch: skill-tag-bump
 ```

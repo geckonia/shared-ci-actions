@@ -4,6 +4,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# BSD sed reads the script after a bare -i as a backup suffix;
+# the attached .bak suffix parses the same on GNU and BSD sed.
+sed_i() {
+  sed -i.bak "$1" "$2" && rm -f "$2.bak"
+}
+
 run() {
   GITHUB_OUTPUT="$tmp/out" GITHUB_ENV="$tmp/env" bash "$here/setup-rust.sh"
 }
@@ -312,18 +318,18 @@ pin_case() { # name mutation-command...
   fi
 }
 pin_case "rust-cache pin vanished" \
-  sed -i '/Swatinem\/rust-cache/d' "$tmp/pins-case/setup-rust/action.yml"
+  sed_i '/Swatinem\/rust-cache/d' "$tmp/pins-case/setup-rust/action.yml"
 pin_case "second sccache value" \
   bash -c "printf '    - uses: taiki-e/install-action@$sha\n      with:\n        tool: sccache@9.9.9\n' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "script pin apart from action pin" \
-  sed -i 's/^machete_version=.*/machete_version=0.0.1/' \
+  sed_i 's/^machete_version=.*/machete_version=0.0.1/' \
     "$tmp/pins-case/freshness/freshness.sh"
 pin_case "outdated pin vanished" \
-  sed -i '/^outdated_version=/d' "$tmp/pins-case/freshness/freshness.sh"
+  sed_i '/^outdated_version=/d' "$tmp/pins-case/freshness/freshness.sh"
 pin_case "apt install outside lld exemption" \
   bash -c "printf '    - shell: bash\n      run: sudo apt-get install -y -qq gcc\n' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "lld line vanished" \
-  sed -i '/apt-get install/d' "$tmp/pins-case/rust-checks/action.yml"
+  sed_i '/apt-get install/d' "$tmp/pins-case/rust-checks/action.yml"
 pin_case "incomplete typos copy" \
   bash -c "echo '    - uses: crate-ci/typos@v1' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "incomplete tool copy" \
@@ -339,7 +345,7 @@ pin_case "flow tool copy" \
 pin_case "quoted actionlint version copy" \
   bash -c "printf '    - shell: bash\n      env: {\"ACTIONLINT_VERSION\" : latest}\n      run: true\n' >>'$tmp/pins-case/rust-checks/action.yml'"
 pin_case "codeql pair split" \
-  sed -i "s|codeql-action/analyze@$sha|codeql-action/analyze@$(printf '%040d' 1)|" \
+  sed_i "s|codeql-action/analyze@$sha|codeql-action/analyze@$(printf '%040d' 1)|" \
     "$tmp/pins-case/setup-rust/action.yml"
 echo "setup-rust pin-guard tests passed"
 echo "setup-rust tests passed"
