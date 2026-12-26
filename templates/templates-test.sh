@@ -341,7 +341,10 @@ assert_no_job_key() {
     || fail "$2 $1 must not carry: $3"
 }
 # Triggers, permissions, and concurrency carry the documented
-# shape in both templates.
+# shape in both templates: cancellation is pull-request and
+# non-main branch only, and main, scheduled, tag, and release
+# runs get a per-run group so they never cancel, queue
+# behind, or replace another run.
 for template in rust-ci.yml docker.yml; do
   # shellcheck disable=SC2016
   for line in \
@@ -351,11 +354,49 @@ for template in rust-ci.yml docker.yml; do
       'permissions:' \
       '  contents: read' \
       'concurrency:' \
-      '  group: ${{ github.workflow }}-${{ github.ref }}' \
-      "  cancel-in-progress: \${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"; do
+      '  group: >-' \
+      "    \${{ github.workflow }}-\${{ github.ref }}\${{" \
+      "    !(github.event_name == 'pull_request' ||" \
+      "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+      "    !startsWith(github.ref, 'refs/tags/'))) &&" \
+      "    format('-{0}', github.run_id) || '' }}" \
+      '  cancel-in-progress: >-' \
+      "    \${{ github.event_name == 'pull_request' ||" \
+      "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+      "    !startsWith(github.ref, 'refs/tags/')) }}"; do
     grep -qxF "$line" "$here/$template" \
       || fail "$template does not wire: $line"
   done
+done
+# This repository's own workflows carry the same shapes: ci
+# cancels only superseded pull request and non-main branch
+# runs, with main runs in a per-run group, and the scheduled
+# pin-bump job queues with queue: max instead of replacing a
+# pending run.
+# shellcheck disable=SC2016
+for line in \
+    'concurrency:' \
+    '  group: >-' \
+    "    \${{ github.workflow }}-\${{ github.ref }}\${{" \
+    "    !(github.event_name == 'pull_request' ||" \
+    "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+    "    !startsWith(github.ref, 'refs/tags/'))) &&" \
+    "    format('-{0}', github.run_id) || '' }}" \
+    '  cancel-in-progress: >-' \
+    "    \${{ github.event_name == 'pull_request' ||" \
+    "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+    "    !startsWith(github.ref, 'refs/tags/')) }}"; do
+  grep -qxF "$line" "$here/../.github/workflows/ci.yml" \
+    || fail "ci workflow does not wire: $line"
+done
+# shellcheck disable=SC2016
+for line in \
+    '    concurrency:' \
+    '      group: ${{ github.workflow }}-${{ matrix.name }}' \
+    '      cancel-in-progress: false' \
+    '      queue: max'; do
+  grep -qxF "$line" "$here/../.github/workflows/pin-bump.yml" \
+    || fail "pin-bump workflow does not wire: $line"
 done
 grep -qx 'name: ci' "$here/rust-ci.yml" || fail "rust template name"
 grep -qx 'name: docker' "$here/docker.yml" || fail "docker template name"
@@ -656,8 +697,9 @@ yaml_check no-uses "$here/codeql.yml" 'shared-ci-actions/gate' \
 # shape: push to main and the weekly schedule stay, the pull
 # request trigger carries no branch or path filter, the
 # top-level permission is contents read, cancellation is
-# pull-request and main-push, and scheduled/tag runs get a
-# per-run group so they never cancel or queue behind a run.
+# pull-request and non-main branch only, and main, scheduled,
+# tag, and release runs get a per-run group so they never
+# cancel, queue behind, or replace another run.
 for line in \
     'name: CodeQL' \
     'on:' \
@@ -669,17 +711,19 @@ for line in \
     'permissions:' \
     '  contents: read' \
     'concurrency:' \
-    '  group: >-'; do
+    '  group: >-' \
+    "    \${{ github.workflow }}-\${{ github.ref }}\${{" \
+    "    !(github.event_name == 'pull_request' ||" \
+    "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+    "    !startsWith(github.ref, 'refs/tags/'))) &&" \
+    "    format('-{0}', github.run_id) || '' }}" \
+    '  cancel-in-progress: >-' \
+    "    \${{ github.event_name == 'pull_request' ||" \
+    "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+    "    !startsWith(github.ref, 'refs/tags/')) }}"; do
   grep -qxF "$line" "$here/codeql.yml" \
     || fail "codeql template does not wire: $line"
 done
-# shellcheck disable=SC2016
-grep -qxF '    ${{ github.workflow }}-${{ github.ref }}-${{' \
-  "$here/codeql.yml" || fail "codeql template concurrency group"
-grep -qxF "    (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'shared' || github.run_id }}" \
-  "$here/codeql.yml" || fail "codeql template concurrency group"
-grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" \
-  "$here/codeql.yml" || fail "codeql template cancel condition"
 # The query suite is named on both scans and results upload:
 # a downgraded suite or a suppressed upload fails here.
 test "$(yaml_check with-count "$here/codeql.yml" queries \
