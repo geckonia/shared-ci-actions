@@ -44,19 +44,19 @@ runs:
         bash "$action_path/freshness.sh"
     - name: Install cargo-machete
       if: ${{ steps.validate.outputs.machete == 'true' }}
-      uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
       with:
         tool: cargo-machete@0.10.1
         fallback: none
     - name: Install cargo-audit
       if: ${{ steps.validate.outputs.audit == 'true' }}
-      uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
       with:
         tool: cargo-audit@0.23.0
         fallback: none
     - name: Install cargo-deny
       if: ${{ steps.validate.outputs.deny == 'true' }}
-      uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
       with:
         tool: cargo-deny@0.21.0
         fallback: none
