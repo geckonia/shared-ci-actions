@@ -1243,7 +1243,8 @@ request (the skipped required check passes), the actions job
 runs on every event so code scanning still reports its
 CodeQL check, and push and weekly runs scan both languages.
 Its concurrency cancels superseded pull request and
-main-push runs; scheduled and tag runs never cancel.
+non-main branch runs; main, scheduled, and tag runs get a
+per-run group and never cancel.
 Adoption keeps the repository query suite and schedule and
 sets each analyze job name to the exact required context.
 
