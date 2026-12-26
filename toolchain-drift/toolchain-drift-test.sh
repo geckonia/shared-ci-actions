@@ -487,6 +487,46 @@ printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\nARG "RUST_VERSION"=1
   >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 && fail "quoted ARG key accepted"
 grep -q 'sole plain ARG' "$tmp/log" || fail "quoted ARG key unnamed"
+# An expandable assignment key expands at build time in
+# either ENV form and in ARG, behind ONBUILD too: the key it
+# assigns cannot be checked exactly, beside a matching pin.
+# shellcheck disable=SC2016 # the expansion forms are literal Dockerfile text
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\nENV PIN_KEY=RUST_VERSION\nENV ${PIN_KEY}=1.95.0\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 && fail "expanded ENV key accepted"
+grep -q 'expandable key' "$tmp/log" || fail "expanded ENV key unnamed"
+# shellcheck disable=SC2016 # the expansion forms are literal Dockerfile text
+for form in 'ENV ${PIN_KEY}=1.95.0' 'ENV ${PIN_KEY} 1.95.0' \
+    'ENV $PIN_KEY=1.95.0' 'ENV RUST_${SUFFIX}=1.95.0' \
+    'ENV OTHER=1 ${PIN_KEY}=1.95.0' 'ENV "${PIN_KEY}"=1.95.0' \
+    "ENV '\${PIN_KEY}'=1.95.0" 'ENV -- ${PIN_KEY}=1.95.0' \
+    'ENV ${PIN_KEY:-RUST_VERSION}=1.95.0' \
+    'ARG ${PIN_KEY}=1.95.0' 'ARG ${PIN_KEY}' \
+    'ONBUILD ENV ${PIN_KEY}=1.95.0' \
+    'ONBUILD ARG ${PIN_KEY}=1.95.0'; do
+  printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\n%s\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "expandable key accepted: $form"
+  grep -q 'expandable key' "$tmp/log" \
+    || fail "expandable key unnamed: $form"
+done
+# An expandable key behind an unbalanced quote or in legacy
+# value text with an apostrophe refuses the same way.
+# shellcheck disable=SC2016 # the expansion forms are literal Dockerfile text
+for form in 'ENV ${PIN_KEY}="unclosed' \
+    "ENV \${PIN_KEY} it's fine"; do
+  printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\n%s\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "expandable key form accepted: $form"
+  grep -q ambiguous "$tmp/log" \
+    || fail "expandable key form unnamed: $form"
+done
+# Expansions in values stay allowed, in either ENV form and
+# in ARG, beside the matching pin.
+# shellcheck disable=SC2016 # the expansion forms are literal Dockerfile text
+printf 'FROM registry.opensuse.org/opensuse/tumbleweed:latest AS build\nARG RUST_VERSION=1.96.1\nENV OTHER=${RUST_VERSION}\nENV OTHER2=$HOME/bin\nENV PATH=${PATH}:/opt\nENV OTHER3 ${PIN_KEY}\nARG OTHER4=${RUST_VERSION}\nENV PIN_KEY=RUST_VERSION\n' \
+  >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "expansion in values"; }
 # A pin before the first FROM is global: a stage does not
 # inherit it, so alone it names no stage version; a bare
 # redeclaration in a stage resolves it, matching or
@@ -593,9 +633,27 @@ for form in 'HEALTHCHECK --from=rust:1.95.0 CMD true' \
   run >"$tmp/log" 2>&1 && fail "flag-position form accepted: $form"
   grep -q flag "$tmp/log" || fail "flag-position form unnamed: $form"
 done
-# CMD/ENTRYPOINT leading tokens and text after the first
-# operand stay literal.
-printf 'FROM rust:1.96.1 AS build\nCMD --from=rust:1.95.0\nENTRYPOINT --mount=from=rust:1.95.0\nHEALTHCHECK CMD echo --from=rust:1.95.0\n' \
+# CMD/ENTRYPOINT parse leading builder flags, and the CMD
+# of a HEALTHCHECK parses its own: an image flag there is
+# not literal command text, behind ONBUILD too.
+for form in 'CMD --from=rust:1.95.0' \
+    'ENTRYPOINT --mount=from=rust:1.95.0' \
+    'CMD --FROM=rust:1.95.0' 'CMD ---from=rust:1.95.0' \
+    'CMD --from' 'ENTRYPOINT --mount' \
+    'CMD "--from=rust:1.95.0"' 'cmd --from=rust:1.95.0' \
+    'ONBUILD CMD --from=rust:1.95.0' \
+    'ONBUILD ENTRYPOINT --mount=from=rust:1.95.0' \
+    'HEALTHCHECK CMD --from=rust:1.95.0' \
+    'HEALTHCHECK --interval=5s CMD --mount=from=rust:1.95.0' \
+    'ONBUILD HEALTHCHECK CMD --from=rust:1.95.0' \
+    'healthcheck cmd --from=rust:1.95.0'; do
+  printf 'FROM rust:1.96.1 AS build\n%s\n' "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "command flag form accepted: $form"
+  grep -q flag "$tmp/log" || fail "command flag form unnamed: $form"
+done
+# Literal text after the first operand stays literal, and
+# the JSON form is literal command text.
+printf 'FROM rust:1.96.1 AS build\nCMD echo --from=rust:1.95.0\nENTRYPOINT echo --mount=from=rust:1.95.0\nHEALTHCHECK CMD echo --from=rust:1.95.0\nCMD ["--from=rust:1.95.0"]\nENTRYPOINT ["--mount=from=rust:1.95.0"]\n' \
   >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "literal command flag text"; }
 # --from/--mount text outside COPY/RUN flag position is
@@ -693,4 +751,19 @@ done
 printf 'FROM rust:1.96.1 AS build\nENV -- OTHER=1\nCOPY -- --from=source /y\n' \
   >"$tmp/Dockerfile"
 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "lone -- literal operands"; }
+# An overlong ARG/ENV assignment line refuses before
+# tokenization, in either ENV form and behind ONBUILD; a
+# long value under the limit still passes.
+long_value=$(printf 'x%.0s' {1..20000})
+for form in "ENV OTHER=$long_value" "ARG OTHER=$long_value" \
+    "ENV OTHER $long_value" "ONBUILD ENV OTHER=$long_value"; do
+  printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\n%s\n' \
+    "$form" >"$tmp/Dockerfile"
+  run >"$tmp/log" 2>&1 && fail "overlong assignment accepted"
+  grep -q overlong "$tmp/log" || fail "overlong assignment unnamed"
+done
+long_value=$(printf 'x%.0s' {1..8000})
+printf 'FROM rust:1.96.1 AS build\nARG RUST_VERSION=1.96.1\nENV OTHER=%s\n' \
+  "$long_value" >"$tmp/Dockerfile"
+run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "long value under limit"; }
 echo "toolchain-drift tests passed"

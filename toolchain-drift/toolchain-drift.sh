@@ -51,10 +51,9 @@ PYEOF
 # anything but a stage defined earlier by alias or index
 # (an image pulled that way has no FROM line to check; both
 # count only in flag position on every instruction that
-# parses leading flags (all but CMD/ENTRYPOINT, whose
-# leading token is literal command text), literal text
-# after the first operand aside, and a cross-instruction
-# flag, a
+# parses leading flags, CMD/ENTRYPOINT and the CMD of a
+# HEALTHCHECK included, literal text after the first
+# operand aside, and a cross-instruction flag, a
 # non-lowercase flag spelling, an empty flag value, and an
 # ONBUILD COPY/RUN flag refuse), an
 # ONBUILD assignment of the pin name (a trigger overriding
@@ -311,9 +310,10 @@ for line in concatenated.split("\n"):
         continue
     # --from/--mount count only in flag position: the flag
     # tokens after the instruction, behind ONBUILD too, on
-    # every instruction that parses leading flags (all but
-    # CMD/ENTRYPOINT, whose leading token is literal command
-    # text, and FROM, whose plain shape refuses flags). The
+    # every instruction that parses leading flags, CMD and
+    # ENTRYPOINT included, and behind the CMD of a
+    # HEALTHCHECK; FROM is the exception, its plain shape
+    # refusing flags. The
     # same text after the first operand is literal text, not
     # a flag. Exotic
     # whitespace before a flag in that position hides it
@@ -345,10 +345,17 @@ for line in concatenated.split("\n"):
         refuse("ONBUILD FROM cannot be checked exactly")
     if onbuild and first == "onbuild":
         refuse("ONBUILD ONBUILD cannot be checked exactly")
-    if first in ("cmd", "entrypoint", "from"):
+    if first == "from":
         continue
+    effective = first
     for index in range(offset, len(words)):
         token = words[index]
+        if effective.strip("\"'\\") == "healthcheck" and \
+                token.strip("\"'\\").lower() == "cmd":
+            # The HEALTHCHECK CMD subcommand parses its own
+            # leading flags.
+            effective = "cmd"
+            continue
         if token == "--":
             break
         if not token.startswith("--"):
@@ -393,20 +400,20 @@ for line in concatenated.split("\n"):
                 "exactly"
             )
         if lower.startswith("--from=") and (
-            first != "copy" or token[:7] != "--from="
+            effective != "copy" or token[:7] != "--from="
         ):
             refuse(
                 f"flag '{token}' is not in the plain spelling "
                 "and cannot be checked exactly"
             )
         if lower.startswith("--mount=") and (
-            first != "run" or token[:8] != "--mount="
+            effective != "run" or token[:8] != "--mount="
         ):
             refuse(
                 f"flag '{token}' is not in the plain spelling "
                 "and cannot be checked exactly"
             )
-        if first == "copy" and token.startswith("--from="):
+        if effective == "copy" and token.startswith("--from="):
             if onbuild:
                 refuse(
                     f"ONBUILD COPY {token} resolves in the child "
@@ -424,7 +431,7 @@ for line in concatenated.split("\n"):
                     "earlier in the file and cannot be checked "
                     "exactly"
                 )
-        if first == "run" and token.startswith("--mount="):
+        if effective == "run" and token.startswith("--mount="):
             for option in token[len("--mount="):].split(","):
                 if (
                     not option
@@ -504,7 +511,14 @@ for line in concatenated.split("\n"):
 # or hide the pin at build time, beside a matching FROM
 # tag too. An ONBUILD assignment refuses the same way: the
 # trigger runs in a child build FROM this stage and
-# overrides the version there.
+# overrides the version there. An expandable assignment key
+# refuses in either ENV form and in ARG: the builder
+# expands keys as well as values, so the key it assigns
+# cannot be checked exactly; expansions in values stay
+# allowed. An overlong assignment line refuses before
+# tokenization: shell-word splitting a long unrelated
+# value is the expensive shape, and no plain pin line is
+# anywhere near the limit.
 plain_pin = re.compile(
     r"ARG " + re.escape(arg_name)
     + r"=([0-9]+\.[0-9]+\.[0-9]+)[ \t]*"
@@ -539,14 +553,39 @@ for line in concatenated.split("\n"):
     match = assignment.fullmatch(line)
     if not match:
         continue
+    payload = match.group(2) or ""
+    if len(payload) > 16384:
+        refuse(
+            f"an overlong {instruction.upper()} assignment line "
+            "cannot be checked exactly"
+        )
     try:
-        tokens = shlex.split(match.group(2) or "")
+        tokens = shlex.split(payload)
     except ValueError:
+        words = [
+            word
+            for word in re.split(r"[ \t]+", payload.strip(" \t"))
+            if word
+        ]
+        if words and words[0] == "--":
+            words = words[1:]
+        first_word = words[0] if words else ""
+        if instruction == "env" and first_word \
+                and "=" not in first_word:
+            # Legacy ENV form: only the first token is the
+            # key, the rest is its value text.
+            if "$" in first_word or \
+                    first_word.strip("\"'") == arg_name:
+                refuse(
+                    f"{arg_name} assignment syntax is ambiguous "
+                    "and cannot be checked exactly"
+                )
+            continue
         if re.search(
             r"(?<![A-Za-z0-9_])" + re.escape(arg_name)
             + r"(?![A-Za-z0-9_])",
-            match.group(2) or "",
-        ):
+            payload,
+        ) or any("$" in word.split("=", 1)[0] for word in words):
             refuse(
                 f"{arg_name} assignment syntax is ambiguous and "
                 "cannot be checked exactly"
@@ -562,12 +601,16 @@ for line in concatenated.split("\n"):
     if instruction == "env" and tokens and "=" not in tokens[0]:
         # Legacy ENV form: only the first token is the key,
         # the rest is its value text.
-        relevant = tokens[0].strip("\"'") == arg_name
+        keys = [tokens[0]]
     else:
-        relevant = any(
-            token.split("=", 1)[0].strip("\"'") == arg_name
-            for token in tokens
+        keys = [token.split("=", 1)[0] for token in tokens]
+    if any("$" in key for key in keys):
+        refuse(
+            ("ONBUILD " if onbuild else "")
+            + f"{instruction.upper()} assignment with an "
+            "expandable key cannot be checked exactly"
         )
+    relevant = any(key.strip("\"'") == arg_name for key in keys)
     if not relevant:
         continue
     if onbuild:
