@@ -81,4 +81,116 @@ grep -qx 'ARG TAG=v1.10.0' <<<"$(git -C "$tmp/remote.git" show pin-bump:sub/Dock
 grep -qF 'PIN_BUMP_RETRY_SLEEP: ""' "$here/action.yml" \
   || fail "action does not pin the retry-sleep hook against inherited job env"
 
+
+# The pin-bump workflow tracks the actionlint pin: its matrix
+# entry commands read the pinned version and rewrite version
+# and digest together in both copies and the README.
+workflow="$here/../.github/workflows/pin-bump.yml"
+mkdir -p "$tmp/entry"
+python3 - "$workflow" "$tmp/entry" <<'PYEOF'
+import pathlib
+import sys
+
+import yaml
+
+doc = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())
+triggers = doc.get(True) or doc.get("on")
+assert "schedule" in triggers and "workflow_dispatch" in triggers
+assert doc["permissions"] == {"contents": "read"}
+job = doc["jobs"]["bump"]
+entries = job["strategy"]["matrix"]["include"]
+assert len(entries) == 1, entries
+entry = entries[0]
+assert entry["name"] == "actionlint"
+assert entry["upstream"] == "rhysd/actionlint"
+assert entry["branch"] == "pin-bump-actionlint"
+assert entry["paths"].split() == [
+    "actionlint/action.yml",
+    "lint/action.yml",
+    "README.md",
+]
+steps = job["steps"]
+assert steps[1]["uses"] == "./pin-bump"
+assert steps[1]["with"]["token-name"] == "PIN_BUMP_PAT"
+out = pathlib.Path(sys.argv[2])
+for key in ("current-command", "update-command"):
+    (out / key).write_text(entry[key])
+PYEOF
+mkdir -p "$tmp/fixture/actionlint" "$tmp/fixture/lint" "$tmp/upbin"
+cp "$here/../actionlint/action.yml" "$tmp/fixture/actionlint/action.yml"
+cp "$here/../lint/action.yml" "$tmp/fixture/lint/action.yml"
+cp "$here/../README.md" "$tmp/fixture/README.md"
+current=$(cd "$tmp/fixture" && bash "$tmp/entry/current-command")
+case $current in
+  v[0-9]*.[0-9]*.[0-9]*) ;;
+  *) fail "actionlint current-command printed '$current'" ;;
+esac
+cat >"$tmp/upbin/curl" <<'EOF'
+#!/usr/bin/env bash
+out=""; prev=""; url=""
+for a in "$@"; do
+  [ "$prev" = "-o" ] && out=$a
+  prev=$a; url=$a
+done
+case $url in
+  *_checksums.txt) cp "$FAKE_CHECKSUMS" "$out" ;;
+  *_linux_amd64.tar.gz) printf 'fake actionlint tarball\n' >"$out" ;;
+  *) echo "unexpected curl url: $url" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/upbin/curl"
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$1" | sha256sum | awk '{ print $1 }'
+  else
+    printf '%s' "$1" | shasum -a 256 | awk '{ print $1 }'
+  fi
+}
+fake_digest=$(sha256_of 'fake actionlint tarball
+')
+printf '%s  %s\n%s  %s\n' \
+  "$fake_digest" "actionlint_9.9.9_linux_amd64.tar.gz" \
+  "$fake_digest" "actionlint_9.9.9_darwin_arm64.tar.gz" \
+  >"$tmp/checksums.txt"
+run_update() { # latest checksums
+  (cd "$tmp/fixture" && PATH="$tmp/upbin:$PATH" \
+    FAKE_CHECKSUMS="$2" LATEST="$1" CURRENT="$current" \
+    UPSTREAM=rhysd/actionlint bash "$tmp/entry/update-command")
+}
+run_update v9.9.9 "$tmp/checksums.txt" >"$tmp/update.log" 2>&1 \
+  || { cat "$tmp/update.log"; fail "actionlint update-command"; }
+for file in actionlint/action.yml lint/action.yml; do
+  grep -qxF '        ACTIONLINT_VERSION: 9.9.9' "$tmp/fixture/$file" \
+    || fail "update left $file version behind"
+  grep -qxF "        ACTIONLINT_SHA256: $fake_digest # linux_amd64" \
+    "$tmp/fixture/$file" || fail "update left $file digest behind"
+done
+grep -qF 'Installs actionlint 9.9.9 by sha256 digest,' \
+  "$tmp/fixture/README.md" || fail "update left README version behind"
+[ -z "$(find "$tmp/fixture" -name '*.bak' -print)" ] \
+  || fail "update left backup files behind"
+current=$(cd "$tmp/fixture" && bash "$tmp/entry/current-command")
+[ "$current" = "v9.9.9" ] || fail "current-command after update: $current"
+# Checksums without the linux_amd64 entry fail before any file
+# changes.
+printf '%s  %s\n' "$fake_digest" "actionlint_9.9.10_darwin_arm64.tar.gz" \
+  >"$tmp/checksums-missing.txt"
+if run_update v9.9.10 "$tmp/checksums-missing.txt" >"$tmp/update.log" 2>&1; then
+  fail "update accepted checksums without linux_amd64"
+fi
+grep -qxF '        ACTIONLINT_VERSION: 9.9.9' \
+  "$tmp/fixture/actionlint/action.yml" \
+  || fail "failed update changed the pin"
+# A tarball digest disagreeing with the checksums fails the
+# same way.
+printf '%s  %s\n' \
+  "0000000000000000000000000000000000000000000000000000000000000000" \
+  "actionlint_9.9.10_linux_amd64.tar.gz" >"$tmp/checksums-wrong.txt"
+if run_update v9.9.10 "$tmp/checksums-wrong.txt" >"$tmp/update.log" 2>&1; then
+  fail "update accepted a tarball digest mismatch"
+fi
+grep -qxF '        ACTIONLINT_VERSION: 9.9.9' \
+  "$tmp/fixture/actionlint/action.yml" \
+  || fail "mismatched update changed the pin"
+
 echo "pin-bump tests passed"

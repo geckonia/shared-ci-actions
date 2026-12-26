@@ -28,7 +28,8 @@ runs:
         # The tarball is fetched by sha256 digest because upstream
         # ships no action; this binds the binary, which a pinned
         # download script would not. Dependabot does not track
-        # this pin; it moves by hand with the digest.
+        # this pin; the pin-bump workflow proposes its bump,
+        # version and digest together.
         ACTIONLINT_VERSION: 1.7.12
         ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 # linux_amd64
       run: |

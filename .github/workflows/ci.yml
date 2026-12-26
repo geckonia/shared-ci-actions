@@ -148,7 +148,9 @@ jobs:
           test "$(python3 yaml-guards/check.py uses-refs actions/checkout .github/workflows/ci.yml | wc -l | tr -d ' ')" = "7"
           test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/cache-audit.yml)" = "1"
           test "$(python3 yaml-guards/check.py uses-refs actions/checkout .github/workflows/cache-audit.yml | wc -l | tr -d ' ')" = "1"
-          test "$(grep -hoE 'actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml .github/workflows/cache-audit.yml | sort -u | wc -l | tr -d ' ')" = "1"
+          test "$(grep -cE '^[[:space:]]*(-[[:space:]]+)?uses: actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/pin-bump.yml)" = "1"
+          test "$(python3 yaml-guards/check.py uses-refs actions/checkout .github/workflows/pin-bump.yml | wc -l | tr -d ' ')" = "1"
+          test "$(grep -hoE 'actions/checkout@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' .github/workflows/ci.yml .github/workflows/cache-audit.yml .github/workflows/pin-bump.yml | sort -u | wc -l | tr -d ' ')" = "1"
           bash attest-provenance/attest-provenance-test.sh
       - name: Cache audit of this repository
         uses: ./cache-audit
