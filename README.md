@@ -1236,17 +1236,27 @@ not consume the paths-filter output. The checkout needs full
 history for the diff base. `templates/rust-ci.yml` is the
 whole shape with timeout defaults: the lint checks run in
 the one lint job, and cargo-deny plus the assets-drift leg
-run in the test job instead of separate jobs.
+run in the test job instead of separate jobs. Draft pull
+requests run the changes, lint, test, and gate jobs; the
+msrv, macOS, and Windows legs skip until ready_for_review
+re-triggers the full matrix, and the gate reports under a
+draft-suffixed name so a draft run never passes the
+required check. Branch pushes, main included, cancel the
+superseded run on the same ref; scheduled and tag runs get
+a per-run group and never cancel.
 `templates/codeql.yml` is the CodeQL shape: the analyze jobs carry the required check
-names directly, the rust job skips a documentation-only pull
-request (the skipped required check passes), the actions job
-runs on every event so code scanning still reports its
-CodeQL check, and push and weekly runs scan both languages.
-Its concurrency cancels superseded pull request and
-non-main branch runs; main, scheduled, and tag runs get a
-per-run group and never cancel.
+names directly, the rust job runs with its scan steps
+skipped on a documentation-only pull request so the
+required check still reports, both jobs skip draft pull
+requests without reporting under the required names until
+ready_for_review re-triggers them,
+and push and weekly runs scan both languages. Its
+concurrency cancels superseded pull request and branch
+runs, main included; scheduled and tag runs get a per-run
+group and never cancel.
 Adoption keeps the repository query suite and schedule and
-sets each analyze job name to the exact required context.
+sets the plain name in each analyze job name expression to
+the exact required context.
 
 ```yaml
       - id: filter
@@ -1316,7 +1326,9 @@ explicitly empty `push`, `load`, `provenance`, `cache-scope`,
 the default.
 `templates/docker.yml` is the whole shape; its pull request
 trigger is not paths-filtered, so a source change that breaks
-the image build builds on the pull request. The rust
+the image build builds on the pull request; draft pull
+requests skip it without reporting under the required
+name until ready_for_review re-triggers it. The rust
 template stable legs restore the cargo cache and only main
 saves it; the MSRV leg restores and never saves.
 

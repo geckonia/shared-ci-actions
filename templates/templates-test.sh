@@ -100,9 +100,9 @@ test "$(yaml_check jobs "$here/cache-audit.yml")" = 'cache-audit' \
 # dependency does not succeed.
 yaml_check if-exact "$here/rust-ci.yml" \
   "job:test=needs.changes.outputs.code == 'true'" \
-  "job:msrv=needs.changes.outputs.code == 'true'" \
-  "job:rust-macos=needs.changes.outputs.code == 'true'" \
-  "job:rust-windows=needs.changes.outputs.code == 'true'" \
+  "job:msrv=needs.changes.outputs.code == 'true' && !github.event.pull_request.draft" \
+  "job:rust-macos=needs.changes.outputs.code == 'true' && !github.event.pull_request.draft" \
+  "job:rust-windows=needs.changes.outputs.code == 'true' && !github.event.pull_request.draft" \
   'job:gate=always()' \
   'step:rust-macos:outcome=always()' \
   || fail "rust template conditions"
@@ -112,12 +112,16 @@ yaml_check needs-exact "$here/rust-ci.yml" \
   'gate=changes,lint,msrv,rust-macos,rust-windows,test' \
   || fail "rust template needs"
 yaml_check if-exact "$here/docker.yml" \
+  'job:docker=!github.event.pull_request.draft' \
   || fail "docker template conditions"
 yaml_check needs-exact "$here/docker.yml" \
   || fail "docker template needs"
 yaml_check if-exact "$here/codeql.yml" \
-  "job:changes=github.event_name == 'pull_request'" \
-  "job:analyze-rust=!cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.code != 'false')" \
+  "job:changes=github.event_name == 'pull_request' && !github.event.pull_request.draft" \
+  'job:analyze-rust=!cancelled() && !github.event.pull_request.draft' \
+  'job:analyze-actions=!github.event.pull_request.draft' \
+  "step:analyze-rust:=github.event_name != 'pull_request' || needs.changes.outputs.code != 'false'" \
+  "step:analyze-rust:=github.event_name != 'pull_request' || needs.changes.outputs.code != 'false'" \
   || fail "codeql template conditions"
 yaml_check needs-exact "$here/codeql.yml" \
   'analyze-rust=changes' \
@@ -342,35 +346,36 @@ assert_no_job_key() {
 }
 # Triggers, permissions, and concurrency carry the documented
 # shape in both templates: cancellation is pull-request and
-# non-main branch only, and main, scheduled, tag, and release
-# runs get a per-run group so they never cancel, queue
-# behind, or replace another run.
+# branch pushes, main included, and scheduled, tag, and
+# release runs get a per-run group so they never cancel,
+# queue behind, or replace another run.
 for template in rust-ci.yml docker.yml; do
   # shellcheck disable=SC2016
   for line in \
       '  push:' \
       '    branches: [main]' \
       '  pull_request:' \
+      '    types: [opened, synchronize, reopened, ready_for_review]' \
       'permissions:' \
       '  contents: read' \
       'concurrency:' \
       '  group: >-' \
       "    \${{ github.workflow }}-\${{ github.ref }}\${{" \
       "    !(github.event_name == 'pull_request' ||" \
-      "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+      "    (github.event_name == 'push' &&" \
       "    !startsWith(github.ref, 'refs/tags/'))) &&" \
       "    format('-{0}', github.run_id) || '' }}" \
       '  cancel-in-progress: >-' \
       "    \${{ github.event_name == 'pull_request' ||" \
-      "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+      "    (github.event_name == 'push' &&" \
       "    !startsWith(github.ref, 'refs/tags/')) }}"; do
     grep -qxF "$line" "$here/$template" \
       || fail "$template does not wire: $line"
   done
 done
 # This repository's own workflows carry the same shapes: ci
-# cancels only superseded pull request and non-main branch
-# runs, with main runs in a per-run group, and the scheduled
+# cancels superseded pull request and branch runs, main
+# included, and the scheduled
 # pin-bump job queues with queue: max instead of replacing a
 # pending run.
 # shellcheck disable=SC2016
@@ -379,12 +384,12 @@ for line in \
     '  group: >-' \
     "    \${{ github.workflow }}-\${{ github.ref }}\${{" \
     "    !(github.event_name == 'pull_request' ||" \
-    "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+    "    (github.event_name == 'push' &&" \
     "    !startsWith(github.ref, 'refs/tags/'))) &&" \
     "    format('-{0}', github.run_id) || '' }}" \
     '  cancel-in-progress: >-' \
     "    \${{ github.event_name == 'pull_request' ||" \
-    "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+    "    (github.event_name == 'push' &&" \
     "    !startsWith(github.ref, 'refs/tags/')) }}"; do
   grep -qxF "$line" "$here/../.github/workflows/ci.yml" \
     || fail "ci workflow does not wire: $line"
@@ -427,11 +432,16 @@ assert_job_lines lint rust-ci.yml \
   '          shellcheck-globs: "scripts/*.sh"'
 assert_no_job_key lint rust-ci.yml needs
 assert_no_job_key lint rust-ci.yml if
-# Every heavy job needs changes and runs only on code.
-for job in test msrv rust-macos rust-windows; do
+# Every heavy job needs changes and runs only on code; the
+# secondary legs also skip draft pull requests.
+assert_job_lines test rust-ci.yml \
+  '    needs: changes' \
+  "    if: needs.changes.outputs.code == 'true'" \
+  '          persist-credentials: false'
+for job in msrv rust-macos rust-windows; do
   assert_job_lines "$job" rust-ci.yml \
     '    needs: changes' \
-    "    if: needs.changes.outputs.code == 'true'" \
+    "    if: needs.changes.outputs.code == 'true' && !github.event.pull_request.draft" \
     '          persist-credentials: false'
 done
 assert_job_lines test rust-ci.yml \
@@ -491,6 +501,7 @@ assert_job_lines rust-windows rust-ci.yml \
 # nothing.
 # shellcheck disable=SC2016
 assert_job_lines gate rust-ci.yml \
+  "    name: \${{ github.event.pull_request.draft && 'gate (draft)' || 'gate' }}" \
   '    needs: [changes, lint, test, msrv, rust-macos, rust-windows]' \
   '    if: always()' \
   '    runs-on: ubuntu-latest' \
@@ -570,7 +581,9 @@ yaml_check no-job-uses "$here/rust-ci.yml" gate 'actions/checkout' \
   || fail "rust-ci.yml gate checks out"
 # The docker job builds the smoke image: context, tags, scope,
 # load, and no push, on the docker-build step itself.
+# shellcheck disable=SC2016
 assert_job_lines docker docker.yml \
+  '    name: ${{ github.event.pull_request.draft && '\''docker (draft)'\'' || '\''docker'\'' }}' \
   '    runs-on: ubuntu-latest' \
   '    timeout-minutes: 30' \
   '          persist-credentials: false'
@@ -608,13 +621,13 @@ done
 # the exact fail-closed form (a non-pull-request event, or any
 # classification other than an explicit code=false, scans; the
 # status function is !cancelled(), so a cancelled superseded
-# run does not start the scan), the actions job has no
-# condition, and each scan carries its language, build mode,
+# run does not start the scan), both scan jobs skip draft
+# pull requests, and each scan carries its language, build mode,
 # query suite, and the security-events write permission the
 # upload needs.
 # shellcheck disable=SC2016
 assert_job_lines changes codeql.yml \
-  "    if: github.event_name == 'pull_request'" \
+  "    if: github.event_name == 'pull_request' && !github.event.pull_request.draft" \
   '    runs-on: ubuntu-latest' \
   '    timeout-minutes: 5' \
   '    outputs:' \
@@ -624,12 +637,11 @@ assert_job_lines changes codeql.yml \
   '      - id: filter'
 assert_no_job_key changes codeql.yml needs
 assert_no_job_key changes codeql.yml permissions
+# shellcheck disable=SC2016
 assert_job_lines analyze-rust codeql.yml \
-  '    name: Analyze (rust, none)' \
+  '    name: ${{ github.event.pull_request.draft && '\''Analyze (rust, none) (draft)'\'' || '\''Analyze (rust, none)'\'' }}' \
   '    needs: changes' \
-  '    if: >-' \
-  "      !cancelled() && (github.event_name != 'pull_request' ||" \
-  "      needs.changes.outputs.code != 'false')" \
+  '    if: ${{ !cancelled() && !github.event.pull_request.draft }}' \
   '    runs-on: ubuntu-latest' \
   '    timeout-minutes: 30' \
   '    permissions:' \
@@ -639,8 +651,10 @@ assert_job_lines analyze-rust codeql.yml \
   '          language: rust' \
   '          build-mode: none' \
   '          queries: security-and-quality'
+# shellcheck disable=SC2016
 assert_job_lines analyze-actions codeql.yml \
-  '    name: Analyze (actions, none)' \
+  '    name: ${{ github.event.pull_request.draft && '\''Analyze (actions, none) (draft)'\'' || '\''Analyze (actions, none)'\'' }}' \
+  '    if: ${{ !github.event.pull_request.draft }}' \
   '    runs-on: ubuntu-latest' \
   '    timeout-minutes: 30' \
   '    permissions:' \
@@ -650,7 +664,6 @@ assert_job_lines analyze-actions codeql.yml \
   '          language: actions' \
   '          build-mode: none' \
   '          queries: security-and-quality'
-assert_no_job_key analyze-actions codeql.yml if
 assert_no_job_key analyze-actions codeql.yml needs
 # The scan inputs sit on the codeql step itself and the
 # classification inputs on their own steps, not on another
@@ -697,13 +710,14 @@ yaml_check no-uses "$here/codeql.yml" 'shared-ci-actions/gate' \
 # shape: push to main and the weekly schedule stay, the pull
 # request trigger carries no branch or path filter, the
 # top-level permission is contents read, cancellation is
-# pull-request and non-main branch only, and main, scheduled,
-# tag, and release runs get a per-run group so they never
-# cancel, queue behind, or replace another run.
+# pull-request and branch pushes, main included, and
+# scheduled, tag, and release runs get a per-run group so
+# they never cancel, queue behind, or replace another run.
 for line in \
     'name: CodeQL' \
     'on:' \
     '  pull_request:' \
+    '    types: [opened, synchronize, reopened, ready_for_review]' \
     '  push:' \
     '    branches: [main]' \
     '  schedule:' \
@@ -714,12 +728,12 @@ for line in \
     '  group: >-' \
     "    \${{ github.workflow }}-\${{ github.ref }}\${{" \
     "    !(github.event_name == 'pull_request' ||" \
-    "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+    "    (github.event_name == 'push' &&" \
     "    !startsWith(github.ref, 'refs/tags/'))) &&" \
     "    format('-{0}', github.run_id) || '' }}" \
     '  cancel-in-progress: >-' \
     "    \${{ github.event_name == 'pull_request' ||" \
-    "    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&" \
+    "    (github.event_name == 'push' &&" \
     "    !startsWith(github.ref, 'refs/tags/')) }}"; do
   grep -qxF "$line" "$here/codeql.yml" \
     || fail "codeql template does not wire: $line"

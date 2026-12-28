@@ -68,6 +68,28 @@ class CheckTest(unittest.TestCase):
             "no-trigger-paths",
             "{file}",
         )
+        self.assert_accepted(
+            "on:\n  pull_request:\n"
+            "    types: [opened, synchronize, reopened,"
+            " ready_for_review]\njobs: {}\n",
+            "no-trigger-paths",
+            "{file}",
+        )
+        self.assert_accepted(
+            "on:\n  pull_request:\n"
+            "    types: ['ready_for_review', opened,"
+            " synchronize, reopened]\njobs: {}\n",
+            "no-trigger-paths",
+            "{file}",
+        )
+        for types in ("[opened]", "[opened, synchronize,"
+                      " reopened, labeled]", "", "[]"):
+            self.assert_rejected(
+                "on:\n  pull_request:\n    types: "
+                + types + "\njobs: {}\n",
+                "no-trigger-paths",
+                "{file}",
+            )
 
     def test_triggers_flow_and_quoted(self):
         result = self.run_check(

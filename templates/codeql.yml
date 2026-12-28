@@ -3,21 +3,25 @@
 # shared-ci pin names the same release.
 #
 # The analyze jobs carry the required status check names
-# directly; no gate job sits behind either scan. Set each
-# analyze job name to the exact required context the
-# repository already requires (for example "Analyze (rust)"
-# or "analyze (rust, none)"). The rust job skips a
-# documentation-only pull request, and the skipped required
-# check passes. The actions job runs on every event, so code
-# scanning still reports its CodeQL check on a
-# documentation-only pull request. Push and scheduled runs
+# directly; no gate job sits behind either scan. Set the
+# plain name in each analyze job name expression to the
+# exact required context the repository already requires
+# (for example "Analyze (rust)" or "analyze (rust, none)");
+# the name expression keeps a skipped draft scan from ever
+# reporting under the required check name. On a
+# documentation-only ready pull request the rust job runs
+# with its scan steps skipped, so the required check still
+# reports. The actions job runs on
+# every non-draft event, so code scanning still reports its
+# CodeQL check on a documentation-only ready pull request.
+# Push and scheduled runs
 # scan both languages unconditionally. A mixed or
 # unclassified diff scans: only an explicit code=false from
-# paths-filter skips the rust job, and a failed classification
-# leaves the output empty, which scans. The rust condition is
-# !cancelled(), not always(): a cancelled superseded run must
-# not start the scan, while a failed or skipped classification
-# still scans.
+# paths-filter skips the rust scan steps, and a failed
+# classification leaves the output empty, which scans. The
+# rust job condition is !cancelled(), not always(): a
+# cancelled superseded run must not start the scan, while a
+# failed or skipped classification still scans.
 #
 # The queries value is the suite the repository already runs.
 # This template names security-and-quality; a repository on the
@@ -38,6 +42,7 @@
 name: CodeQL
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   schedule:
@@ -47,25 +52,26 @@ on:
 permissions:
   contents: read
 
-# A newer pull request or non-main branch run cancels the
-# superseded run on the same ref. Main, scheduled, tag, and
-# release runs get a per-run group, so they never cancel,
-# queue behind, or replace another run.
+# A newer pull request or branch run, main included, cancels
+# the superseded run on the same ref: the newest main tree
+# contains every earlier merge, so adjudicating it alone is
+# enough. Scheduled, tag, and release runs get a per-run
+# group, so they never cancel or queue behind another run.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.ref }}${{
     !(github.event_name == 'pull_request' ||
-    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&
+    (github.event_name == 'push' &&
     !startsWith(github.ref, 'refs/tags/'))) &&
     format('-{0}', github.run_id) || '' }}
   cancel-in-progress: >-
     ${{ github.event_name == 'pull_request' ||
-    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&
+    (github.event_name == 'push' &&
     !startsWith(github.ref, 'refs/tags/')) }}
 
 jobs:
   changes:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -79,28 +85,33 @@ jobs:
         uses: geckonia/shared-ci-actions/paths-filter@<full-commit-sha> # v3.0.0
 
   analyze-rust:
-    name: Analyze (rust, none)
+    name: ${{ github.event.pull_request.draft && 'Analyze (rust, none) (draft)' || 'Analyze (rust, none)' }}
     needs: changes
-    if: >-
-      !cancelled() && (github.event_name != 'pull_request' ||
-      needs.changes.outputs.code != 'false')
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       security-events: write
       contents: read
     steps:
-      - uses: actions/checkout@<full-commit-sha> # v7.0.1
+      - if: >-
+          github.event_name != 'pull_request' ||
+          needs.changes.outputs.code != 'false'
+        uses: actions/checkout@<full-commit-sha> # v7.0.1
         with:
           persist-credentials: false
-      - uses: geckonia/shared-ci-actions/codeql@<full-commit-sha> # v3.0.0
+      - if: >-
+          github.event_name != 'pull_request' ||
+          needs.changes.outputs.code != 'false'
+        uses: geckonia/shared-ci-actions/codeql@<full-commit-sha> # v3.0.0
         with:
           language: rust
           build-mode: none
           queries: security-and-quality
 
   analyze-actions:
-    name: Analyze (actions, none)
+    name: ${{ github.event.pull_request.draft && 'Analyze (actions, none) (draft)' || 'Analyze (actions, none)' }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

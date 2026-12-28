@@ -467,10 +467,25 @@ def run(mode, args):
                 ) and (
                     has_ci(config, "branches")
                     or has_ci(config, "branches-ignore")
-                    or has_ci(config, "types")
                 ):
                     return fail(
                         f"{path}: trigger {name} is filtered"
+                    )
+                # The default activity types plus
+                # ready_for_review only: a types list naming
+                # anything else, or dropping a default, can
+                # skip the run a merge depends on.
+                types = get_ci(config, "types")
+                if name.lower() in (
+                    "pull_request", "pull_request_target"
+                ) and has_ci(config, "types") and (
+                    not isinstance(types, list)
+                    or sorted(str(t).lower() for t in types)
+                    != ["opened", "ready_for_review",
+                        "reopened", "synchronize"]
+                ):
+                    return fail(
+                        f"{path}: trigger {name} types filtered"
                     )
         return 0
 
