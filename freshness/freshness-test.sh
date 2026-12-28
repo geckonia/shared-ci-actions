@@ -21,7 +21,7 @@ chmod +x "$tmp/bin/cargo"
 for tool in cargo-machete cargo-outdated cargo-audit cargo-deny; do
   cat > "$tmp/cargo-home/bin/$tool" <<'STUB'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ] || { [ "$(basename "$0")" = cargo-outdated ] && [ "${1:-}" = outdated ] && [ "${2:-}" = --version ]; }; then
+if { [ "$(basename "$0")" != cargo-outdated ] && [ "${1:-}" = --version ]; } || { [ "$(basename "$0")" = cargo-outdated ] && [ "${1:-}" = outdated ] && [ "${2:-}" = --version ]; }; then
   case "$(basename "$0")" in
     cargo-machete) version=0.10.1 ;;
     cargo-audit) version=0.23.0 ;;
