@@ -165,7 +165,7 @@ if [ "$want_outdated" -eq 1 ]; then
   outdated_bin=$(tool_path cargo-outdated)
   outdated_actual=""
   if [ -x "$outdated_bin" ]; then
-    outdated_actual=$("$outdated_bin" --version 2>/dev/null || true)
+    outdated_actual=$("$outdated_bin" outdated --version 2>/dev/null || true)
   fi
   case "$outdated_actual" in
     "$outdated_version"|*" $outdated_version"|*" $outdated_version "*) ;;
@@ -183,7 +183,7 @@ if [ "$want_machete" -eq 1 ]; then
 fi
 if [ "$want_outdated" -eq 1 ]; then
   echo "No outdated dependencies"
-  "$(tool_path cargo-outdated)" --exit-code 1
+  "$(tool_path cargo-outdated)" outdated --exit-code 1
 fi
 if [ "$want_audit" -eq 1 ]; then
   echo "No known advisories"
