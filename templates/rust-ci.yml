@@ -1,8 +1,12 @@
 # Rust CI template. Copy into .github/workflows/ and replace
 # the pin placeholders with the release SHA: every shared-ci
 # pin names the same release. Heavy jobs skip
-# documentation-only changes behind the always-run gate job,
-# which carries the required status check name. Live and
+# documentation-only changes behind the always-run gate job;
+# the msrv, macOS, and Windows legs also skip draft pull
+# requests, and ready_for_review re-triggers the full matrix.
+# The gate job carries the required status check name, under
+# a draft-suffixed name on draft pull requests, so a draft
+# run never reports success under the required name. Live and
 # end-to-end jobs stay unconditional: they do not consume the
 # paths-filter output. The lint checks run in the one lint
 # job; cargo-deny and the assets-drift leg run in the test
@@ -14,24 +18,26 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
 
-# A newer pull request or non-main branch run cancels the
-# superseded run on the same ref. Main, scheduled, tag, and
-# release runs get a per-run group, so they never cancel,
-# queue behind, or replace another run.
+# A newer pull request or branch run, main included, cancels
+# the superseded run on the same ref: the newest main tree
+# contains every earlier merge, so adjudicating it alone is
+# enough. Scheduled, tag, and release runs get a per-run
+# group, so they never cancel or queue behind another run.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.ref }}${{
     !(github.event_name == 'pull_request' ||
-    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&
+    (github.event_name == 'push' &&
     !startsWith(github.ref, 'refs/tags/'))) &&
     format('-{0}', github.run_id) || '' }}
   cancel-in-progress: >-
     ${{ github.event_name == 'pull_request' ||
-    (github.event_name == 'push' && github.ref != 'refs/heads/main' &&
+    (github.event_name == 'push' &&
     !startsWith(github.ref, 'refs/tags/')) }}
 
 jobs:
@@ -84,7 +90,7 @@ jobs:
 
   msrv:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -107,7 +113,7 @@ jobs:
   # checks ran and failed and warns when they did not run.
   rust-macos:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && !github.event.pull_request.draft
     runs-on: macos-latest
     timeout-minutes: 30
     continue-on-error: true
@@ -133,7 +139,7 @@ jobs:
 
   rust-windows:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && !github.event.pull_request.draft
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -155,6 +161,7 @@ jobs:
   # names every other needed job explicitly; a job added to
   # needs without a results entry is ungated.
   gate:
+    name: ${{ github.event.pull_request.draft && 'gate (draft)' || 'gate' }}
     needs: [changes, lint, test, msrv, rust-macos, rust-windows]
     if: always()
     runs-on: ubuntu-latest
