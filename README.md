@@ -1343,6 +1343,46 @@ saves it; the MSRV leg restores and never saves.
           load: "true"
 ```
 
+### `image-refresh` workflow
+
+Reusable workflow (`.github/workflows/image-refresh.yml`)
+rebuilding the latest release image when a base image
+moves. The calling repository schedules it daily; the
+check resolves the latest release tag, reads the
+Dockerfile at that tag, and resolves every external
+`FROM` base to its current digest. The published version
+image carries those digests in the
+`dev.geckonia.base-digests` label: a missing label or a
+digest difference rebuilds from the release tag with
+digest pins rewritten in the runner only, per architecture
+on native runners, and publishes the version tag (and
+`latest`, unless disabled) as one attested manifest. An
+exact match is a no-op. The version never changes; only
+the base layers move.
+
+```yaml
+name: image-refresh
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+concurrency:
+  group: image-refresh
+  cancel-in-progress: false
+  queue: max
+jobs:
+  refresh:
+    uses: geckonia/shared-ci-actions/.github/workflows/image-refresh.yml@<full-commit-sha> # v3.6.0
+    with:
+      image: ghcr.io/geckonia/tool
+```
+
+
 ## Inputs
 
 | Action | Input | Default | Meaning |
