@@ -1372,7 +1372,7 @@ permissions:
   id-token: write
   attestations: write
 concurrency:
-  group: image-refresh
+  group: image-publish
   cancel-in-progress: false
   queue: max
 jobs:
@@ -1387,9 +1387,19 @@ Inputs: `image` (required, bare ghcr.io name),
 relative), `context` (default `.`), `matrix` (JSON
 runner/platform array, default native amd64 and arm64),
 `strip-v` (default false; set when the image tag drops
-the release tag v), `latest` (default true), and
+the release tag v), `latest` (default true),
 `version-build-arg` (default false; passes
-`VERSION=<version>`). Only exact `FROM <ref>` and
+`VERSION=<version>`), and `check-command` (default empty;
+shell command run per architecture against the pushed
+digest, `IMAGE` and `VERSION` set, before the manifest
+publishes — the release image checks belong here, and a
+failure keeps the version tag on the previous digest).
+Each architecture digest and the manifest digest are
+attested and verified. The caller concurrency group is
+the group its release publisher uses, with
+`cancel-in-progress: false` and `queue: max`, so a
+refresh and a release never publish at the same time.
+Only exact `FROM <ref>` and
 `FROM <ref> AS <stage>` lines are modelled, and the
 ref needs an explicit tag; any other `FROM` shape
 fails the check instead of refreshing partially.

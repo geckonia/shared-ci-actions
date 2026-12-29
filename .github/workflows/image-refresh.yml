@@ -15,6 +15,14 @@
 # pushes by digest, attests each digest, and publishes the
 # version tag (and latest, when enabled) as one manifest.
 # The version never changes: only the base layers move.
+# Each architecture digest is attested and verified, then
+# the caller's check-command runs against the pushed
+# digest; a failing check keeps the manifest unpublished,
+# so the checks a release runs on its image run here too.
+# The manifest digest is attested and verified after
+# publishing. The caller schedules this workflow under the
+# same concurrency group its release publisher uses, so a
+# refresh and a release never publish at the same time.
 name: image-refresh
 
 on:
@@ -58,6 +66,15 @@ on:
         required: false
         type: boolean
         default: false
+      check-command:
+        description: >-
+          Shell command run per architecture against the pushed
+          digest before the manifest publishes, with IMAGE set
+          to the digest reference and VERSION to the version.
+          The release image checks belong here. Empty runs none.
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -305,6 +322,32 @@ jobs:
           subject-name: ${{ inputs.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+      - name: Verify the image attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO"; then
+              exit 0
+            fi
+            case "$attempt" in 1) sleep 10;; 2) sleep 30;; esac
+          done
+          echo "no attestation for $IMAGE@$DIGEST" >&2
+          exit 1
+      - name: Run the release image checks
+        env:
+          CHECK_COMMAND: ${{ inputs.check-command }}
+          IMAGE: ${{ inputs.image }}@${{ steps.build.outputs.digest }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CHECK_COMMAND" ]; then exit 0; fi
+          docker pull "$IMAGE"
+          bash -euo pipefail -c "$CHECK_COMMAND"
       - name: Export digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -375,3 +418,31 @@ jobs:
           subject-name: ${{ inputs.image }}
           subject-digest: ${{ steps.manifest.outputs.digest }}
           push-to-registry: true
+      - name: Verify the published manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ inputs.image }}
+          VERSION: ${{ needs.check.outputs.version }}
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          current=""
+          for attempt in 1 2 3; do
+            current=$(docker buildx imagetools inspect "$IMAGE:$VERSION" \
+              --format '{{json .Manifest}}' | jq -r '.digest // empty' || true)
+            if [ "$current" = "$DIGEST" ]; then break; fi
+            case "$attempt" in 1) sleep 10;; 2) sleep 30;; esac
+          done
+          if [ "$current" != "$DIGEST" ]; then
+            echo "tag $IMAGE:$VERSION resolves to ${current:-<none>}, not $DIGEST" >&2
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO"; then
+              exit 0
+            fi
+            case "$attempt" in 1) sleep 10;; 2) sleep 30;; esac
+          done
+          echo "no attestation for $IMAGE@$DIGEST" >&2
+          exit 1
