@@ -92,12 +92,14 @@ class NarrationCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("clean", result.stdout)
 
-    def test_string_literal_and_markdown_stay_clean(self):
+    def test_string_literal_stays_clean_markdown_flags(self):
         self.write("src/lib.rs", 'fn main() { let s = "// for now"; }\n')
-        self.write("notes.md", "Interim shim for now.\n")
+        self.write("notes.md", "The tuple is NOT-PROVEN.\n")
         self.commit("add files")
         result = self.check("--base", self.base)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("notes.md:1:", result.stdout)
+        self.assertNotIn("src/lib.rs", result.stdout)
 
     def test_all_scans_tracked_tree(self):
         self.write("src/lib.rs", FLAGGED_RUST)
@@ -115,8 +117,9 @@ class NarrationCheckTest(unittest.TestCase):
         self.assertEqual(scoped.returncode, 1, scoped.stdout + scoped.stderr)
         self.assertIn("src/lib.rs:1:", scoped.stdout)
         self.assertNotIn("other/lib.rs", scoped.stdout)
-        clean = self.check("--all", "--path", "docs")
-        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        docs = self.check("--all", "--path", "docs")
+        self.assertEqual(docs.returncode, 1, docs.stdout + docs.stderr)
+        self.assertIn("docs/guide.md:1:", docs.stdout)
 
     def test_path_entry_matching_nothing_exits_2(self):
         self.write("src/lib.rs", CLEAN_RUST)
