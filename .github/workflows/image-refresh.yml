@@ -64,11 +64,16 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
     outputs:
       tag: ${{ steps.check.outputs.tag }}
       version: ${{ steps.check.outputs.version }}
       bases: ${{ steps.check.outputs.bases }}
       rebuild: ${{ steps.check.outputs.rebuild }}
+      count: ${{ steps.check.outputs.count }}
     steps:
       - id: release
         env:
@@ -87,30 +92,66 @@ jobs:
           ref: ${{ steps.release.outputs.tag }}
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - id: check
         env:
           TAG: ${{ steps.release.outputs.tag }}
           IMAGE: ${{ inputs.image }}
           DOCKERFILE: ${{ inputs.dockerfile }}
           STRIP_V: ${{ inputs.strip-v }}
+          LATEST: ${{ inputs.latest }}
+          MATRIX: ${{ inputs.matrix }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version=$TAG
           if [ "$STRIP_V" = "true" ]; then version=${TAG#v}; fi
           test -f "$DOCKERFILE" || { echo "no $DOCKERFILE at $TAG" >&2; exit 1; }
+          grep -Eq '^ghcr\.io/[a-z0-9][a-z0-9._/-]*$' <<< "$IMAGE" || {
+            echo "image '$IMAGE' is not a bare ghcr.io name" >&2; exit 1; }
+          count=$(printf '%s' "$MATRIX" | jq -er '
+            if type != "array" or length == 0 then error
+            elif ([.[].platform] | length) != ([.[].platform] | unique | length) then error
+            elif any(.[]; (.os | type) != "string" or (.platform | test("^linux/(amd64|arm64)$") | not)) then error
+            else length end')
           bases=$(python3 - "$DOCKERFILE" <<'PY'
           import re, sys
           stages = set()
           refs = []
-          for line in open(sys.argv[1]):
-              m = re.match(r'(?i)FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?', line)
-              if not m:
+          raw = open(sys.argv[1]).read().splitlines()
+          if any(re.match(r'(?i)\s*#\s*(syntax|escape)\s*=', l) for l in raw):
+              sys.exit('parser directive is not modelled')
+          if any('<<' in l and re.match(r'(?i)\s*(COPY|RUN)\b', l) for l in raw):
+              sys.exit('heredoc is not modelled')
+          kept = [l for l in raw if not re.match(r'\s*#', l)]
+          text = re.sub(r'\\[ \t]*\n(?:[ \t]*\n)*', '', '\n'.join(kept))
+          for line in text.splitlines():
+              if re.match(r'(?i)\s*#\s*syntax\s*=', line):
+                  sys.exit('syntax frontend directive is not modelled')
+              m = re.match(r'(?i)\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?', line)
+              if m:
+                  ref, stage = m.group(1), m.group(2)
+                  external = ref.lower() not in stages and ref != 'scratch'
+                  if stage:
+                      stages.add(stage.lower())
+                  if not external:
+                      continue
+                  if '$' in ref:
+                      sys.exit(f'ARG-interpolated FROM {ref} is not modelled')
+                  base = ref.split('@')[0]
+                  if ':' not in base.rsplit('/', 1)[-1]:
+                      sys.exit(f'FROM {ref} has no explicit tag')
+                  refs.append(base)
                   continue
-              ref, stage = m.group(1), m.group(2)
-              if stage:
-                  stages.add(stage.lower())
-              if ref.lower() not in stages and ref != 'scratch' and '$' not in ref:
-                  refs.append(ref.split('@')[0])
+              for m in re.finditer(r'(?i)(?:COPY\s+(?:--\S+\s+)*--from=|--mount=[^\s]*from=)([^\s,]+)', line):
+                  src = m.group(1)
+                  if src.lower() not in stages and not src.isdigit():
+                      sys.exit(f'external copy source {src} is not modelled')
           print('\n'.join(sorted(set(refs))))
           PY
           )
@@ -119,22 +160,60 @@ jobs:
           while IFS= read -r ref; do
             digest=$(docker buildx imagetools inspect "$ref" \
               --format '{{json .Manifest}}' | jq -er .digest)
+            grep -Eq '^sha256:[0-9a-f]{64}$' <<< "$digest" || {
+              echo "base $ref resolved to malformed digest '$digest'" >&2; exit 1; }
             resolved="${resolved}${resolved:+,}$ref@$digest"
           done <<< "$bases"
-          published=""
-          if manifest=$(docker buildx imagetools inspect "$IMAGE:$version" \
-              --format '{{json .Manifest}}' 2>/dev/null); then
-            child=$(printf '%s' "$manifest" | jq -r \
-              '[.manifests[]? | select(.platform.os == "linux")][0].digest // empty')
-            if [ -n "$child" ]; then
-              published=$(docker buildx imagetools inspect "$IMAGE@$child" \
-                --format '{{json .Image.Config.Labels}}' \
-                | jq -r '."dev.geckonia.base-digests" // empty')
-            else
-              published=$(docker buildx imagetools inspect "$IMAGE:$version" \
-                --format '{{json .Image.Config.Labels}}' \
-                | jq -r '."dev.geckonia.base-digests" // empty')
+          labels_of() {
+            local ref=$1 manifest child labels="" digests
+            if ! manifest=$(docker buildx imagetools inspect "$ref" \
+                --format '{{json .Manifest}}' 2>/tmp/inspect.err); then
+              if grep -Eqi 'manifest unknown|not found|404' /tmp/inspect.err; then
+                echo "missing"; return 0
+              fi
+              cat /tmp/inspect.err >&2; return 1
             fi
+            digests=$(printf '%s' "$manifest" | jq -r \
+              '[.manifests[]? | select(.platform.os == "linux") | .digest] | .[]')
+            if [ -z "$digests" ]; then digests=self; fi
+            while IFS= read -r child; do
+              local target=$ref
+              if [ "$child" != self ]; then target="$IMAGE@$child"; fi
+              labels="${labels}${labels:+|}$(docker buildx imagetools inspect "$target" \
+                --format '{{json .Image.Config.Labels}}' \
+                | jq -r '."dev.geckonia.base-digests" // "none"')"
+            done <<< "$digests"
+            echo "$labels"
+          }
+          facts() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' 2>/dev/null \
+              | jq -r '"\(.digest) \([.manifests[]? | select(.platform.os == "linux") | "linux/" + .platform.architecture] | sort | join(",")) \([.manifests[]? | select(.annotations."vnd.docker.reference.type" == "attestation-manifest")] | length)"' \
+              || echo "missing - 0"
+          }
+          published=$(labels_of "$IMAGE:$version")
+          expected=$(printf '%s' "$MATRIX" | jq -r '[.[].platform] | length')
+          children=$(printf '%s' "$published" | awk -F'|' '{print NF}')
+          if [ "$published" != missing ] && [ "$children" != "$expected" ]; then
+            published=stale
+          fi
+          if [ "$published" != missing ]; then
+            read -r vdigest vplatforms vattest <<< "$(facts "$IMAGE:$version")"
+            want_platforms=$(printf '%s' "$MATRIX" | jq -r '[.[].platform] | sort | join(",")')
+            if [ "$vplatforms" != "$want_platforms" ] || [ "$vattest" != "$expected" ] \
+                || ! gh attestation verify "oci://$IMAGE@$vdigest" --repo "$REPO" >/dev/null 2>&1; then
+              published=stale
+            fi
+            if [ "$LATEST" = "true" ]; then
+              latest_labels=$(labels_of "$IMAGE:latest")
+              read -r ldigest _ _ <<< "$(facts "$IMAGE:latest")"
+              if [ "$latest_labels" != "$published" ] || [ "$ldigest" != "$vdigest" ]; then
+                published=stale
+              fi
+            fi
+          fi
+          if [ "$published" != missing ] && [ "$published" != stale ]; then
+            published=$(printf '%s' "$published" | tr '|' '\n' | sort -u)
+            if [ "$(printf '%s\n' "$published" | wc -l)" != 1 ]; then published=stale; fi
           fi
           rebuild=false
           if [ "$published" != "$resolved" ]; then rebuild=true; fi
@@ -143,6 +222,7 @@ jobs:
             echo "version=$version"
             echo "bases=$resolved"
             echo "rebuild=$rebuild"
+            echo "count=$count"
           } >> "$GITHUB_OUTPUT"
           echo "$IMAGE:$version bases $resolved (published: ${published:-none}, rebuild: $rebuild)"
 
@@ -175,17 +255,19 @@ jobs:
           import re, sys
           path, bases = sys.argv[1], sys.argv[2]
           pins = dict(item.rsplit('@', 1) for item in bases.split(','))
+          raw = open(path).read().splitlines()
+          kept = [l for l in raw if not re.match(r'\s*#', l)]
           out = []
-          for line in open(path):
-              m = re.match(r'(?i)(FROM\s+(?:--platform=\S+\s+)?)(\S+)(.*)', line)
+          for line in re.sub(r'\\[ \t]*\n(?:[ \t]*\n)*', '', '\n'.join(kept)).splitlines():
+              m = re.match(r'(?i)(\s*FROM\s+(?:--platform=\S+\s+)?)(\S+)(.*)', line)
               if m:
                   ref = m.group(2).split('@')[0]
                   if ref in pins:
                       line = f"{m.group(1)}{ref}@sha256:{pins[ref].removeprefix('sha256:')}{m.group(3)}\n"
-              out.append(line)
+              out.append(line + '\n')
           open(path, 'w').writelines(out)
           PY
-          grep -i '^FROM' "$DOCKERFILE"
+          grep -i '^[[:space:]]*FROM' "$DOCKERFILE"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -249,10 +331,19 @@ jobs:
         env:
           IMAGE: ${{ inputs.image }}
           VERSION: ${{ needs.check.outputs.version }}
+          TAG: ${{ needs.check.outputs.tag }}
+          COUNT: ${{ needs.check.outputs.count }}
           LATEST: ${{ inputs.latest }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           cd /tmp/digests
+          found=$(printf '%s\n' * | wc -l | tr -d ' ')
+          test "$found" = "$COUNT" || {
+            echo "expected $COUNT arch digests, found $found" >&2; exit 1; }
+          current=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+          if [ "$current" != "$TAG" ]; then LATEST=false; fi
           tags=(-t "$IMAGE:$VERSION")
           if [ "$LATEST" = "true" ]; then tags+=(-t "$IMAGE:latest"); fi
           refs=()
