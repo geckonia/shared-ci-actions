@@ -1389,10 +1389,10 @@ runner/platform array, default native amd64 and arm64),
 `strip-v` (default false; set when the image tag drops
 the release tag v), `latest` (default true), and
 `version-build-arg` (default false; passes
-`VERSION=<version>`). External `FROM` bases need an
-explicit tag; ARG-interpolated bases, external
-`COPY --from` sources, and syntax frontends fail the
-check instead of refreshing partially.
+`VERSION=<version>`). Only exact `FROM <ref>` and
+`FROM <ref> AS <stage>` lines are modelled, and the
+ref needs an explicit tag; any other `FROM` shape
+fails the check instead of refreshing partially.
 
 ## Inputs
 
