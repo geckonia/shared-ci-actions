@@ -76,16 +76,17 @@ Cargo.lock at the base or at `HEAD`, an unresolvable base, and an
 
 ### `narration-check`
 
-Flags storytelling comments in a diff, a tree, or both: process
-history, pending-state narration, and interim/temporary/workaround
-phrasing in code comments. A comment states current fact or why, in
-short form; process and pending-state narration belongs in the pull
+Flags storytelling prose in a diff, a tree, or both: process
+history, pending-state and status narration in code comments and
+Markdown prose. Prose states design behaviour or why, in short
+form; validation and tracking state belongs in issues and the pull
 request body. The checker is
 `narration-check/scripts/check-narration-comments.py`, a stdlib-only
 Python 3 script with a bounded, heuristic pattern set: a clean scan
-means no listed shape matched, and review owns the rest. Only
-comment text is scanned; code, string literals, Markdown and
-plain-text prose, lockfiles, and snapshot files are not checked.
+means no listed shape matched, and review owns the rest. Comment
+text and Markdown prose outside fenced code blocks and inline code
+spans are scanned; code, string literals, plain-text prose,
+lockfiles, and snapshot files are not checked.
 The consuming checkout needs full history (`fetch-depth: 0`) for
 the diff scan base. An unresolvable base exits 2: the scan fails
 closed instead of reporting clean on commits it never checked.

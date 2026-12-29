@@ -5,10 +5,11 @@ The pattern set is bounded and heuristic: it flags the listed
 phrasing shapes, not every English paraphrase of them. A clean
 scan means no listed shape matched; review still owns the rest.
 
-Only the comment portion of each scanned line is checked:
-code, string literals, and Markdown prose are not checked. A comment states
-current fact or why, in short form; process history and pending-state
-narration belong in the pull request body.
+Only the comment portion of each scanned line is checked, plus
+Markdown prose outside fenced code blocks and inline code spans:
+code and string literals are not checked. Prose states design
+behaviour or why, in short form; process history, pending-state
+and status narration belong in issues and the pull request body.
 
 Usage:
     narration-check/scripts/check-narration-comments.py [--base REF] [--path PATH]...
@@ -34,9 +35,10 @@ Without --base, the scan covers origin/main...HEAD plus uncommitted
 changes; an unresolvable origin/main fails closed, like an
 unresolvable --base. An all-zero --base covers the whole tree at
 HEAD. With --all, every tracked file with a known
-comment syntax is scanned. Markdown and plain-text prose, lockfiles,
-snapshot files, and allowlisted paths are not scanned. A tracked or
-untracked path that cannot be read as a regular file (a symlink, an
+comment syntax, and every Markdown file, is scanned. Plain-text
+prose, lockfiles, snapshot files, and allowlisted paths are not
+scanned. A tracked or untracked
+path that cannot be read as a regular file (a symlink, an
 unreadable file) is reported on stderr and skipped. Exit status is
 1 when a finding is reported, 0 when clean, 2 on a usage or git
 error.
@@ -397,6 +399,28 @@ PATTERNS = [
         "process-story",
         r"\bnew\s+(?:behaviour|behavior)\s*(?::|is\b)",
     ),
+    # Status narration: validation and tracking state in prose.
+    # The registry and verdict values in code are data and are
+    # never scanned; these shapes flag only in comments and
+    # Markdown prose. Each shape names its subject, so domain
+    # uses of the same words stay clean.
+    ("status-narration", r"\bnot[\s-]+proven\b"),
+    (
+        "status-narration",
+        r"\bbuilds? unclaimed\b|\bunclaimed tuples?\b"
+        r"|\bnot-claimed\b",
+    ),
+    (
+        "status-narration",
+        r"\btracked in (?:the )?(?:issue|tracker|ticket)\b",
+    ),
+    ("status-narration", r"^#{1,6}\s+remaining work\b"),
+    (
+        "status-narration",
+        r"\bnot yet implemented\b|\bcurrently unimplemented\b",
+    ),
+    ("status-narration", r"(?<!todo)(?<!fixme)\(#\d+\)|\bsee #\d+|\brefs?:? #\d+"),
+    ("status-narration", r"\bdual[\s-]+run (?:clean|passed|green)\b"),
     (
         "process-story",
         # A state name with a trigger is a runtime transition.
@@ -480,7 +504,8 @@ SLASH_LANG = {
     ".hcl": "tf",
     ".php": "php",
 }
-SKIP_SUFFIXES = {".md", ".markdown", ".txt", ".lock", ".snap"}
+SKIP_SUFFIXES = {".txt", ".lock", ".snap"}
+MARKDOWN_SUFFIXES = {".md", ".markdown"}
 XML_SUFFIXES = {".xml", ".plist", ".svg"}
 XML_NAMES = {"_service"}
 # Exact paths from --allowlist-file. An entry names one file whose
@@ -601,6 +626,8 @@ def comment_kind(path):
     suffix = name[dot:].lower() if dot > 0 else ""
     if lower in HASH_NAME_LANG:
         return "hash:" + HASH_NAME_LANG[lower]
+    if suffix in MARKDOWN_SUFFIXES:
+        return "md:md"
     if suffix in SKIP_SUFFIXES:
         return None
     if suffix in HASH_LANG:
@@ -1990,6 +2017,36 @@ def _lex_line(line, family, lang, state):
     return segments, state
 
 
+_MD_FENCE = re.compile(r"^\s{0,3}(?:>\s*)?(`{3,}|~{3,})")
+_MD_CODE_SPAN = re.compile(r"``[^`]*``|`[^`]*`")
+_MD_LINK_TARGET = re.compile(r"\]\([^)]*\)")
+
+
+def _markdown_text(line, state):
+    """Prose text of one Markdown line, or None inside a fence.
+
+    Fenced code blocks and inline code spans are code, not prose;
+    a link keeps its text and drops its target. A blank line ends
+    a paragraph, so wrapped phrases join within one paragraph.
+    """
+    fence = _MD_FENCE.match(line)
+    if state.get("fence"):
+        char, length = state["fence"]
+        if fence and fence.group(1)[0] == char and len(fence.group(1)) >= length:
+            state = dict(state)
+            del state["fence"]
+        return None, state
+    if fence:
+        state = dict(state)
+        state["fence"] = (fence.group(1)[0], len(fence.group(1)))
+        return None, state
+    if not line.strip():
+        return None, state
+    text = _MD_CODE_SPAN.sub(" ", line)
+    text = _MD_LINK_TARGET.sub("]", text)
+    return text.strip(), state
+
+
 def comment_text(line, kind, state):
     """Extract comment text and the lexer state for the next line.
 
@@ -1998,6 +2055,8 @@ def comment_text(line, kind, state):
     inside an existing literal is judged in context.
     """
     family, _, lang = kind.partition(":")
+    if family == "md":
+        return _markdown_text(line, state)
     segments, state = _lex_line(line, family, lang, state)
     cleaned = []
     for segment in segments:
@@ -2605,6 +2664,14 @@ def self_test():
             ["steps:", "  - 'run': |", "    # for now"],
         ),
         ("src/tool.py", ['x = f"{value}" # for now']),
+        ("docs/design.md", ["The kiwi tuple is NOT-PROVEN."]),
+        ("docs/design.md", ["Other image types build unclaimed."]),
+        ("docs/design.md", ["SLE support is tracked in the issue."]),
+        ("docs/design.md", ["## Remaining work", "Leap filing."]),
+        ("docs/design.md", ["The daemon source is not yet implemented."]),
+        ("docs/design.md", ["The incident arm stays (#1168)."]),
+        ("docs/design.md", ["Refs #1146 for the Leap remainder."]),
+        ("docs/design.md", ["Dual-run clean on aarch64."]),
     ]
     flagged_diffs = [
         # An added line that looks like a file header is content.
@@ -2624,7 +2691,18 @@ def self_test():
         ("src/lib.rs", ["let msg = \"red on purpose for now\";"]),
         ("src/lib.rs", ["let url = \"https://example.invalid/for-now\";"]),
         ("src/lib.rs", ["let temporary_dir = make_dir(); // Removed on drop."]),
-        ("docs/guide.md", ["This stays red on purpose for now."]),
+        ("docs/guide.md", ["```", "unclaimed NOT-PROVEN (#1)", "```"]),
+        ("docs/guide.md", ["The `unclaimed` field is data."]),
+        ("docs/guide.md", ["Every tuple builds; unmodelled shapes refuse."]),
+        ("src/lib.rs", ["let rows = claimed(); // Registry data."]),
+        ("src/lib.rs", ['let label = "unclaimed";']),
+        ("docs/design.md", ["Unclaimed tasks go to any worker."]),
+        ("docs/design.md", ["The lease is not claimed until renewal."]),
+        ("docs/design.md", ["Unclaimed entries are retried."]),
+        ("docs/design.md", ["The offset is tracked in the header."]),
+        ("docs/design.md", ["The queue drains remaining work first."]),
+        ("src/lib.rs", ["// TODO(#123): judge the shape."]),
+        ("docs/guide.md", ["````", "```", "unclaimed", "````"]),
         ("src/lib.rs", ["// Cache the token: the API rejects reuse."]),
         ("scripts/tool.sh", ["echo 'interim workaround' # Print the label."]),
         ("src/lib.rs", ["// The key is used to sign tokens."]),
