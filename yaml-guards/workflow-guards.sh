@@ -73,9 +73,19 @@ python3 yaml-guards/check.py if-exact .github/workflows/ci.yml \
   'step:gate-infra-timeout-leg:outcome=always()'
 python3 yaml-guards/check.py needs-exact .github/workflows/ci.yml \
   'gate-infra-verdict=gate-infra-failure-leg,gate-infra-timeout-leg,macos-tests'
+# The image-refresh reusable workflow builds and publishes
+# only on a rebuild verdict from its check job.
+python3 yaml-guards/check.py if-exact \
+  .github/workflows/image-refresh.yml \
+  "job:build=needs.check.outputs.rebuild == 'true'" \
+  "job:manifest=needs.check.outputs.rebuild == 'true'"
+python3 yaml-guards/check.py needs-exact \
+  .github/workflows/image-refresh.yml \
+  'build=check' 'manifest=build,check'
 for workflow in .github/workflows/*.yml .github/workflows/*.yaml; do
   [ -e "$workflow" ] || continue
   [ "$workflow" = .github/workflows/ci.yml ] && continue
+  [ "$workflow" = .github/workflows/image-refresh.yml ] && continue
   python3 yaml-guards/check.py coe "$workflow"
   python3 yaml-guards/check.py if-exact "$workflow"
   python3 yaml-guards/check.py needs-exact "$workflow"
