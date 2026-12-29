@@ -1382,6 +1382,17 @@ jobs:
       image: ghcr.io/geckonia/tool
 ```
 
+Inputs: `image` (required, bare ghcr.io name),
+`dockerfile` (default `Dockerfile`, repository-root
+relative), `context` (default `.`), `matrix` (JSON
+runner/platform array, default native amd64 and arm64),
+`strip-v` (default false; set when the image tag drops
+the release tag v), `latest` (default true), and
+`version-build-arg` (default false; passes
+`VERSION=<version>`). External `FROM` bases need an
+explicit tag; ARG-interpolated bases, external
+`COPY --from` sources, and syntax frontends fail the
+check instead of refreshing partially.
 
 ## Inputs
 
