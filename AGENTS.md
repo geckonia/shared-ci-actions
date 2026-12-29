@@ -10,7 +10,10 @@ Composite GitHub Actions shared by the Geckonia repositories:
 `pat-check/`, `check-version/`, `pin-bump/`,
 `toolchain-drift/`, `cache-prune/`, `cache-audit/`,
 `mutants/`, `setup-rust/`, `paths-filter/`, `gate/`, `lint/`,
-`docker-build/`, and `dependabot-automerge/`. The `templates/`
+`docker-build/`, and `dependabot-automerge/`. The
+`image-refresh` reusable workflow lives in
+`.github/workflows/image-refresh.yml`; consuming
+repositories schedule it and pass their image name. The `templates/`
 directory holds workflow templates the consuming repository
 copies in, schedule triggers included. Every action is a
 composite action: the calling
