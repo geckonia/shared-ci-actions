@@ -2017,7 +2017,7 @@ def _lex_line(line, family, lang, state):
     return segments, state
 
 
-_MD_FENCE = re.compile(r"^\s{0,3}(?:>\s*)?(`{3,}|~{3,})")
+_MD_FENCE = re.compile(r"^\s{0,3}(>\s*)?(`{3,}|~{3,})(.*)$")
 _MD_CODE_SPAN = re.compile(r"``[^`]*``|`[^`]*`")
 _MD_LINK_TARGET = re.compile(r"\]\([^)]*\)")
 
@@ -2030,15 +2030,28 @@ def _markdown_text(line, state):
     a paragraph, so wrapped phrases join within one paragraph.
     """
     fence = _MD_FENCE.match(line)
+    if fence and fence.group(2)[0] == "`" and "`" in fence.group(3):
+        # A backtick fence info string cannot contain backticks;
+        # such a line is prose (inline code), not a fence.
+        fence = None
     if state.get("fence"):
-        char, length = state["fence"]
-        if fence and fence.group(1)[0] == char and len(fence.group(1)) >= length:
+        char, length, quoted = state["fence"]
+        # A closing fence carries no info string: only spaces or
+        # tabs may follow the run, or an example inside the block
+        # closes it early and hides the prose after the real close.
+        if (
+            fence
+            and bool(fence.group(1)) == quoted
+            and fence.group(2)[0] == char
+            and len(fence.group(2)) >= length
+            and not fence.group(3).strip(" \t\r")
+        ):
             state = dict(state)
             del state["fence"]
         return None, state
     if fence:
         state = dict(state)
-        state["fence"] = (fence.group(1)[0], len(fence.group(1)))
+        state["fence"] = (fence.group(2)[0], len(fence.group(2)), bool(fence.group(1)))
         return None, state
     if not line.strip():
         return None, state

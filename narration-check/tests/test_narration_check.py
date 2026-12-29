@@ -101,6 +101,35 @@ class NarrationCheckTest(unittest.TestCase):
         self.assertIn("notes.md:1:", result.stdout)
         self.assertNotIn("src/lib.rs", result.stdout)
 
+    def test_info_string_line_does_not_close_fence(self):
+        # A fence line carrying an info string inside a block is
+        # content, not the closing fence; the prose after the real
+        # closing fence stays visible to the scan.
+        self.write(
+            "notes.md",
+            "```\n```rust\nNOT-PROVEN\n```\n"
+            "The daemon is not yet implemented.\n",
+        )
+        self.write(
+            "quoted.md",
+            "```\n> ```\nNOT-PROVEN\n```\n"
+            "The daemon is not yet implemented.\n",
+        )
+        self.write(
+            "tilde.md",
+            "~~~\n~~~rust\nNOT-PROVEN\n~~~~  \n"
+            "The daemon is not yet implemented.\n",
+        )
+        self.commit("add notes")
+        result = self.check("--base", self.base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("notes.md:5:", result.stdout)
+        self.assertNotIn("notes.md:3:", result.stdout)
+        self.assertIn("quoted.md:5:", result.stdout)
+        self.assertNotIn("quoted.md:3:", result.stdout)
+        self.assertIn("tilde.md:5:", result.stdout)
+        self.assertNotIn("tilde.md:3:", result.stdout)
+
     def test_all_scans_tracked_tree(self):
         self.write("src/lib.rs", FLAGGED_RUST)
         self.commit("add lib")
