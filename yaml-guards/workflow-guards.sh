@@ -121,18 +121,32 @@ python3 yaml-guards/check.py secret \
   .github/workflows/maintenance.yml automation-token \
   required=true
 # Write-job concurrency groups key by automation branch,
-# command-bump by caller workflow, and the shared checkout
-# exclude is anchored at the calling checkout root in
-# every job: an unanchored pattern hides a nested
-# .shared-ci-actions directory from the dirty guards.
+# command-bump by caller workflow, each queueing behind a
+# pending run instead of replacing it; this repository's
+# pin-bump job and cache-audit workflow queue the same way.
+# The shared checkout exclude is anchored at the calling
+# checkout root in every job: an unanchored pattern hides a
+# nested .shared-ci-actions directory from the dirty guards.
 # shellcheck disable=SC2016
-for line in \
-    '      group: maintenance-branch-lockfile-refresh' \
-    '      group: maintenance-branch-${{ matrix.branch }}' \
-    '      group: ${{ github.workflow }}-command-bump'; do
-  test "$(grep -cxF "$line" \
-    .github/workflows/maintenance.yml)" = 1
-done
+python3 yaml-guards/check.py concurrency \
+  .github/workflows/maintenance.yml lockfile-refresh \
+  'maintenance-branch-lockfile-refresh'
+# shellcheck disable=SC2016
+python3 yaml-guards/check.py concurrency \
+  .github/workflows/maintenance.yml pin-bump \
+  'maintenance-branch-${{ matrix.branch }}'
+# shellcheck disable=SC2016
+python3 yaml-guards/check.py concurrency \
+  .github/workflows/maintenance.yml command-bump \
+  '${{ github.workflow }}-command-bump'
+# shellcheck disable=SC2016
+python3 yaml-guards/check.py concurrency \
+  .github/workflows/pin-bump.yml bump \
+  'maintenance-branch-${{ matrix.branch }}'
+# shellcheck disable=SC2016
+python3 yaml-guards/check.py concurrency \
+  .github/workflows/cache-audit.yml \
+  '${{ github.workflow }}-${{ github.ref }}'
 test "$(grep -cF "printf '%s\\n' '/.shared-ci-actions/'" \
   .github/workflows/maintenance.yml)" = 5
 for workflow in .github/workflows/*.yml .github/workflows/*.yaml; do

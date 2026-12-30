@@ -42,7 +42,7 @@ runs:
             exec "$candidate" "$action_path/read-rust-version.py"
           fi
         done
-        echo "read-rust-version needs Python 3.11 or newer on PATH" >&2
+        echo "read-rust-version needs Python 3.11 or newer as python3 or python on PATH" >&2
         exit 2
 branding:
   icon: settings

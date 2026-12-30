@@ -191,7 +191,7 @@ if [ "$want_lockfile" -eq 1 ]; then
     fi
   done
   if [ -z "$python_bin" ]; then
-    echo "freshness lockfile check needs Python 3.11 or newer on PATH" >&2
+    echo "freshness lockfile check needs Python 3.11 or newer as python3 or python on PATH" >&2
     exit 2
   fi
   echo "Lockfile is up to date"

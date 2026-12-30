@@ -4,6 +4,8 @@ description: >-
   Fail on a stale Cargo.lock, an own-crate Cargo.toml
   requirement differing from Cargo.lock, unused, outdated, or
   vulnerable dependencies, and on cargo-deny policy failures.
+  The lockfile check needs Python 3.11 or newer as python3
+  or python on PATH.
 author: Tomáš Chvátal
 inputs:
   checks:

@@ -604,6 +604,18 @@ assert_job_lines maintenance-empty-pins ../.github/workflows/ci.yml \
   '      enable-pin-bump: true' \
   '      enable-command-bump: false' \
   "      pins: '[ ]'"
+# shellcheck disable=SC2016
+yaml_check concurrency "$here/mutants.yml" \
+  '${{ github.workflow }}-${{ github.ref }}' \
+  || fail "mutants template concurrency does not queue"
+# shellcheck disable=SC2016
+yaml_check concurrency "$here/cache-audit.yml" \
+  '${{ github.workflow }}-${{ github.ref }}' \
+  || fail "cache-audit template concurrency does not queue"
+# shellcheck disable=SC2016
+yaml_check concurrency "$here/maintenance.yml" \
+  '${{ github.workflow }}' \
+  || fail "maintenance template concurrency does not queue"
 grep -qxF '  queue: max' "$here/../.github/workflows/cache-audit.yml" \
   || fail "cache-audit workflow does not wire:   queue: max"
 test "$(yaml_check triggers "$here/../.github/workflows/cache-audit.yml")" = 'schedule,workflow_dispatch' \

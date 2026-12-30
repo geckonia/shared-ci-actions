@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d)
+# Physical path: toml-lock.py refuses symlinked path
+# components, and a logical temporary path can carry one.
+tmp=$(cd "$tmp" && pwd -P)
+trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$tmp/bin"
@@ -745,7 +749,8 @@ before=$(snapshot_tree)
 EXTRA_PATH="$tmp/old-python:" run >"$tmp/log" 2>&1 \
   && fail "old python accepted"
 expect_unchanged "old python" "$before"
-grep -q 'lockfile-refresh needs Python 3.11 or newer' "$tmp/log" \
+grep -q 'needs Python 3.11 or newer as python3 or python on PATH' \
+  "$tmp/log" \
   || fail "old python message: $(cat "$tmp/log")"
 grep -qx 'version = "1.0.0"' "$tmp/repo/Cargo.lock" \
   || fail "old python still ran cargo update"

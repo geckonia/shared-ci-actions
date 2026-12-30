@@ -16,8 +16,9 @@ bounded textual replacement of the version inside the string
 form, an inline table version, or a dependency table version
 line; a shape outside those forms fails closed and no file is
 written unless every diverged entry has exactly one replacement.
-A symlinked manifest or directory fails closed, as does a
-hardlinked manifest rewrite would replace. [patch] entries are
+A symlinked scan-path component, manifest, directory, or
+Cargo.lock fails closed, as does a hardlinked manifest
+rewrite would replace. [patch] entries are
 not judged. Workspace inheritance judges only against the root
 manifest workspace.dependencies definition.
 
@@ -127,6 +128,12 @@ def lock_versions(root, errors):
 
 def lock_versions_from(lock_path, errors):
     """Own-crate name to its Cargo.lock versions, in lock order."""
+    if lock_path.is_symlink():
+        errors.append(
+            "Cargo.lock is a symlinked lockfile; refusing to "
+            "judge through the link"
+        )
+        return {}
     data = load_toml(lock_path, "Cargo.lock", errors)
     versions = {}
     if data is None:
@@ -303,18 +310,25 @@ def collect(root, errors):
                     inherited,
                     errors,
                 )
-    for relative, section, key, crate in inherited:
+    for relative, section, key, package in inherited:
+        # A member omitting package inherits the root
+        # definition's package: the member key alone is an
+        # alias, not the crate name.
         definition = workspace_definitions.get(key)
         if definition is None:
+            if package in OWN_CRATES or (
+                package is None and key in OWN_CRATES
+            ):
+                errors.append(
+                    f"{relative}: {'.'.join(section)}.{key} "
+                    f"inherits from workspace.dependencies, "
+                    f"which defines no {key} entry in the "
+                    f"root Cargo.toml"
+                )
+        elif package is not None and definition != package:
             errors.append(
                 f"{relative}: {'.'.join(section)}.{key} inherits "
-                f"from workspace.dependencies, which defines no "
-                f"{key} entry in the root Cargo.toml"
-            )
-        elif definition != crate:
-            errors.append(
-                f"{relative}: {'.'.join(section)}.{key} inherits "
-                f"{crate} from workspace.dependencies.{key}, "
+                f"{package} from workspace.dependencies.{key}, "
                 f"which defines {definition} in the root "
                 f"Cargo.toml"
             )
@@ -355,10 +369,12 @@ def collect_entry(
             errors.append(
                 f"{label} names a version beside workspace = true"
             )
-        elif crate in OWN_CRATES:
+        else:
             # The workspace.dependencies entry carries the
-            # requirement and is judged at its definition.
-            inherited.append((relative, section, key, crate))
+            # requirement and is judged at its definition;
+            # resolution there decides whether the inherited
+            # crate is an own crate at all.
+            inherited.append((relative, section, key, package))
         return
     if workspace is not None and not isinstance(workspace, bool):
         if crate in OWN_CRATES:
@@ -775,12 +791,27 @@ def write_texts(new_texts, errors):
     return True
 
 
+def symlink_component(path):
+    """First symlinked component of a supplied path, or None."""
+    current = Path(path.anchor) if path.is_absolute() else Path()
+    parts = path.parts[1:] if path.is_absolute() else path.parts
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            return current
+    return None
+
+
 def alignment(old_path, new_path, lock_path, label):
     """Accept only the exact own-crate alignment of old as new."""
     errors = []
     for path in (old_path, new_path, lock_path):
-        if path.is_symlink():
-            errors.append(f"{path} is a symlink; refusing it")
+        component = symlink_component(path)
+        if component is not None:
+            errors.append(
+                f"{path} has a symlinked component "
+                f"{component}; refusing it"
+            )
     if errors:
         return report(errors)
     versions = lock_versions_from(lock_path, errors)
@@ -846,6 +877,15 @@ def main(argv):
         return report(["usage: toml-lock.py check|rewrite [directory]"])
     mode = argv[1]
     root = Path(argv[2]) if len(argv) == 3 else Path(".")
+    component = symlink_component(root)
+    if component is not None:
+        return report(
+            [
+                f"{root} has a symlinked component "
+                f"{component}; refusing to scan or rewrite "
+                f"through the link"
+            ]
+        )
     if not root.is_dir():
         return report([f"{root} is not a directory"])
     errors = []

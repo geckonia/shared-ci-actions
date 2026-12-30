@@ -145,11 +145,13 @@ shared repository has no Cargo project for them to check.
   differing from the single `Cargo.lock` version of that crate,
   a missing or repeated lock entry for a judged own-crate
   requirement, malformed TOML, a missing `Cargo.lock` or
-  manifest, a symlinked manifest or directory, a
-  `workspace = true` entry inside `workspace.dependencies`
-  itself, an inherited own crate with no matching root-manifest
+  manifest, a symlinked scan-path component, manifest,
+  directory, or `Cargo.lock`, a `workspace = true` entry
+  inside `workspace.dependencies` itself, an inherited own
+  crate with no matching root-manifest
   `workspace.dependencies` definition, a missing `toml-lock.py`
-  sibling, or no Python 3.11 or newer interpreter, `deny-args`
+  sibling, or no Python 3.11 or newer interpreter as `python3`
+  or `python`, `deny-args`
   outside the cargo-deny check categories,
   an invalid `codeql` language, build mode, upload value, or
   language/build-mode pair,
@@ -181,7 +183,8 @@ shared repository has no Cargo project for them to check.
   else, a diverged own-crate requirement in an unrewritable
   shape, a symlinked or hardlinked manifest, a symlinked
   directory or root `Cargo.lock`, a missing `toml-lock.py`
-  sibling, and no Python 3.11 or newer interpreter exit
+  sibling, and no Python 3.11 or newer interpreter as
+  `python3` or `python` exit
   non-zero; `[patch]` own-crate entries are not judged or
   aligned; a fresh lockfile with aligned own-crate
   requirements is a no-op success that deletes the reused

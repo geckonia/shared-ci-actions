@@ -1138,6 +1138,69 @@ def run(mode, args):
                         print(" ".join(line.split()))
         return 0
 
+    if mode == "concurrency":
+        # concurrency FILE [JOB] GROUP: the named container
+        # (the workflow, or one job) queues behind a pending
+        # run in exactly this group instead of replacing it.
+        if len(args) not in (2, 3):
+            print(
+                "concurrency: want FILE [JOB] GROUP",
+                file=sys.stderr,
+            )
+            return 2
+        path, group = args[0], args[-1]
+        document = load(path)
+        container = document
+        label = path
+        if len(args) == 3:
+            job = args[1]
+            container = next(
+                (
+                    spec
+                    for name, spec in jobs(document).items()
+                    if name.lower() == job.lower()
+                ),
+                None,
+            )
+            label = f"{path} job {job}"
+            if container is None:
+                return fail(f"{label}: no such job")
+        concurrency = get_ci(container, "concurrency")
+        if not isinstance(concurrency, dict):
+            return fail(
+                f"{label}: concurrency is not a mapping: "
+                f"{concurrency!r}"
+            )
+        keys = {
+            key_name(key).lower() for key in concurrency
+        }
+        if keys != {"group", "cancel-in-progress", "queue"}:
+            return fail(
+                f"{label}: concurrency keys are "
+                f"{sorted(keys)}, want group, "
+                f"cancel-in-progress, and queue"
+            )
+        if get_ci(concurrency, "group") != group:
+            return fail(
+                f"{label}: concurrency group is "
+                f"{get_ci(concurrency, 'group')!r}, "
+                f"want {group!r}"
+            )
+        if stringify(
+            get_ci(concurrency, "cancel-in-progress")
+        ).lower() != "false":
+            return fail(
+                f"{label}: cancel-in-progress is "
+                f"{get_ci(concurrency, 'cancel-in-progress')!r}, "
+                f"want false"
+            )
+        if stringify(get_ci(concurrency, "queue")) != "max":
+            return fail(
+                f"{label}: queue is "
+                f"{get_ci(concurrency, 'queue')!r}, want max"
+            )
+        return 0
+
     print(f"unknown mode: {mode}", file=sys.stderr)
     return 2
 

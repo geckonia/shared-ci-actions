@@ -3,7 +3,8 @@ name: lockfile-refresh
 description: >-
   Refresh Cargo.lock with cargo update, align own-crate
   Cargo.toml requirements to it, and open or update the refresh
-  PR with a PAT so CI runs on it.
+  PR with a PAT so CI runs on it. Needs Python 3.11 or newer
+  as python3 or python on PATH.
 author: Tomáš Chvátal
 inputs:
   token:
