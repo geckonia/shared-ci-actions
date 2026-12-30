@@ -47,16 +47,56 @@ cd "${WORKING_DIRECTORY:-.}"
 git rev-parse --git-dir >/dev/null 2>&1 || fail "working-directory is not a git checkout"
 [ -z "$(git status --porcelain=v1 --no-renames)" ] || fail "checkout is dirty before the refresh"
 [ -f Cargo.lock ] || fail "no Cargo.lock in the working directory"
+[ ! -L Cargo.lock ] || fail "Cargo.lock is a symlink; refusing to refresh through the link"
+prefix=$(git rev-parse --show-prefix)
+repo_root=$(git rev-parse --show-toplevel)
+lock_path="${prefix}Cargo.lock"
+toml_lock="$script_dir/../freshness/toml-lock.py"
+[ -f "$toml_lock" ] || fail "toml-lock.py is missing beside lockfile-refresh: $toml_lock"
+# toml-lock.py parses TOML with the standard-library tomllib,
+# so the interpreter must be Python 3.11 or newer.
+python_bin=""
+for candidate in python3 python; do
+  if "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
+    python_bin=$candidate
+    break
+  fi
+done
+[ -n "$python_bin" ] || fail "lockfile-refresh needs Python 3.11 or newer on PATH"
+guard_tmp=$(mktemp -d)
+trap 'rm -rf "$guard_tmp"' EXIT
+
+is_manifest_path() {
+  case "$1" in
+    "${prefix}Cargo.toml"|"${prefix}"*/Cargo.toml) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# A changed manifest is automation output only when it is the
+# exact own-crate alignment of its previous content against
+# the lockfile; any other edit is a maintainer or cargo side
+# effect and refuses.
+alignment_only() { # label old-manifest new-manifest lockfile
+  GH_TOKEN='' REFRESH_TOKEN='' "$python_bin" "$toml_lock" alignment \
+    "$2" "$3" "$4" "$1"
+}
+
+reuse_refuse() {
+  fail "branch $branch carries changes besides Cargo.lock and Cargo.toml own-crate alignment; refusing to reuse it (delete $branch to re-create it)"
+}
 
 export GH_TOKEN="$token"
 gh auth setup-git --hostname github.com >/dev/null
 git config user.name "github-actions[bot]"
 git config user.email "github-actions[bot]@users.noreply.github.com"
 
-# Reuse the automation-owned branch when it exists: its diff against
-# the base must be Cargo.lock and Cargo.toml paths only, anything
-# else is a maintainer commit and refuses. Reset to the live base
-# so the refresh always computes from the current lockfile.
+# Reuse the automation-owned branch when it exists: its diff
+# against the merge base must be a modified root Cargo.lock
+# and own-crate alignment in modified Cargo.toml files only.
+# Anything else is a maintainer commit and refuses before the
+# branch is checked out or reset. Reset to the live base so
+# the refresh always computes from the current lockfile.
 reused=""
 rc=0
 git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null 2>&1 || rc=$?
@@ -66,14 +106,53 @@ case "$rc" in
     reused=1
     git fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" \
       "+refs/heads/$base:refs/remotes/origin/$base"
-    diff_out=$(git diff --name-only "origin/$base...origin/$branch" -- .)
-    git checkout -qB "$branch" "origin/$branch"
-    if [ -n "$diff_out" ]; then
-      others=$(printf '%s\n' "$diff_out" | grep -Ev '(^|/)Cargo\.(lock|toml)$' || true)
-    else
-      others=""
+    merge_base=$(git merge-base "origin/$base" "origin/$branch") \
+      || fail "branch $branch shares no history with $base; refusing to reuse it (delete $branch to re-create it)"
+    git diff --raw -z --no-renames "$merge_base" "origin/$branch" \
+      >"$guard_tmp/reuse.raw"
+    : >"$guard_tmp/reuse-tomls.z"
+    reuse_bad=""
+    while IFS= read -r -d '' meta; do
+      if ! IFS= read -r -d '' path; then reuse_bad=1; break; fi
+      # shellcheck disable=SC2086
+      set -- $meta
+      old_mode=${1#:}
+      new_mode=$2
+      status=$5
+      if [ "$status" != M ] || [ "$old_mode" != "$new_mode" ]; then
+        reuse_bad=1
+      fi
+      case "$old_mode" in
+        100644|100755) ;;
+        *) reuse_bad=1 ;;
+      esac
+      if [ "$path" = "$lock_path" ]; then
+        :
+      elif is_manifest_path "$path"; then
+        printf '%s\0' "$path" >>"$guard_tmp/reuse-tomls.z"
+      else
+        reuse_bad=1
+      fi
+    done <"$guard_tmp/reuse.raw"
+    [ -z "$reuse_bad" ] || reuse_refuse
+    if [ -s "$guard_tmp/reuse-tomls.z" ]; then
+      git show "origin/$branch:$lock_path" >"$guard_tmp/reuse.lock" \
+        2>/dev/null \
+        || reuse_refuse
+      while IFS= read -r -d '' path; do
+        git show "$merge_base:$path" >"$guard_tmp/reuse-old.toml" \
+          || reuse_refuse
+        git show "origin/$branch:$path" >"$guard_tmp/reuse-new.toml" \
+          || reuse_refuse
+        if ! alignment_only "$path" "$guard_tmp/reuse-old.toml" \
+            "$guard_tmp/reuse-new.toml" "$guard_tmp/reuse.lock" \
+            >"$guard_tmp/alignment.log" 2>&1; then
+          cat "$guard_tmp/alignment.log" >&2
+          reuse_refuse
+        fi
+      done <"$guard_tmp/reuse-tomls.z"
     fi
-    [ -z "$others" ] || fail "branch $branch carries changes besides Cargo.lock and Cargo.toml; refusing to reuse it (delete $branch to re-create it)"
+    git checkout -qB "$branch" "origin/$branch"
     git reset -q --hard "origin/$base"
     ;;
   2)
@@ -88,22 +167,63 @@ esac
 # own-crate alignment runs in the same window: cargo update
 # moves Cargo.lock alone, so each own-crate requirement floor
 # is rewritten to the locked version before the change guard.
-toml_lock="$script_dir/../freshness/toml-lock.py"
-[ -f "$toml_lock" ] || fail "toml-lock.py is missing beside lockfile-refresh: $toml_lock"
 unset GH_TOKEN REFRESH_TOKEN
 cargo update
-python3 "$toml_lock" rewrite .
+"$python_bin" "$toml_lock" rewrite .
 export GH_TOKEN="$token"
-changed=$(git status --porcelain=v1 -z --no-renames | tr '\0' '\n' | cut -c4- | sort)
-if [ -n "$changed" ]; then
-  others=$(printf '%s\n' "$changed" | grep -Ev '(^|/)Cargo\.(lock|toml)$' || true)
-  if [ -n "$others" ]; then
+
+# The refresh may modify the root Cargo.lock and align
+# existing Cargo.toml files, and nothing else: an added,
+# deleted, typechanged, mode-changed, or nested-lockfile path,
+# or a manifest edit beyond the alignment, refuses instead of
+# entering the refresh PR.
+git status --porcelain=v1 -z --no-renames >"$guard_tmp/status.z"
+: >"$guard_tmp/changed.z"
+: >"$guard_tmp/changed-tomls.z"
+changed_count=0
+changed_bad=""
+while IFS= read -r -d '' record; do
+  xy=${record:0:2}
+  path=${record:3}
+  changed_count=$((changed_count + 1))
+  printf '%s\0' "$path" >>"$guard_tmp/changed.z"
+  if [ "$xy" != " M" ]; then changed_bad=1; fi
+  if [ "$path" = "$lock_path" ]; then
+    :
+  elif is_manifest_path "$path"; then
+    printf '%s\0' "$path" >>"$guard_tmp/changed-tomls.z"
+  else
+    changed_bad=1
+  fi
+  if [ -L "$repo_root/$path" ]; then changed_bad=1; fi
+  head_mode=$(git ls-tree HEAD -- ":(top,literal)$path" | cut -d' ' -f1)
+  case "$head_mode" in
+    100644)
+      if [ -x "$repo_root/$path" ]; then changed_bad=1; fi
+      ;;
+    100755)
+      if [ ! -x "$repo_root/$path" ]; then changed_bad=1; fi
+      ;;
+    *) changed_bad=1 ;;
+  esac
+done <"$guard_tmp/status.z"
+if [ -n "$changed_bad" ]; then
+  echo "::error::unexpected changed files after cargo update:" >&2
+  tr '\0' '\n' <"$guard_tmp/changed.z" >&2
+  exit 1
+fi
+while IFS= read -r -d '' path; do
+  git show "HEAD:$path" >"$guard_tmp/changed-old.toml"
+  if ! alignment_only "$path" "$guard_tmp/changed-old.toml" \
+      "$repo_root/$path" Cargo.lock \
+      >"$guard_tmp/alignment.log" 2>&1; then
+    cat "$guard_tmp/alignment.log" >&2
     echo "::error::unexpected changed files after cargo update:" >&2
-    printf '%s\n' "$changed" >&2
+    tr '\0' '\n' <"$guard_tmp/changed.z" >&2
     exit 1
   fi
-fi
-if [ -z "$changed" ]; then
+done <"$guard_tmp/changed-tomls.z"
+if [ "$changed_count" -eq 0 ]; then
   echo "Cargo.lock already fresh and own-crate requirements aligned; no PR."
   if [ -n "$reused" ]; then
     # Deleting the branch auto-closes the PR it carried.
@@ -113,10 +233,9 @@ if [ -z "$changed" ]; then
   out changed false; out pr ""
   exit 0
 fi
-while IFS= read -r changed_path; do
-  [ -n "$changed_path" ] || continue
-  git add -- "$changed_path"
-done <<< "$changed"
+while IFS= read -r -d '' changed_path; do
+  git add -- ":(top,literal)$changed_path"
+done <"$guard_tmp/changed.z"
 git commit -qm "$title"
 if [ -n "$reused" ]; then
   git push -q --force-with-lease origin "$branch"
