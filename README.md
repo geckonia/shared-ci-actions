@@ -1394,8 +1394,9 @@ shell command run per architecture against the pushed
 digest, `IMAGE` and `VERSION` set, before the manifest
 publishes — the release image checks belong here, and a
 failure keeps the version tag on the previous digest).
-Each architecture digest and the manifest digest are
-attested and verified. The caller concurrency group is
+Each architecture digest, its platform child digest, and
+the manifest digest are attested and verified, so a
+single-platform pull verifies as well as the manifest. The caller concurrency group is
 the group its release publisher uses, with
 `cancel-in-progress: false` and `queue: max`, so a
 refresh and a release never publish at the same time.
