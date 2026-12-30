@@ -46,8 +46,8 @@ PAT_TOKEN="$token" TOKEN_NAME="$token_name" BASE_INPUT="$base" \
 cd "${WORKING_DIRECTORY:-.}"
 git rev-parse --git-dir >/dev/null 2>&1 || fail "working-directory is not a git checkout"
 [ -z "$(git status --porcelain=v1 --no-renames)" ] || fail "checkout is dirty before the refresh"
-[ -f Cargo.lock ] || fail "no Cargo.lock in the working directory"
 [ ! -L Cargo.lock ] || fail "Cargo.lock is a symlink; refusing to refresh through the link"
+[ -f Cargo.lock ] || fail "no Cargo.lock in the working directory"
 prefix=$(git rev-parse --show-prefix)
 repo_root=$(git rev-parse --show-toplevel)
 lock_path="${prefix}Cargo.lock"
