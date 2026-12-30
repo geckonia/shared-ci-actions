@@ -91,6 +91,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Attestations created here are signed by this reusable workflow,
+  # not by the calling repository.
+  SIGNER_WORKFLOW: geckonia/shared-ci-actions/.github/workflows/image-refresh.yml
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -251,9 +256,12 @@ jobs:
                  else "unknown" end' || echo unknown)
               vplatforms="single:$platform"
             fi
-            # Either signer: the caller release workflow, or a previous refresh manifest.
+            # Either signer: --repo "$REPO" alone accepts any signing
+            # workflow in the caller repository, such as its release
+            # workflow. The fallback pins this reusable workflow, which
+            # signed a previous refresh manifest.
             if gh attestation verify "oci://$IMAGE@$vdigest" --repo "$REPO" >/dev/null 2>&1 \
-              || gh attestation verify "oci://$IMAGE@$vdigest" --repo "$REPO" --signer-workflow geckonia/shared-ci-actions/.github/workflows/image-refresh.yml >/dev/null 2>&1; then
+              || gh attestation verify "oci://$IMAGE@$vdigest" --repo "$REPO" --signer-workflow "$SIGNER_WORKFLOW" >/dev/null 2>&1; then
               attest_ok=true
             fi
             if [ "$LATEST" = "true" ]; then
@@ -401,7 +409,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
-            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO" --signer-workflow geckonia/shared-ci-actions/.github/workflows/image-refresh.yml; then
+            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO" --signer-workflow "$SIGNER_WORKFLOW"; then
               exit 0
             fi
             case "$attempt" in 1) sleep 10;; 2) sleep 30;; esac
@@ -475,7 +483,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
-            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO" --signer-workflow geckonia/shared-ci-actions/.github/workflows/image-refresh.yml; then
+            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO" --signer-workflow "$SIGNER_WORKFLOW"; then
               exit 0
             fi
             case "$attempt" in 1) sleep 10;; 2) sleep 30;; esac
@@ -603,7 +611,7 @@ jobs:
             exit 1
           fi
           for attempt in 1 2 3; do
-            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO" --signer-workflow geckonia/shared-ci-actions/.github/workflows/image-refresh.yml; then
+            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO" --signer-workflow "$SIGNER_WORKFLOW"; then
               exit 0
             fi
             case "$attempt" in 1) sleep 10;; 2) sleep 30;; esac
