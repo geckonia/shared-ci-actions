@@ -82,6 +82,7 @@ python3 yaml-guards/check.py if-exact \
 python3 yaml-guards/check.py needs-exact \
   .github/workflows/image-refresh.yml \
   'build=check' 'manifest=build,check'
+python3 yaml-guards/check.py coe .github/workflows/image-refresh.yml
 for workflow in .github/workflows/*.yml .github/workflows/*.yaml; do
   [ -e "$workflow" ] || continue
   [ "$workflow" = .github/workflows/ci.yml ] && continue
