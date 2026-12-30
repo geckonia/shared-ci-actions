@@ -401,7 +401,7 @@ except (KeyError, TypeError):
 # real and the rest as commented examples, and nothing else
 # is: a renamed workflow input leaves a stale example, and
 # a new input with no example is undiscoverable here.
-shown_inputs = set()
+shown_inputs = []
 in_with = False
 for line in lines:
     if line == "    with:":
@@ -412,7 +412,16 @@ for line in lines:
             break
         match = re.match(r"^      (?:# )?([a-z][a-z0-9-]*):", line)
         if match:
-            shown_inputs.add(match.group(1))
+            shown_inputs.append(match.group(1))
+# Each input shows once: a repeated example, or a prose
+# comment starting with an input name beside its example,
+# fails here instead of hiding in the set comparison below.
+duplicates = sorted(
+    {name for name in shown_inputs if shown_inputs.count(name) > 1}
+)
+if duplicates:
+    fail(f"with: keys shown more than once: {duplicates}")
+shown_inputs = set(shown_inputs)
 if shown_inputs != workflow_inputs:
     fail(
         "with: keys differ from workflow_call inputs: "
