@@ -1362,9 +1362,12 @@ else rebuilds from the release tag with digest pins
 rewritten in the runner only, per architecture on native
 runners: a missing image or label, a digest difference, or
 a published shape failing those checks is repaired by the
-same rebuild. The manifest is staged under a temporary
-reference, attested and verified, and only then promoted
-to the version tag (and `latest`, unless disabled). The
+same rebuild. The manifest is staged under the reserved
+`refresh-staging` tag, attested and verified, and only
+then promoted to the version tag (and `latest`, unless
+disabled). The staging tag persists after promotion and
+can point to an unverified manifest after a failed run;
+consumers must not use it. The
 version never changes; only the base layers move.
 
 ```yaml

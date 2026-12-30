@@ -81,14 +81,38 @@ class DecisionTest(unittest.TestCase):
                 EXPECTED="1",
                 CHILDREN="1",
                 WANT_PLATFORMS="linux/amd64",
-                VPLATFORMS="single",
+                VPLATFORMS="single:linux/amd64",
                 VATTEST="0",
             ),
             "false",
         )
 
     def test_single_platform_against_two_entry_matrix_rebuilds(self):
-        self.assertEqual(decide(VPLATFORMS="single", VATTEST="0"), "true")
+        self.assertEqual(decide(VPLATFORMS="single:linux/amd64", VATTEST="0"), "true")
+
+    def test_single_platform_mismatch_rebuilds(self):
+        self.assertEqual(
+            decide(
+                EXPECTED="1",
+                CHILDREN="1",
+                WANT_PLATFORMS="linux/amd64",
+                VPLATFORMS="single:linux/arm64",
+                VATTEST="0",
+            ),
+            "true",
+        )
+
+    def test_single_platform_unknown_rebuilds(self):
+        self.assertEqual(
+            decide(
+                EXPECTED="1",
+                CHILDREN="1",
+                WANT_PLATFORMS="linux/amd64",
+                VPLATFORMS="single:unknown",
+                VATTEST="0",
+            ),
+            "true",
+        )
 
     def test_base_digest_change_rebuilds(self):
         self.assertEqual(decide(RESOLVED="base@sha256:bbb"), "true")
