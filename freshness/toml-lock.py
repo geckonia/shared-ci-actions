@@ -549,7 +549,7 @@ def replacements(entry, lines):
         if keys is None:
             continue
         full = section + tuple(keys)
-        value = line[equals + 1 :].strip()
+        value = line[equals + 1 :].lstrip()
         new_line = None
         if full == entry.section + (entry.key,):
             new_line = string_replacement(
@@ -714,6 +714,8 @@ def write_texts(new_texts, errors):
 
     def cleanup(plan):
         for field in ("staged", "backup"):
+            if field == "backup" and plan.get("backup_preserved"):
+                continue
             if plan[field] is not None:
                 try:
                     os.unlink(plan[field])
@@ -759,9 +761,11 @@ def write_texts(new_texts, errors):
                 os.replace(done["backup"], done["manifest"])
                 done["backup"] = None
             except OSError as rollback_error:
+                done["backup_preserved"] = True
                 errors.append(
                     f"{done['manifest']} cannot be restored: "
-                    f"{rollback_error}"
+                    f"{rollback_error}; original preserved at "
+                    f"{done['backup']}"
                 )
         for plan in plans:
             cleanup(plan)

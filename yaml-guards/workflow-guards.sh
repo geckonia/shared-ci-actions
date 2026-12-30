@@ -94,10 +94,24 @@ python3 yaml-guards/check.py if-exact \
   'job:lockfile-refresh=inputs.enable-lockfile-refresh' \
   "step:lockfile-refresh:toolchain=inputs.rust-version-manifest != '' && inputs.lockfile-rust-toolchain == ''" \
   'job:toolchain-pin=inputs.enable-toolchain-pin' \
-  "job:pin-bump=inputs.enable-pin-bump && inputs.pins != '[]'" \
+  "job:pin-bump=inputs.enable-pin-bump && toJSON(fromJSON(inputs.pins)) != '[]'" \
   "job:command-bump=inputs.enable-command-bump && inputs.bump-command != ''"
 python3 yaml-guards/check.py needs-exact \
   .github/workflows/maintenance.yml
+# The empty pins guard compares the normalized JSON value,
+# so the '[ ]' spelling and a block scalar carrying '[]'
+# plus a newline skip the pin-bump job like '[]' does; an
+# exact-string compare reaches matrix expansion empty.
+python3 - <<'PYEOF'
+import json
+
+for spelling in ("[]", "[ ]", "[]\n"):
+    normalized = json.dumps(
+        json.loads(spelling), separators=(",", ":")
+    )
+    assert normalized == "[]", (spelling, normalized)
+assert json.dumps([{"name": "x"}], separators=(",", ":")) != "[]"
+PYEOF
 python3 yaml-guards/check.py coe .github/workflows/maintenance.yml
 # The enable inputs default true and the automation token
 # secret is required: the ci maintenance job sets

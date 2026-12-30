@@ -317,7 +317,7 @@ jobs:
 
   pin-bump:
     name: Bump ${{ matrix.name }} pin
-    if: inputs.enable-pin-bump && inputs.pins != '[]'
+    if: inputs.enable-pin-bump && toJSON(fromJSON(inputs.pins)) != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

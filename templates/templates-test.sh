@@ -359,6 +359,57 @@ assert_job_lines_maintenance() {
   done
 }
 assert_job_lines_maintenance
+# The caller token-name names a real workflow_call input
+# on the reusable workflow, and the commented pins example
+# parses as the JSON array a copying repository uncomments.
+yaml_check input "$here/../.github/workflows/maintenance.yml" \
+  token-name required=false default=LOCKFILE_REFRESH_PAT \
+  || fail "maintenance workflow has no token-name input"
+python3 - "$here/maintenance.yml" <<'PYEOF'
+import json
+import pathlib
+import sys
+
+lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+start = next(
+    index
+    for index, line in enumerate(lines)
+    if line.strip() == "# pins: >-"
+)
+example = []
+for line in lines[start + 1 :]:
+    stripped = line.strip()
+    if not stripped.startswith("#"):
+        break
+    content = stripped[1:].strip()
+    if not content.startswith(("[", '"')):
+        break
+    example.append(content)
+pins = json.loads(" ".join(example))
+assert isinstance(pins, list) and len(pins) == 1, pins
+entry = pins[0]
+for key in (
+    "name",
+    "upstream",
+    "current-command",
+    "update-command",
+    "paths",
+    "branch",
+):
+    assert entry.get(key), (key, entry)
+assert set(entry) <= {
+    "name",
+    "upstream",
+    "current-command",
+    "update-command",
+    "paths",
+    "branch",
+    "tag-pattern",
+    "title",
+    "body",
+    "auto-merge",
+}, entry
+PYEOF
 # The ci maintenance job enables toolchain-pin explicitly
 # and disables the other jobs, so the self-test leg cannot
 # vacate to all-skipped green on a default flip;

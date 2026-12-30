@@ -231,6 +231,39 @@ FAKE_CARGO_OWN_BUMP=1 run >"$tmp/log" 2>&1 \
 grep -qx 'opensuse-spec-model = "0.5.7"' <<<"$(git -C "$tmp/remote.git" show 'lockfile-refresh:member dir/Cargo.toml')" \
   || fail "nested space path requirement not aligned"
 
+# A reused branch carrying only a valid alignment in a
+# spaced member path, with the lockfile unchanged, reuses:
+# the reuse loop reads the NUL-delimited path and looks the
+# manifest up with git show on both sides.
+setup
+mkdir -p "$tmp/repo/member dir"
+printf '%s\n' '[package]' 'name = "member"' 'version = "0.1.0"' '' \
+  '[dependencies]' 'geectl = "0.5.1"' \
+  >"$tmp/repo/member dir/Cargo.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.7"\n' \
+  >>"$tmp/repo/Cargo.lock"
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm member
+git -C "$tmp/repo" push -q origin main
+git -C "$tmp/repo" checkout -qb lockfile-refresh
+printf '%s\n' '[package]' 'name = "member"' 'version = "0.1.0"' '' \
+  '[dependencies]' 'geectl = "0.5.7"' \
+  >"$tmp/repo/member dir/Cargo.toml"
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm member-alignment-only
+git -C "$tmp/repo" push -q origin lockfile-refresh
+git -C "$tmp/repo" checkout -q main
+git -C "$tmp/repo" branch -qD lockfile-refresh
+FAKE_PR=9 FAKE_CARGO_NOOP=1 run >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "reuse member alignment only"; }
+grep -q 'pr edit 9' "$tmp/gh.log" \
+  || fail "reuse member alignment PR not refreshed"
+grep -qx 'geectl = "0.5.7"' \
+  <<<"$(git -C "$tmp/remote.git" show 'lockfile-refresh:member dir/Cargo.toml')" \
+  || fail "reuse member alignment not on the branch"
+git -C "$tmp/remote.git" diff --quiet main lockfile-refresh -- Cargo.lock \
+  || fail "reuse member alignment changed the lockfile"
+
 # A missing toml-lock.py sibling fails before cargo update
 # moves the lockfile.
 setup
@@ -343,6 +376,35 @@ push_reuse_branch deleted-lock
 reuse_refuses "deleted Cargo.lock"
 
 
+# A root Cargo.lock symlink targeting a regular file
+# refuses before cargo update runs through the link.
+setup
+printf '[[package]]\nname = "aaa"\nversion = "1.0.0"\n' \
+  >"$tmp/repo/lock-target"
+rm "$tmp/repo/Cargo.lock"
+ln -s lock-target "$tmp/repo/Cargo.lock"
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm symlinked-lock
+git -C "$tmp/repo" push -q origin main
+run >"$tmp/log" 2>&1 && fail "symlinked Cargo.lock accepted"
+grep -q 'Cargo.lock is a symlink' "$tmp/log" \
+  || fail "symlinked Cargo.lock message: $(cat "$tmp/log")"
+grep -qx 'version = "1.0.0"' "$tmp/repo/lock-target" \
+  || fail "symlinked Cargo.lock still ran cargo update"
+
+# An automation branch with unrelated history refuses reuse
+# instead of resetting over it.
+setup
+git -C "$tmp/repo" checkout -q --orphan lockfile-refresh
+git -C "$tmp/repo" rm -q -rf .
+git -C "$tmp/repo" commit -q --allow-empty -m unrelated
+git -C "$tmp/repo" push -q origin lockfile-refresh
+git -C "$tmp/repo" checkout -q main
+git -C "$tmp/repo" branch -qD lockfile-refresh
+run >"$tmp/log" 2>&1 && fail "unrelated-history branch reused"
+grep -q 'shares no history' "$tmp/log" \
+  || fail "unrelated-history message: $(cat "$tmp/log")"
+
 setup
 git -C "$tmp/repo" checkout -qb lockfile-refresh
 chmod +x "$tmp/repo/Cargo.toml"
@@ -395,6 +457,18 @@ grep -q 'lockfile-refresh needs Python 3.11 or newer' "$tmp/log" \
   || fail "old python message: $(cat "$tmp/log")"
 grep -qx 'version = "1.0.0"' "$tmp/repo/Cargo.lock" \
   || fail "old python still ran cargo update"
+
+# A too-old python3 falls back to a python meeting the
+# minimum instead of refusing.
+mkdir -p "$tmp/python-fallback"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' \
+  >"$tmp/python-fallback/python3"
+chmod +x "$tmp/python-fallback/python3"
+ln -s "$(command -v python3)" "$tmp/python-fallback/python"
+setup
+EXTRA_PATH="$tmp/python-fallback:" run >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "python fallback"; }
+grep -q '^changed=true$' "$tmp/out" || fail "python fallback output"
 
 
 # A working directory below the checkout root refreshes its

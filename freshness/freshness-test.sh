@@ -346,6 +346,34 @@ grep -qx 'opensuse-spec-model = "0.5.7"' "$case_dir/Cargo.toml" \
 run_lockfile_in "$case_dir" > /dev/null \
   || fail "aligned lockfile check after rewrite"
 
+# A commented requirement keeps its trailing whitespace:
+# only the version inside the quotes changes, in the string
+# and inline-table forms alike.
+make_case trailing-ws
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' > "$case_dir/Cargo.toml"
+printf 'geectl = "0.5.1" # keep   \n' >> "$case_dir/Cargo.toml"
+printf 'rpmcrab = { version = "0.4.0" } # keep\t \n' \
+  >> "$case_dir/Cargo.toml"
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+
+[[package]]
+name = "rpmcrab"
+version = "0.4.8"
+EOF
+toml_lock rewrite "$case_dir" > /dev/null \
+  || fail "trailing whitespace rewrite"
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' > "$case_dir/want.toml"
+printf 'geectl = "0.5.10" # keep   \n' >> "$case_dir/want.toml"
+printf 'rpmcrab = { version = "0.4.8" } # keep\t \n' \
+  >> "$case_dir/want.toml"
+cmp "$case_dir/want.toml" "$case_dir/Cargo.toml" \
+  || fail "trailing whitespace not preserved: $(sed -n l "$case_dir/Cargo.toml")"
+
 for req in '>=0.5.1, <0.6' '0.5' '0.5.*' '~0.5.1'; do
   make_case complex
   cat > "$case_dir/Cargo.toml" <<EOF
@@ -896,6 +924,39 @@ leftovers = [
     if path.name.startswith(".Cargo.toml.")
 ]
 assert not leftovers, leftovers
+
+# A rollback that itself fails preserves the original
+# backup and reports its path: the rewritten manifest stays
+# in place, but its original bytes stay recoverable.
+calls = {"count": 0}
+def failing_rollback(source, destination):
+    calls["count"] += 1
+    if calls["count"] in (2, 3):
+        raise OSError("rename failed %d" % calls["count"])
+    return real_replace(source, destination)
+
+module.os.replace = failing_rollback
+errors = []
+assert module.write_texts(new_texts, errors) is False, errors
+module.os.replace = real_replace
+assert first.read_text() == new_texts[first], first.read_text()
+assert second.read_text() == originals[second], second.read_text()
+preserved = [
+    path
+    for path in root.rglob("*")
+    if path.name.startswith(".Cargo.toml.orig.")
+]
+assert len(preserved) == 1, preserved
+assert preserved[0].read_text() == originals[first], preserved
+assert any(str(preserved[0]) in error for error in errors), errors
+preserved[0].unlink()
+first.write_text(originals[first])
+leftovers = [
+    str(path)
+    for path in root.rglob("*")
+    if path.name.startswith(".Cargo.toml.")
+]
+assert not leftovers, leftovers
 PYEOF
 
 # The lockfile check probes for Python 3.11 or newer before
@@ -915,6 +976,17 @@ expect_fail_named "old python lockfile check" \
   "freshness lockfile check needs Python 3.11 or newer" \
   run_old_python
 [ ! -s "$CARGO_LOG" ] || fail "old python still ran cargo"
+
+# A too-old python3 falls back to a python meeting the
+# minimum instead of refusing.
+mkdir -p "$tmp/python-fallback"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' \
+  > "$tmp/python-fallback/python3"
+chmod +x "$tmp/python-fallback/python3"
+ln -s "$(command -v python3)" "$tmp/python-fallback/python"
+(cd "$tmp/project" && PATH="$tmp/python-fallback:$PATH" \
+  INPUT_CHECKS=lockfile bash "$script_dir/freshness.sh") \
+  > /dev/null || fail "python fallback lockfile check"
 
 
 echo "freshness tests passed"

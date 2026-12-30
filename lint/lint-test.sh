@@ -238,7 +238,7 @@ assert_lines "$(step_lines '      id: actionlint')" \
 # shellcheck disable=SC2016
 grep -qxF '        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes= -ignore '\''unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'\'' -ignore '\''property "(workflow_repository|workflow_sha)" is not defined in object type \{check_run_id: number; container:'\''' \
   "$here/../actionlint/action.yml" \
-  || fail "actionlint action does not ignore the queue diagnostic"
+  || fail "actionlint action does not ignore the queue and workflow property diagnostics"
 # The typos and dependency-review steps forward every input
 # and pin a full SHA with its version comment.
 typos_block=$(step_lines '      id: typos')

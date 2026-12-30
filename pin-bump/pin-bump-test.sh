@@ -196,16 +196,42 @@ grep -qxF '        ACTIONLINT_VERSION: 9.9.9' \
 # The maintenance reusable workflow validates each pin
 # entry before checkout, so a malformed branch, upstream,
 # or paths value exits there instead of inside pin-bump
-# after the update command has run. The run block is
-# extracted and executed: a validation step that stops
-# rejecting a shape fails here.
-awk '
-  /- name: Validate the pin entry/ { in_step = 1 }
-  in_step && /^        run: \|/ { in_run = 1; next }
-  in_run && /^      - / { exit }
-  in_run { sub(/^          /, ""); print }
-' "$here/../.github/workflows/maintenance.yml" \
-  >"$tmp/validate-pin.sh"
+# after the update command has run. The step is extracted
+# from the parsed YAML: its position ahead of every
+# checkout and its env mappings are asserted, and the
+# cases below run against its run value, so moving
+# validation after checkout or miswiring an env value
+# fails here instead of staying green.
+python3 - "$here/../.github/workflows/maintenance.yml" \
+  "$tmp/validate-pin.sh" <<'PYEOF'
+import pathlib
+import sys
+
+import yaml
+
+doc = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text())
+steps = doc["jobs"]["pin-bump"]["steps"]
+step = steps[0]
+assert step.get("name") == "Validate the pin entry", steps
+assert "uses" not in step, step
+for later in steps[1:]:
+    assert later.get("name") != "Validate the pin entry", steps
+assert any(
+    str(later.get("uses", "")).startswith("actions/checkout@")
+    for later in steps[1:]
+), steps
+assert step.get("env") == {
+    "PIN_NAME": "${{ matrix.name }}",
+    "PIN_UPSTREAM": "${{ matrix.upstream }}",
+    "PIN_CURRENT_COMMAND": "${{ matrix.current-command }}",
+    "PIN_UPDATE_COMMAND": "${{ matrix.update-command }}",
+    "PIN_PATHS": "${{ matrix.paths }}",
+    "PIN_BRANCH": "${{ matrix.branch }}",
+    "PIN_AUTO_MERGE": "${{ matrix.auto-merge }}",
+    "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+}, step.get("env")
+pathlib.Path(sys.argv[2]).write_text(step["run"])
+PYEOF
 [ -s "$tmp/validate-pin.sh" ] \
   || fail "maintenance pin validation script not found"
 run_validate() {
