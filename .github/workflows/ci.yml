@@ -745,6 +745,26 @@ jobs:
     secrets:
       automation-token: ${{ github.token }}
 
+  # The maintenance reusable workflow pin-bump job stays
+  # skipped on the '[ ]' empty-pins spelling: the guard
+  # compares normalized JSON, so an exact-string compare
+  # expands the empty matrix and fails this run. The other
+  # jobs stay disabled, so the required automation-token
+  # secret maps github.token as a dummy no write job reads.
+  maintenance-empty-pins:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/maintenance.yml
+    with:
+      enable-freshness: false
+      enable-lockfile-refresh: false
+      enable-toolchain-pin: false
+      enable-pin-bump: true
+      enable-command-bump: false
+      pins: '[ ]'
+    secrets:
+      automation-token: ${{ github.token }}
+
   codeql:
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -360,44 +360,85 @@ assert_job_lines_maintenance() {
 }
 assert_job_lines_maintenance
 # The caller token-name names a real workflow_call input
-# on the reusable workflow, and the commented pins example
-# parses as the JSON array a copying repository uncomments.
+# on the reusable workflow, and the commented pins example,
+# uncommented as a copying repository would, parses as the
+# JSON array and passes the pin validator.
 yaml_check input "$here/../.github/workflows/maintenance.yml" \
   token-name required=false default=LOCKFILE_REFRESH_PAT \
   || fail "maintenance workflow has no token-name input"
-python3 - "$here/maintenance.yml" <<'PYEOF'
+python3 - "$here/maintenance.yml" \
+  "$here/../.github/workflows/maintenance.yml" <<'PYEOF'
 import json
+import os
 import pathlib
+import re
+import subprocess
 import sys
+
+import yaml
+
+template = "templates/maintenance.yml"
+
+
+def fail(message):
+    raise SystemExit(f"{template} pins example: {message}")
+
 
 lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
 start = next(
-    index
-    for index, line in enumerate(lines)
-    if line.strip() == "# pins: >-"
+    (
+        index
+        for index, line in enumerate(lines)
+        if line.strip() == "# pins: >-"
+    ),
+    None,
 )
+if start is None:
+    fail("no commented pins example")
+# Uncomment preserving indentation: the pins line sits at
+# the with: level and its block-scalar continuations sit
+# deeper, closing brackets on their own line included. A
+# continuation dedented to the pins level ends the example
+# here and truncates the scalar, exactly as it would for a
+# copying repository, instead of being rejoined by hand.
 example = []
-for line in lines[start + 1 :]:
-    stripped = line.strip()
-    if not stripped.startswith("#"):
+pins_indent = None
+for line in lines[start:]:
+    match = re.match(r"^(\s*)# ?(.*)$", line)
+    if not match:
         break
-    content = stripped[1:].strip()
-    if not content.startswith(("[", '"')):
+    uncommented = match.group(1) + match.group(2)
+    if example and not uncommented.strip():
+        example.append("")
+        continue
+    indent = len(uncommented) - len(uncommented.lstrip(" "))
+    if pins_indent is None:
+        pins_indent = indent
+    elif indent <= pins_indent:
         break
-    example.append(content)
-pins = json.loads(" ".join(example))
-assert isinstance(pins, list) and len(pins) == 1, pins
+    example.append(uncommented)
+try:
+    doc = yaml.safe_load(
+        "jobs:\n  x:\n    with:\n" + "\n".join(example) + "\n"
+    )
+except yaml.YAMLError as error:
+    fail(f"does not parse as YAML: {error}")
+try:
+    pins_value = doc["jobs"]["x"]["with"]["pins"]
+except (KeyError, TypeError):
+    fail(f"does not parse to a pins input: {doc!r}")
+if not isinstance(pins_value, str):
+    fail(f"pins is not a string: {pins_value!r}")
+try:
+    pins = json.loads(pins_value)
+except json.JSONDecodeError as error:
+    fail(f"pins is not valid JSON: {error}")
+if not isinstance(pins, list) or len(pins) != 1:
+    fail(f"pins is not a one-entry array: {pins!r}")
 entry = pins[0]
-for key in (
-    "name",
-    "upstream",
-    "current-command",
-    "update-command",
-    "paths",
-    "branch",
-):
-    assert entry.get(key), (key, entry)
-assert set(entry) <= {
+if not isinstance(entry, dict):
+    fail(f"pins entry is not an object: {entry!r}")
+allowed = {
     "name",
     "upstream",
     "current-command",
@@ -408,7 +449,68 @@ assert set(entry) <= {
     "title",
     "body",
     "auto-merge",
-}, entry
+}
+if not set(entry) <= allowed:
+    fail(f"entry carries extra keys: {sorted(set(entry) - allowed)}")
+for key in sorted(set(entry) - {"auto-merge"}):
+    if not isinstance(entry[key], str):
+        fail(f"entry {key} is not a string: {entry[key]!r}")
+if "auto-merge" in entry and not isinstance(
+    entry["auto-merge"], (bool, str)
+):
+    fail(f"entry auto-merge is not a boolean: {entry['auto-merge']!r}")
+# Exercise the parsed example against the maintenance
+# workflow pin validator itself, so a copied example meets
+# the same rules: a whitespace-only paths or the
+# lockfile-refresh branch passes a truthiness check here
+# and fails there.
+workflow = yaml.safe_load(pathlib.Path(sys.argv[2]).read_text())
+try:
+    step = workflow["jobs"]["pin-bump"]["steps"][0]
+except (KeyError, IndexError, TypeError):
+    step = {}
+if step.get("name") != "Validate the pin entry" or "run" not in step:
+    fail("maintenance workflow pin validator step not found")
+validator = step["run"]
+
+
+def run_validator(candidate):
+    env = dict(os.environ)
+    values = {
+        "PIN_NAME": candidate.get("name", ""),
+        "PIN_UPSTREAM": candidate.get("upstream", ""),
+        "PIN_CURRENT_COMMAND": candidate.get("current-command", ""),
+        "PIN_UPDATE_COMMAND": candidate.get("update-command", ""),
+        "PIN_PATHS": candidate.get("paths", ""),
+        "PIN_BRANCH": candidate.get("branch", ""),
+        "PIN_AUTO_MERGE": candidate.get("auto-merge", ""),
+        "DEFAULT_BRANCH": "main",
+    }
+    for key, value in values.items():
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        env[key] = str(value)
+    return subprocess.run(
+        ["bash", "-s"],
+        input=validator,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+result = run_validator(entry)
+if result.returncode != 0:
+    fail(
+        "fails pin validation: "
+        + (result.stderr.strip() or result.stdout.strip())
+    )
+for label, mutated in (
+    ("whitespace-only paths", {**entry, "paths": "  \n\t"}),
+    ("branch lockfile-refresh", {**entry, "branch": "lockfile-refresh"}),
+):
+    if run_validator(mutated).returncode == 0:
+        fail(f"pin validator accepted {label}")
 PYEOF
 # The ci maintenance job enables toolchain-pin explicitly
 # and disables the other jobs, so the self-test leg cannot
@@ -427,6 +529,25 @@ for line in \
     '      enable-command-bump: false'; do
   grep -qxF "$line" <<< "$ci_maintenance_block" \
     || fail "ci maintenance job does not wire: $line"
+done
+# The ci empty-pins job enables pin-bump alone with the
+# '[ ]' spelling, so matrix expansion in the reusable
+# workflow catches an empty-pins guard regression; flipping
+# either wiring vacates that fixture to all-skipped green.
+ci_empty_pins_block=$(job_block maintenance-empty-pins \
+  "$here/../.github/workflows/ci.yml")
+[ -n "$ci_empty_pins_block" ] \
+  || fail "ci workflow has no maintenance-empty-pins job"
+for line in \
+    '    uses: ./.github/workflows/maintenance.yml' \
+    '      enable-freshness: false' \
+    '      enable-lockfile-refresh: false' \
+    '      enable-toolchain-pin: false' \
+    '      enable-pin-bump: true' \
+    '      enable-command-bump: false' \
+    "      pins: '[ ]'"; do
+  grep -qxF "$line" <<< "$ci_empty_pins_block" \
+    || fail "ci maintenance-empty-pins job does not wire: $line"
 done
 grep -qxF '  queue: max' "$here/../.github/workflows/cache-audit.yml" \
   || fail "cache-audit workflow does not wire:   queue: max"
