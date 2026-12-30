@@ -376,6 +376,35 @@ push_reuse_branch deleted-lock
 reuse_refuses "deleted Cargo.lock"
 
 
+# An absent Cargo.lock on the checked-out main branch refuses
+# with the missing-lockfile diagnostic and stays absent: the
+# guard runs before cargo update could create it. The deleted
+# lockfile fixture above is on a reused automation branch.
+setup
+git -C "$tmp/repo" rm -q Cargo.lock
+git -C "$tmp/repo" commit -qm missing-lock
+git -C "$tmp/repo" push -q origin main
+run >"$tmp/log" 2>&1 && fail "missing Cargo.lock accepted"
+grep -q 'no Cargo.lock in the working directory' "$tmp/log" \
+  || fail "missing Cargo.lock message: $(cat "$tmp/log")"
+[ ! -e "$tmp/repo/Cargo.lock" ] && [ ! -L "$tmp/repo/Cargo.lock" ] \
+  || fail "missing Cargo.lock was created by the refusal"
+
+# A directory in place of Cargo.lock refuses with the same
+# missing-lockfile diagnostic and is left in place.
+setup
+git -C "$tmp/repo" rm -q Cargo.lock
+mkdir "$tmp/repo/Cargo.lock"
+printf 'keep\n' >"$tmp/repo/Cargo.lock/keep"
+git -C "$tmp/repo" add Cargo.lock/keep
+git -C "$tmp/repo" commit -qm directory-lock
+git -C "$tmp/repo" push -q origin main
+run >"$tmp/log" 2>&1 && fail "directory Cargo.lock accepted"
+grep -q 'no Cargo.lock in the working directory' "$tmp/log" \
+  || fail "directory Cargo.lock message: $(cat "$tmp/log")"
+grep -qx keep "$tmp/repo/Cargo.lock/keep" \
+  || fail "directory Cargo.lock was replaced by the refusal"
+
 # A root Cargo.lock symlink targeting a regular file
 # refuses before cargo update runs through the link.
 setup
@@ -407,6 +436,13 @@ for lock_link_target in no-such-target .; do
     && fail "Cargo.lock symlink to $lock_link_target accepted"
   grep -q 'Cargo.lock is a symlink' "$tmp/log" \
     || fail "Cargo.lock symlink to $lock_link_target message: $(cat "$tmp/log")"
+  [ "$(readlink "$tmp/repo/Cargo.lock")" = "$lock_link_target" ] \
+    || fail "Cargo.lock symlink to $lock_link_target was replaced"
+  if [ "$lock_link_target" = no-such-target ]; then
+    [ ! -e "$tmp/repo/no-such-target" ] \
+      && [ ! -L "$tmp/repo/no-such-target" ] \
+      || fail "dangling Cargo.lock symlink target was created"
+  fi
 done
 
 # An automation branch with unrelated history refuses reuse
