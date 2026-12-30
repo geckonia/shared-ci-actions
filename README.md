@@ -190,13 +190,13 @@ version:
 
 ### `freshness`
 
-Fails on a stale `Cargo.lock`, unused dependencies, outdated
-dependencies, advisories, and cargo-deny policy failures. The
-caller checks out the repository and installs the Rust toolchain
-and cache; the action installs cargo-machete, cargo-audit, and
-cargo-deny as pinned prebuilt binaries and runs the `checks`
-input subset in a fixed
-order. The tools run by their installed binary path, never as
+Fails on a stale `Cargo.lock`, an own-crate `Cargo.toml`
+requirement differing from `Cargo.lock`, unused dependencies,
+outdated dependencies, advisories, and cargo-deny policy
+failures. The caller checks out the repository and installs the
+Rust toolchain and cache; the action installs cargo-machete,
+cargo-audit, and cargo-deny as pinned prebuilt binaries and runs
+the `checks` input subset in a fixed order. The tools run by their installed binary path, never as
 `cargo <tool>`: a repository `.cargo/config.toml` alias named
 `audit`, `machete`, `outdated`, or `deny` shadows the external
 subcommand and would replace the check. The `.exe` installed
@@ -212,6 +212,22 @@ options such as `--allow` are rejected. `deny-args: check
 advisories` with `checks: deny` is an advisories-only run against
 a freshly fetched advisory database. Feature selection stays with
 the consuming `deny.toml`; no `--all-features` is added.
+The `lockfile` check holds each Geckonia own-crate requirement
+(`geectl`, `opensuse-spec-model`, `opensuse-source-validator`,
+`rpmcrab`, `rpmcrab-core`, `bugwarden`, `bugwarden-core`,
+`freshcrab`, `freshcrab-api`, `freshcrab-ui`, `buildcrab`,
+`buildcrab-core`, `buildcrab-backends`, `ruprogress-mcp`, and
+`redmine-client`) in every `Cargo.toml` under the working
+directory, `target` and `.git` excluded, to the single version
+of that crate in `Cargo.lock`: `cargo update` moves the lockfile
+alone, so a plain `X.Y.Z` requirement floor (optional `^` or
+`=` prefix) left behind the locked version fails the check.
+Renamed dependencies judge by their `package` name,
+`workspace.dependencies` requirements judge at their definition,
+and target dependency tables count. A requirement in any other
+shape, a missing or repeated own-crate lock entry, malformed
+TOML, and a missing `Cargo.lock` or manifest fail the check.
+Requirements on other crates are not judged by this comparison.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/freshness@<full-commit-sha> # v3.0.0
@@ -448,8 +464,10 @@ reuses the pushed branch and open PR.
 
 ### `lockfile-refresh`
 
-Refreshes `Cargo.lock` with `cargo update` and opens or updates
-the refresh PR. The token must be a fine-grained PAT with
+Refreshes `Cargo.lock` with `cargo update`, aligns each
+own-crate `Cargo.toml` requirement (the set named under
+`freshness`) to the locked version, and opens or updates the
+refresh PR. The token must be a fine-grained PAT with
 `contents:write` and `pull-requests:write`; installation tokens
 and the workflow `GITHUB_TOKEN` are rejected, since their events
 start no workflows and the PR would never run CI. Token liveness
@@ -457,9 +475,12 @@ is probed before any mutation: push permission from the repos
 API, pull-requests write from a create probe whose head cannot
 be a branch, so the probe never creates a PR. The refresh branch
 is automation-owned: an existing branch whose diff against the
-base touches anything but `Cargo.lock` refuses reuse. A run with
-nothing to update deletes the reused branch, which auto-closes
-its PR. The PR body lists the updated crates from the
+base touches anything but `Cargo.lock` and `Cargo.toml` paths
+refuses reuse, as does a refresh changing any other file. A run
+with a fresh lockfile and aligned own-crate requirements
+deletes the reused branch, which auto-closes its PR; an
+own-crate alignment alone still opens the PR. The PR body
+states the alignment and lists the updated crates from the
 `lockfile-crates` parser. The calling workflow keeps the
 schedule, concurrency, permissions (`contents: read`; writes use
 the PAT), the full-history checkout of the default branch with
