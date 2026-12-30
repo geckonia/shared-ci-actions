@@ -159,21 +159,78 @@ expect_no_commit_or_push() { # label before
   fi
 }
 
-# The snapshot itself sees mode-only changes and local tags,
-# so a refusal making either cannot pass as unchanged.
+# The snapshot itself sees every change it records, one
+# channel at a time, so a refusal making any of them cannot
+# pass as unchanged and removing a channel from the helper
+# fails here instead of weakening every refusal case below.
+expect_snapshot_change() { # label before
+  [ "$(snapshot_tree)" != "$2" ] \
+    || fail "snapshot misses $1"
+}
+expect_remote_head_change() { # label before
+  [ "$(snapshot_remote_head)" != "$2" ] \
+    || fail "remote/head snapshot misses $1"
+}
 setup
 chmod 640 "$tmp/repo/Cargo.toml"; before=$(snapshot_tree)
 chmod 600 "$tmp/repo/Cargo.toml"
-[ "$(snapshot_tree)" != "$before" ] \
-  || fail "snapshot misses a file mode change"
+expect_snapshot_change "a file mode change" "$before"
+chmod 644 "$tmp/repo/Cargo.toml"
 chmod 750 "$tmp/repo"; before=$(snapshot_tree)
 chmod 700 "$tmp/repo"
-[ "$(snapshot_tree)" != "$before" ] \
-  || fail "snapshot misses a directory mode change"
-chmod 755 "$tmp/repo"; before=$(snapshot_tree)
-git -C "$tmp/repo" tag v0
-[ "$(snapshot_tree)" != "$before" ] \
-  || fail "snapshot misses a local tag"
+expect_snapshot_change "a directory mode change" "$before"
+chmod 755 "$tmp/repo"
+printf 'aaaa\n' >"$tmp/repo/untracked.txt"; before=$(snapshot_tree)
+printf 'bbbb\n' >"$tmp/repo/untracked.txt"
+expect_snapshot_change "a same-length content change" "$before"
+rm "$tmp/repo/untracked.txt"
+before=$(snapshot_tree); mkdir "$tmp/repo/empty-dir"
+expect_snapshot_change "an empty directory" "$before"
+rmdir "$tmp/repo/empty-dir"
+ln -s Cargo.toml "$tmp/repo/link"; before=$(snapshot_tree)
+rm "$tmp/repo/link"; ln -s Cargo.lock "$tmp/repo/link"
+expect_snapshot_change "a symlink target change" "$before"
+rm "$tmp/repo/link"
+mkdir -p "$tmp/repo/.git/info"
+echo fifo >>"$tmp/repo/.git/info/exclude"; before=$(snapshot_tree)
+mkfifo "$tmp/repo/fifo"
+expect_snapshot_change "a fifo" "$before"
+rm "$tmp/repo/fifo"
+printf 'description = "edited"\n' >>"$tmp/repo/Cargo.toml"
+before=$(snapshot_tree); git -C "$tmp/repo" add Cargo.toml
+expect_snapshot_change "an index-only change" "$before"
+git -C "$tmp/repo" reset -q --hard HEAD
+before=$(snapshot_tree); git -C "$tmp/repo" branch snapshot-branch
+expect_snapshot_change "a local branch" "$before"
+before=$(snapshot_tree); git -C "$tmp/repo" checkout -q snapshot-branch
+expect_snapshot_change "a HEAD branch change" "$before"
+git -C "$tmp/repo" checkout -q main
+before=$(snapshot_tree); git -C "$tmp/repo" tag v0
+expect_snapshot_change "a local tag" "$before"
+before=$(snapshot_tree)
+git -C "$tmp/remote.git" update-ref refs/heads/remote-only \
+  "$(git -C "$tmp/repo" rev-parse HEAD)"
+expect_snapshot_change "a remote-only ref" "$before"
+git -C "$tmp/repo" checkout -qb snapshot-empty
+git -C "$tmp/repo" commit -q --allow-empty -m empty
+git -C "$tmp/repo" checkout -q --detach main; before=$(snapshot_tree)
+git -C "$tmp/repo" checkout -q --detach snapshot-empty
+expect_snapshot_change "a detached HEAD move" "$before"
+git -C "$tmp/repo" checkout -q main
+before=$(snapshot_tree)
+git -C "$tmp/repo" branch -f snapshot-branch snapshot-empty
+expect_snapshot_change "a local branch move" "$before"
+before=$(snapshot_tree)
+git -C "$tmp/repo" tag -f v0 snapshot-empty >/dev/null
+expect_snapshot_change "a local tag move" "$before"
+before=$(snapshot_remote_head)
+git -C "$tmp/remote.git" update-ref refs/heads/remote-head-only \
+  "$(git -C "$tmp/repo" rev-parse HEAD)"
+expect_remote_head_change "a remote-only ref" "$before"
+before=$(snapshot_remote_head)
+git -C "$tmp/repo" checkout -q --detach snapshot-empty
+expect_remote_head_change "a HEAD move" "$before"
+git -C "$tmp/repo" checkout -q main
 
 setup; run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "happy path"; }
 grep -q '^changed=true$' "$tmp/out" || fail "changed output"
