@@ -388,6 +388,63 @@ class CheckTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2, result.stderr)
 
+    def test_concurrency_queue_every_spelling(self):
+        good = (
+            "concurrency:\n"
+            "  group: weekly\n"
+            "  cancel-in-progress: false\n"
+            "  queue: max\n"
+            "jobs:\n"
+            "  refresh:\n"
+            "    concurrency: {group: branch-x, "
+            "'cancel-in-progress' : false, queue: max}\n"
+            "    steps: []\n"
+        )
+        self.assert_accepted(
+            good, "concurrency", "{file}", "weekly"
+        )
+        self.assert_accepted(
+            good, "concurrency", "{file}", "refresh",
+            "branch-x",
+        )
+        anchored = (
+            "x-queue: &queue\n"
+            "  cancel-in-progress: false\n"
+            "  queue: max\n"
+            "concurrency:\n"
+            "  <<: *queue\n"
+            "  group: weekly\n"
+            "jobs: {}\n"
+        )
+        self.assert_accepted(
+            anchored, "concurrency", "{file}", "weekly"
+        )
+        for bad in (
+            # queue dropped: a newer run replaces a pending one.
+            good.replace("  queue: max\n", ""),
+            good.replace(
+                "cancel-in-progress: false",
+                "cancel-in-progress: true",
+            ),
+            good.replace("group: weekly", "group: other"),
+            good.replace(
+                "  queue: max\n",
+                "  queue: max\n  extra: true\n",
+            ),
+            "concurrency: weekly\njobs: {}\n",
+            "jobs: {}\n",
+        ):
+            self.assert_rejected(
+                bad, "concurrency", "{file}", "weekly"
+            )
+        self.assert_rejected(
+            good, "concurrency", "{file}", "missing", "weekly"
+        )
+        self.assert_rejected(
+            good.replace(", queue: max}", "}"),
+            "concurrency", "{file}", "refresh", "branch-x",
+        )
+
     def test_with_key_and_counts(self):
         text = (
             "jobs:\n  scan:\n    steps:\n"

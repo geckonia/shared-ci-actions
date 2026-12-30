@@ -228,11 +228,13 @@ Renamed dependencies judge by their `package` name,
 in the root manifest, and target dependency tables count. A
 requirement in any other shape, a missing or repeated lock
 entry for a judged own-crate requirement, malformed TOML, a
-missing `Cargo.lock` or manifest, and a symlinked `Cargo.toml`
-or directory fail the check. Requirements on other crates and
-`[patch]` entries are not judged by this comparison. The
-`lockfile` check needs Python 3.11 or newer on `PATH` for
-`tomllib`, probed before cargo runs.
+missing `Cargo.lock` or manifest, and a symlinked scan-path
+component, `Cargo.toml`, directory, or `Cargo.lock` fail the
+check. Requirements on other crates and `[patch]` entries are
+not judged by this comparison. The `lockfile` check needs
+Python 3.11 or newer as `python3` or `python` on `PATH` for
+`tomllib`, probed before cargo runs; a versioned name alone,
+such as `python3.11`, does not satisfy it.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/freshness@<full-commit-sha> # v3.0.0
@@ -476,9 +478,12 @@ refresh PR. A diverged requirement in a shape the alignment
 cannot rewrite in place, a symlinked manifest or directory,
 and a hardlinked manifest refuse the refresh with no manifest
 written; `[patch]` entries are not judged or aligned. The
-refresh needs Python 3.11 or newer on `PATH` for `tomllib`,
-probed before any mutation. The token must be a fine-grained
-PAT with `contents:write` and `pull-requests:write`;
+refresh needs Python 3.11 or newer as `python3` or `python`
+on `PATH` for `tomllib`, probed before any mutation; a
+versioned name alone, such as `python3.11`, does not satisfy
+it.
+The token must be a fine-grained PAT with `contents:write`
+and `pull-requests:write`;
 installation tokens and the workflow `GITHUB_TOKEN` are
 rejected, since their events start
 no workflows and the PR would never run CI. Token liveness
@@ -1779,11 +1784,14 @@ and a job without one hangs to the 360-minute platform limit:
 The scripts run under bash and use the Python 3 standard
 library, with one exception: `toolchain-pin` parses workflow
 YAML with PyYAML, which `python3` on the runner must import, and
-fails when it cannot. `read-rust-version`, `post-release-bump`,
-`check-version`, `toolchain-drift`, the `freshness` `lockfile`
-check, and `lockfile-refresh` need Python 3.11 or newer for
-`tomllib`. No GNU-only grep or date flags and no bash
-4 associative arrays, so the scripts run on macOS runners with
+fails when it cannot. `post-release-bump`, `check-version`,
+and `toolchain-drift` need Python 3.11 or newer as `python3`
+for `tomllib`; `read-rust-version`, the `freshness` `lockfile`
+check, and `lockfile-refresh` probe `python3` then `python`
+for Python 3.11 or newer. A versioned name alone, such as
+`python3.11`, satisfies neither shape. No GNU-only grep or
+date flags and no bash 4 associative arrays, so the scripts
+run on macOS runners with
 bash 3.2; a recursive `**` component glob in `toolchain-pin`
 `files` or `actionlint` `shellcheck-globs` needs bash 4 globstar
 and fails on bash 3.2 instead of matching a narrower file set. The other

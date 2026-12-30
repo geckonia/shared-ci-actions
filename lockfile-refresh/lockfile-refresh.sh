@@ -62,8 +62,10 @@ for candidate in python3 python; do
     break
   fi
 done
-[ -n "$python_bin" ] || fail "lockfile-refresh needs Python 3.11 or newer on PATH"
-guard_tmp=$(mktemp -d)
+[ -n "$python_bin" ] || fail "lockfile-refresh needs Python 3.11 or newer as python3 or python on PATH"
+# Physical path: toml-lock.py refuses symlinked path
+# components, and a logical temporary path can carry one.
+guard_tmp=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$guard_tmp"' EXIT
 
 is_manifest_path() {

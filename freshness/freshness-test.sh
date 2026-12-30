@@ -9,6 +9,9 @@ set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
+# Physical path: toml-lock.py refuses symlinked scan-path
+# components, and a logical temporary path can carry one.
+tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/cargo-home/bin"
 cat > "$tmp/bin/cargo" <<'STUB'
@@ -768,6 +771,43 @@ expect_fail_named "broken symlink check" \
   "member is a symlink that cannot be resolved" \
   toml_lock check "$case_dir"
 
+# A symlinked scan root, or a symlink component inside the
+# supplied scan path, refuses check and rewrite before any
+# walking, and the target manifest stays unchanged.
+make_case symlinked-scan-root
+mkdir -p "$case_dir/real" "$case_dir/wrap"
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'rpmcrab = "0.4.8"' \
+  > "$case_dir/real/Cargo.toml"
+printf '[[package]]\nname = "rpmcrab"\nversion = "0.4.9"\n' \
+  > "$case_dir/real/Cargo.lock"
+ln -s real "$case_dir/link"
+ln -s ../real "$case_dir/wrap/link"
+for scan_path in "$case_dir/link" "$case_dir/wrap/link"; do
+  expect_fail_named "symlinked scan root check" \
+    "has a symlinked component" toml_lock check "$scan_path"
+  expect_fail_named "symlinked scan root rewrite" \
+    "has a symlinked component" toml_lock rewrite "$scan_path"
+done
+(cd "$case_dir" && toml_lock rewrite link) > /dev/null 2>&1 \
+  && fail "relative symlinked scan root rewrite accepted"
+grep -qx 'rpmcrab = "0.4.8"' "$case_dir/real/Cargo.toml" \
+  || fail "symlinked scan root target rewritten"
+
+# A symlinked Cargo.lock refuses check and rewrite instead
+# of judging through the link.
+make_case symlinked-lockfile
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'geectl = "0.5.10"' > "$case_dir/Cargo.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/real.lock"
+ln -s real.lock "$case_dir/Cargo.lock"
+expect_fail_named "symlinked lockfile check" \
+  "Cargo.lock is a symlinked lockfile" toml_lock check "$case_dir"
+expect_fail_named "symlinked lockfile rewrite" \
+  "Cargo.lock is a symlinked lockfile" \
+  toml_lock rewrite "$case_dir"
+
 # A hardlinked diverged manifest refuses rewrite instead of
 # breaking the link; check still judges it.
 make_case hardlinked-manifest
@@ -827,6 +867,65 @@ printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
   > "$case_dir/Cargo.lock"
 toml_lock check "$case_dir" > /dev/null \
   || fail "renamed workspace inheritance check"
+
+# A member omitting package inherits the root definition's
+# package: an own-crate key aliasing another crate names no
+# own-crate floor, and a plain key aliasing an own crate
+# judges at the root definition.
+make_case workspace-alias-non-own
+mkdir -p "$case_dir/member"
+printf '%s\n' '[workspace]' 'members = ["member"]' '' \
+  '[workspace.dependencies]' \
+  'rpmcrab = { package = "serde", version = "1.0.0" }' \
+  > "$case_dir/Cargo.toml"
+printf '%s\n' '[package]' 'name = "member"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'rpmcrab = { workspace = true }' \
+  > "$case_dir/member/Cargo.toml"
+printf '[[package]]\nname = "serde"\nversion = "1.0.0"\n' \
+  > "$case_dir/Cargo.lock"
+toml_lock check "$case_dir" > /dev/null \
+  || fail "inherited non-own alias check"
+toml_lock rewrite "$case_dir" > /dev/null \
+  || fail "inherited non-own alias rewrite"
+
+make_case workspace-alias-own
+mkdir -p "$case_dir/member"
+printf '%s\n' '[workspace]' 'members = ["member"]' '' \
+  '[workspace.dependencies]' \
+  'model = { package = "geectl", version = "0.5.1" }' \
+  > "$case_dir/Cargo.toml"
+printf '%s\n' '[package]' 'name = "member"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'model = { workspace = true }' \
+  > "$case_dir/member/Cargo.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/Cargo.lock"
+expect_fail_named "inherited own alias divergence" \
+  "Cargo.toml: workspace.dependencies.model requires geectl 0.5.1" \
+  toml_lock check "$case_dir"
+toml_lock rewrite "$case_dir" > /dev/null \
+  || fail "inherited own alias rewrite"
+grep -qx 'model = { package = "geectl", version = "0.5.10" }' \
+  "$case_dir/Cargo.toml" \
+  || fail "inherited own alias root not aligned"
+grep -qx 'model = { workspace = true }' \
+  "$case_dir/member/Cargo.toml" \
+  || fail "inherited own alias member rewritten"
+
+# An explicit member package contradicting the root
+# definition fails closed, own crate or not.
+make_case workspace-alias-mismatch
+mkdir -p "$case_dir/member"
+printf '%s\n' '[workspace]' 'members = ["member"]' '' \
+  '[workspace.dependencies]' 'rpmcrab = "0.4.8"' \
+  > "$case_dir/Cargo.toml"
+printf '%s\n' '[package]' 'name = "member"' 'version = "0.1.0"' \
+  '' '[dependencies]' \
+  'rpmcrab = { package = "serde", workspace = true }' \
+  > "$case_dir/member/Cargo.toml"
+printf '[[package]]\nname = "rpmcrab"\nversion = "0.4.8"\n' \
+  > "$case_dir/Cargo.lock"
+expect_fail_named "inherited alias mismatch" \
+  "which defines rpmcrab" toml_lock check "$case_dir"
 
 # [patch] own-crate entries are outside the judged surface: a
 # patch entry beside an aligned requirement passes check.
@@ -999,7 +1098,7 @@ run_old_python() {
 }
 : > "$CARGO_LOG"
 expect_fail_named "old python lockfile check" \
-  "freshness lockfile check needs Python 3.11 or newer" \
+  "needs Python 3.11 or newer as python3 or python on PATH" \
   run_old_python
 [ ! -s "$CARGO_LOG" ] || fail "old python still ran cargo"
 
