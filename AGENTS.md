@@ -143,9 +143,14 @@ shared repository has no Cargo project for them to check.
   `freshness` lockfile check holding an own-crate requirement in
   any shape but plain `X.Y.Z`, an own-crate requirement
   differing from the single `Cargo.lock` version of that crate,
-  a missing or repeated own-crate lock entry, malformed TOML, a
-  missing `Cargo.lock` or manifest, or a missing `toml-lock.py`
-  sibling, `deny-args` outside the cargo-deny check categories,
+  a missing or repeated lock entry for a judged own-crate
+  requirement, malformed TOML, a missing `Cargo.lock` or
+  manifest, a symlinked manifest or directory, a
+  `workspace = true` entry inside `workspace.dependencies`
+  itself, an inherited own crate with no matching root-manifest
+  `workspace.dependencies` definition, a missing `toml-lock.py`
+  sibling, or no Python 3.11 or newer interpreter, `deny-args`
+  outside the cargo-deny check categories,
   an invalid `codeql` language, build mode, upload value, or
   language/build-mode pair,
   `manual` without a `build-command` that builds or a `build-command` outside `manual`, an invalid
@@ -170,10 +175,15 @@ shared repository has no Cargo project for them to check.
   next version, a dirty checkout, a bump changing nothing, and a change outside the allowed paths
   exit non-zero; a pre-release or an already-moved main is a no-op success. An empty or
   installation-token `lockfile-refresh` token, a token without push or pull-requests write, a dirty
-  checkout, a reused branch carrying changes besides
-  `Cargo.lock` and `Cargo.toml` paths, a refresh changing files
-  besides those paths, and a missing `toml-lock.py` sibling exit
-  non-zero; a fresh lockfile with aligned own-crate
+  checkout, a reused branch carrying anything besides a
+  modified root `Cargo.lock` and own-crate alignment in
+  modified `Cargo.toml` files, a refresh changing anything
+  else, a diverged own-crate requirement in an unrewritable
+  shape, a symlinked or hardlinked manifest, a symlinked
+  directory or root `Cargo.lock`, a missing `toml-lock.py`
+  sibling, and no Python 3.11 or newer interpreter exit
+  non-zero; `[patch]` own-crate entries are not judged or
+  aligned; a fresh lockfile with aligned own-crate
   requirements is a no-op success that deletes the reused
   branch. An unknown, empty, or repeated `rust-checks` check, an
   invalid `rust-checks` toolchain, components, or cache boolean,

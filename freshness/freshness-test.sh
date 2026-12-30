@@ -671,4 +671,250 @@ run_no_sibling() {
 expect_fail_named "missing toml-lock sibling" \
   "toml-lock.py is missing beside freshness.sh" run_no_sibling
 
+# A symlinked manifest refuses check and rewrite, and the link
+# and its target stay untouched. A manifest behind a symlinked
+# directory refuses instead of being skipped.
+make_case symlinked-manifest
+mkdir -p "$case_dir/real"
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'geectl = "0.5.1"' > "$case_dir/real/Cargo.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/Cargo.lock"
+ln -s real/Cargo.toml "$case_dir/Cargo.toml"
+expect_fail_named "symlinked manifest check" \
+  "Cargo.toml is a symlinked manifest" toml_lock check "$case_dir"
+expect_fail_named "symlinked manifest rewrite" \
+  "Cargo.toml is a symlinked manifest" toml_lock rewrite "$case_dir"
+[ -L "$case_dir/Cargo.toml" ] || fail "symlinked manifest link replaced"
+grep -qx 'geectl = "0.5.1"' "$case_dir/real/Cargo.toml" \
+  || fail "symlinked manifest target rewritten"
+
+make_case symlinked-dir
+mkdir -p "$case_dir/real-member"
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'geectl = "0.5.10"' > "$case_dir/Cargo.toml"
+printf '%s\n' '[package]' 'name = "member"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'geectl = "0.5.1"' \
+  > "$case_dir/real-member/Cargo.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/Cargo.lock"
+ln -s real-member "$case_dir/member"
+expect_fail_named "symlinked directory check" \
+  "member is a symlinked directory" toml_lock check "$case_dir"
+expect_fail_named "symlinked directory rewrite" \
+  "member is a symlinked directory" toml_lock rewrite "$case_dir"
+grep -qx 'geectl = "0.5.1"' "$case_dir/real-member/Cargo.toml" \
+  || fail "symlinked directory manifest rewritten"
+
+
+make_case broken-symlink
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'geectl = "0.5.10"' > "$case_dir/Cargo.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/Cargo.lock"
+ln -s no-such-member "$case_dir/member"
+expect_fail_named "broken symlink check" \
+  "member is a symlink that cannot be resolved" \
+  toml_lock check "$case_dir"
+
+# A hardlinked diverged manifest refuses rewrite instead of
+# breaking the link; check still judges it.
+make_case hardlinked-manifest
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'geectl = "0.5.1"' > "$case_dir/Cargo.toml"
+ln "$case_dir/Cargo.toml" "$case_dir/Cargo.toml.hardlink"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/Cargo.lock"
+expect_fail_named "hardlinked manifest rewrite" \
+  "is hardlinked" toml_lock rewrite "$case_dir"
+grep -qx 'geectl = "0.5.1"' "$case_dir/Cargo.toml" \
+  || fail "hardlinked manifest rewritten"
+
+# Workspace inheritance judges only against the root manifest
+# definition, and workspace = true inside workspace.dependencies
+# itself fails closed.
+make_case workspace-self-inherit
+printf '%s\n' '[workspace]' 'members = []' '' \
+  '[workspace.dependencies]' 'geectl = { workspace = true }' \
+  > "$case_dir/Cargo.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/Cargo.lock"
+expect_fail_named "workspace self-inherit" \
+  "inside workspace.dependencies itself" toml_lock check "$case_dir"
+
+make_case workspace-definition-elsewhere
+mkdir -p "$case_dir/member" "$case_dir/other"
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  > "$case_dir/Cargo.toml"
+printf '%s\n' '[package]' 'name = "member"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'geectl = { workspace = true }' \
+  > "$case_dir/member/Cargo.toml"
+printf '%s\n' '[workspace]' 'members = []' '' \
+  '[workspace.dependencies]' 'geectl = "0.5.10"' \
+  > "$case_dir/other/Cargo.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/Cargo.lock"
+expect_fail_named "workspace definition elsewhere" \
+  "defines no geectl entry" toml_lock check "$case_dir"
+
+# A renamed inherited own crate judges at the root definition
+# carrying the same package name.
+make_case workspace-renamed-inherit
+mkdir -p "$case_dir/member"
+printf '%s\n' '[workspace]' 'members = ["member"]' '' \
+  '[workspace.dependencies]' \
+  'model = { package = "geectl", version = "0.5.10" }' \
+  > "$case_dir/Cargo.toml"
+printf '%s\n' '[package]' 'name = "member"' 'version = "0.1.0"' \
+  '' '[dependencies]' \
+  'model = { package = "geectl", workspace = true }' \
+  > "$case_dir/member/Cargo.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/Cargo.lock"
+toml_lock check "$case_dir" > /dev/null \
+  || fail "renamed workspace inheritance check"
+
+# [patch] own-crate entries are outside the judged surface: a
+# patch entry beside an aligned requirement passes check.
+make_case patch-not-judged
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'geectl = "0.5.10"' '' \
+  '[patch.crates-io]' 'geectl = { path = "../geectl" }' \
+  > "$case_dir/Cargo.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/Cargo.lock"
+toml_lock check "$case_dir" > /dev/null || fail "patch entry judged"
+
+# A diverged entry in an unrewritable shape (inline table with
+# a multiline features array) refuses rewrite untouched.
+make_case unrewritable-multiline
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' \
+  'geectl = { version = "0.5.1", features = [' '  "full",' '] }' \
+  > "$case_dir/Cargo.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/Cargo.lock"
+expect_fail_named "unrewritable multiline shape" \
+  "is not in a rewritable shape" toml_lock rewrite "$case_dir"
+grep -qxF 'geectl = { version = "0.5.1", features = [' \
+  "$case_dir/Cargo.toml" || fail "unrewritable shape rewritten"
+
+# The alignment mode accepts exactly the rewrite of the old
+# manifest against the lock, and nothing else: a comment change
+# beside the alignment, a wrong version, and an unchanged
+# manifest all refuse.
+make_case alignment
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'geectl = "0.5.1"' > "$case_dir/old.toml"
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'geectl = "0.5.10"' > "$case_dir/new.toml"
+printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
+  > "$case_dir/Cargo.lock"
+toml_lock alignment "$case_dir/old.toml" "$case_dir/new.toml" \
+  "$case_dir/Cargo.lock" Cargo.toml > /dev/null \
+  || fail "exact alignment refused"
+printf '%s\n' '# maintainer note' >> "$case_dir/new.toml"
+expect_fail_named "alignment plus comment" \
+  "is not an own-crate requirement alignment" \
+  toml_lock alignment "$case_dir/old.toml" "$case_dir/new.toml" \
+  "$case_dir/Cargo.lock" Cargo.toml
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'geectl = "0.5.9"' > "$case_dir/new.toml"
+expect_fail_named "alignment to wrong version" \
+  "is not an own-crate requirement alignment" \
+  toml_lock alignment "$case_dir/old.toml" "$case_dir/new.toml" \
+  "$case_dir/Cargo.lock" Cargo.toml
+cp "$case_dir/old.toml" "$case_dir/new.toml"
+expect_fail_named "unchanged manifest alignment" \
+  "is not an own-crate requirement alignment" \
+  toml_lock alignment "$case_dir/old.toml" "$case_dir/new.toml" \
+  "$case_dir/Cargo.lock" Cargo.toml
+
+# Rewrite is all-or-nothing across manifests: a staging or
+# rename failure on a later manifest leaves every manifest at
+# its original content, reported rather than raised.
+make_case write-atomicity
+mkdir -p "$case_dir/member"
+printf '%s\n' '[dependencies]' 'geectl = "0.5.10"' \
+  > "$case_dir/Cargo.toml"
+printf '%s\n' '[dependencies]' 'rpmcrab = "0.4.8"' \
+  > "$case_dir/member/Cargo.toml"
+python3 - "$script_dir/toml-lock.py" "$case_dir" <<'PYEOF' \
+  || fail "write atomicity"
+import importlib.util
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("toml_lock", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+root = Path(sys.argv[2])
+first = root / "Cargo.toml"
+second = root / "member" / "Cargo.toml"
+originals = {path: path.read_text() for path in (first, second)}
+new_texts = {
+    first: '[dependencies]\ngeectl = "0.5.11"\n',
+    second: '[dependencies]\nrpmcrab = "0.4.9"\n',
+}
+
+real_mkstemp = tempfile.mkstemp
+calls = {"count": 0}
+def failing_mkstemp(*args, **kwargs):
+    calls["count"] += 1
+    if calls["count"] == 2:
+        raise OSError("staging failed")
+    return real_mkstemp(*args, **kwargs)
+
+module.tempfile.mkstemp = failing_mkstemp
+errors = []
+assert module.write_texts(new_texts, errors) is False, errors
+assert errors and "staging failed" in errors[0], errors
+module.tempfile.mkstemp = real_mkstemp
+for path, text in originals.items():
+    assert path.read_text() == text, path
+
+real_replace = os.replace
+calls = {"count": 0}
+def failing_replace(source, destination):
+    calls["count"] += 1
+    if calls["count"] == 2:
+        raise OSError("rename failed")
+    return real_replace(source, destination)
+
+module.os.replace = failing_replace
+errors = []
+assert module.write_texts(new_texts, errors) is False, errors
+assert errors and "rename failed" in errors[0], errors
+module.os.replace = real_replace
+for path, text in originals.items():
+    assert path.read_text() == text, path
+leftovers = [
+    str(path)
+    for path in root.rglob("*")
+    if path.name.startswith(".Cargo.toml.")
+]
+assert not leftovers, leftovers
+PYEOF
+
+# The lockfile check probes for Python 3.11 or newer before
+# cargo runs, naming the requirement when no interpreter fits.
+mkdir -p "$tmp/old-python"
+for old_python in python3 python; do
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 1' \
+    > "$tmp/old-python/$old_python"
+  chmod +x "$tmp/old-python/$old_python"
+done
+run_old_python() {
+  (cd "$tmp/project" && PATH="$tmp/old-python:$PATH" \
+    INPUT_CHECKS=lockfile bash "$script_dir/freshness.sh")
+}
+: > "$CARGO_LOG"
+expect_fail_named "old python lockfile check" \
+  "freshness lockfile check needs Python 3.11 or newer" \
+  run_old_python
+[ ! -s "$CARGO_LOG" ] || fail "old python still ran cargo"
+
+
 echo "freshness tests passed"

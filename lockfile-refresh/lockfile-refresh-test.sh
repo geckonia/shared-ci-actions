@@ -40,11 +40,25 @@ cat >"$tmp/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = update ] || { echo "unexpected cargo call: $*" >&2; exit 1; }
 if [ -n "${FAKE_CARGO_STRAY:-}" ]; then echo stray >stray.txt; fi
+if [ -n "${FAKE_CARGO_TOML_EDIT:-}" ]; then
+  printf 'description = "edited"\n' >>Cargo.toml
+fi
+if [ -n "${FAKE_CARGO_NESTED_LOCK:-}" ]; then
+  mkdir -p member
+  printf '[[package]]\nname = "aaa"\nversion = "9.9.9"\n' >member/Cargo.lock
+fi
+if [ -n "${FAKE_CARGO_ADD_TOML:-}" ]; then
+  mkdir -p member
+  printf '%s\n' '[package]' 'name = "member"' 'version = "0.1.0"' >member/Cargo.toml
+fi
 if [ -n "${FAKE_CARGO_OWN_BUMP:-}" ]; then
   printf '[[package]]\nname = "opensuse-spec-model"\nversion = "0.5.7"\n' >Cargo.lock
 elif [ -z "${FAKE_CARGO_NOOP:-}" ]; then
   printf '[[package]]\nname = "aaa"\nversion = "2.0.0"\n' >Cargo.lock
 fi
+if [ -n "${FAKE_CARGO_CHMOD_TOML:-}" ]; then chmod +x Cargo.toml; fi
+if [ -n "${FAKE_CARGO_DELETE_TOML:-}" ]; then rm Cargo.toml; fi
+if [ -n "${FAKE_CARGO_DELETE_LOCK:-}" ]; then rm Cargo.lock; fi
 EOF
 chmod +x "$tmp/bin/gh" "$tmp/bin/curl" "$tmp/bin/cargo"
 
@@ -75,12 +89,12 @@ setup() {
   git -C "$tmp/repo" push -q origin main
 }
 run() {
-  (cd "$tmp/repo" && PATH="$tmp/bin:$PATH" GH_LOG="$tmp/gh.log" GH_BODY_LOG="$tmp/gh-body.log" CURL_LOG="$tmp/curl.log" \
+  (cd "$tmp/repo" && PATH="${EXTRA_PATH:-}$tmp/bin:$PATH" GH_LOG="$tmp/gh.log" GH_BODY_LOG="$tmp/gh-body.log" CURL_LOG="$tmp/curl.log" \
     GITHUB_OUTPUT="$tmp/out" GITHUB_REPOSITORY=owner/repo \
     REFRESH_TOKEN="${TOKEN-github_pat_test}" TOKEN_NAME=BUMP_PAT \
     BASE_INPUT="${BASE_INPUT-}" DEFAULT_BRANCH=main BRANCH="${BRANCH-lockfile-refresh}" \
     TITLE='chore(deps): refresh Cargo.lock' AUTO_MERGE="${AUTO_MERGE-false}" \
-    WORKING_DIRECTORY=. LOCKFILE_REFRESH_RETRY_SLEEP=0 \
+    WORKING_DIRECTORY="${WORKING_DIRECTORY-.}" LOCKFILE_REFRESH_RETRY_SLEEP=0 \
     bash "${REFRESH_SCRIPT:-$here/lockfile-refresh.sh}")
 }
 
@@ -235,5 +249,170 @@ grep -qx 'version = "1.0.0"' "$tmp/repo/Cargo.lock" \
 # inherited job environment hanging or killing the retry path.
 grep -qF 'LOCKFILE_REFRESH_RETRY_SLEEP: ""' "$here/action.yml" \
   || fail "action does not pin the retry-sleep hook against inherited job env"
+
+# A maintainer commit touching only Cargo.toml on the
+# automation branch refuses reuse and stays on the remote: the
+# branch is not reset or force-pushed over.
+SETUP_OWN=1 setup
+git -C "$tmp/repo" checkout -qb lockfile-refresh
+printf 'description = "maintainer"\n' >>"$tmp/repo/Cargo.toml"
+git -C "$tmp/repo" add Cargo.toml
+git -C "$tmp/repo" commit -qm maintainer
+git -C "$tmp/repo" push -q origin lockfile-refresh
+git -C "$tmp/repo" checkout -q main
+git -C "$tmp/repo" branch -qD lockfile-refresh
+run >"$tmp/log" 2>&1 && fail "maintainer toml branch reused"
+grep -q 'changes besides Cargo.lock and Cargo.toml' "$tmp/log" \
+  || fail "maintainer toml reuse message: $(cat "$tmp/log")"
+grep -q 'description = "maintainer"' \
+  <<<"$(git -C "$tmp/remote.git" show lockfile-refresh:Cargo.toml)" \
+  || fail "maintainer toml commit was reset or pushed over"
+
+# A reused branch aligning a requirement to a version the
+# branch lockfile does not carry refuses reuse.
+SETUP_OWN=1 setup
+git -C "$tmp/repo" checkout -qb lockfile-refresh
+printf '[[package]]\nname = "opensuse-spec-model"\nversion = "0.5.5"\n' \
+  >"$tmp/repo/Cargo.lock"
+printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' '' \
+  '[dependencies]' 'opensuse-spec-model = "0.5.6"' \
+  >"$tmp/repo/Cargo.toml"
+git -C "$tmp/repo" add Cargo.lock Cargo.toml
+git -C "$tmp/repo" commit -qm wrong-alignment
+git -C "$tmp/repo" push -q origin lockfile-refresh
+git -C "$tmp/repo" checkout -q main
+git -C "$tmp/repo" branch -qD lockfile-refresh
+run >"$tmp/log" 2>&1 && fail "wrong-alignment branch reused"
+grep -q 'changes besides Cargo.lock and Cargo.toml' "$tmp/log" \
+  || fail "wrong-alignment reuse message: $(cat "$tmp/log")"
+
+# A reused branch carrying an added, deleted, or typechanged
+# Cargo.toml, a nested Cargo.lock, or a deleted root Cargo.lock
+# refuses reuse: automation only modifies the root lockfile and
+# aligns existing manifests.
+reuse_refuses() {
+  run >"$tmp/log" 2>&1 && fail "$1 branch reused"
+  grep -q 'changes besides Cargo.lock and Cargo.toml' "$tmp/log" \
+    || fail "$1 reuse message: $(cat "$tmp/log")"
+}
+push_reuse_branch() {
+  git -C "$tmp/repo" add -A
+  git -C "$tmp/repo" commit -qm "$1"
+  git -C "$tmp/repo" push -q origin lockfile-refresh
+  git -C "$tmp/repo" checkout -q main
+  git -C "$tmp/repo" branch -qD lockfile-refresh
+}
+
+setup
+git -C "$tmp/repo" checkout -qb lockfile-refresh
+mkdir -p "$tmp/repo/member"
+printf '%s\n' '[package]' 'name = "member"' 'version = "0.1.0"' \
+  >"$tmp/repo/member/Cargo.toml"
+push_reuse_branch added-toml
+reuse_refuses "added Cargo.toml"
+
+setup
+git -C "$tmp/repo" checkout -qb lockfile-refresh
+git -C "$tmp/repo" rm -q Cargo.toml
+push_reuse_branch deleted-toml
+reuse_refuses "deleted Cargo.toml"
+
+setup
+git -C "$tmp/repo" checkout -qb lockfile-refresh
+rm "$tmp/repo/Cargo.toml"
+ln -s Cargo.lock "$tmp/repo/Cargo.toml"
+push_reuse_branch typechanged-toml
+reuse_refuses "typechanged Cargo.toml"
+
+setup
+mkdir -p "$tmp/repo/member"
+printf '[[package]]\nname = "aaa"\nversion = "1.0.0"\n' \
+  >"$tmp/repo/member/Cargo.lock"
+git -C "$tmp/repo" add -A; git -C "$tmp/repo" commit -qm nested-lock
+git -C "$tmp/repo" push -q origin main
+git -C "$tmp/repo" checkout -qb lockfile-refresh
+printf '[[package]]\nname = "aaa"\nversion = "2.0.0"\n' \
+  >"$tmp/repo/member/Cargo.lock"
+push_reuse_branch nested-lock-change
+reuse_refuses "nested Cargo.lock"
+
+setup
+git -C "$tmp/repo" checkout -qb lockfile-refresh
+git -C "$tmp/repo" rm -q Cargo.lock
+push_reuse_branch deleted-lock
+reuse_refuses "deleted Cargo.lock"
+
+
+setup
+git -C "$tmp/repo" checkout -qb lockfile-refresh
+chmod +x "$tmp/repo/Cargo.toml"
+push_reuse_branch mode-changed-toml
+reuse_refuses "mode-changed Cargo.toml"
+
+setup; FAKE_CARGO_CHMOD_TOML=1 run >"$tmp/log" 2>&1 \
+  && fail "mode-changed manifest accepted"
+grep -q 'unexpected changed files' "$tmp/log" \
+  || fail "mode-changed manifest message: $(cat "$tmp/log")"
+
+# A cargo update side effect editing Cargo.toml beyond the
+# own-crate alignment refuses instead of entering the PR, as
+# do a nested Cargo.lock, an added manifest, and deletions.
+SETUP_OWN=1 setup
+FAKE_CARGO_OWN_BUMP=1 FAKE_CARGO_TOML_EDIT=1 run >"$tmp/log" 2>&1 \
+  && fail "cargo toml side effect accepted"
+grep -q 'unexpected changed files' "$tmp/log" \
+  || fail "cargo toml side effect message: $(cat "$tmp/log")"
+git -C "$tmp/remote.git" show-ref --verify -q refs/heads/lockfile-refresh \
+  && fail "cargo toml side effect pushed a branch" || true
+
+setup; FAKE_CARGO_NESTED_LOCK=1 run >"$tmp/log" 2>&1 \
+  && fail "nested lock change accepted"
+grep -q 'unexpected changed files' "$tmp/log" \
+  || fail "nested lock change message: $(cat "$tmp/log")"
+
+setup; FAKE_CARGO_ADD_TOML=1 run >"$tmp/log" 2>&1 \
+  && fail "added manifest accepted"
+grep -q 'unexpected changed files' "$tmp/log" \
+  || fail "added manifest message: $(cat "$tmp/log")"
+
+setup; FAKE_CARGO_DELETE_TOML=1 run >"$tmp/log" 2>&1 \
+  && fail "deleted manifest accepted"
+setup; FAKE_CARGO_DELETE_LOCK=1 run >"$tmp/log" 2>&1 \
+  && fail "deleted lockfile accepted"
+
+# No Python 3.11 or newer interpreter refuses before cargo
+# update moves the lockfile, naming the requirement.
+mkdir -p "$tmp/old-python"
+for old_python in python3 python; do
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 1' \
+    >"$tmp/old-python/$old_python"
+  chmod +x "$tmp/old-python/$old_python"
+done
+setup
+EXTRA_PATH="$tmp/old-python:" run >"$tmp/log" 2>&1 \
+  && fail "old python accepted"
+grep -q 'lockfile-refresh needs Python 3.11 or newer' "$tmp/log" \
+  || fail "old python message: $(cat "$tmp/log")"
+grep -qx 'version = "1.0.0"' "$tmp/repo/Cargo.lock" \
+  || fail "old python still ran cargo update"
+
+
+# A working directory below the checkout root refreshes its
+# own root Cargo.lock and manifests by their root-relative
+# paths.
+SETUP_OWN=1 setup
+mkdir -p "$tmp/repo/sub"
+git -C "$tmp/repo" mv Cargo.toml Cargo.lock sub/
+git -C "$tmp/repo" commit -qm subdir
+git -C "$tmp/repo" push -q origin main
+WORKING_DIRECTORY=sub FAKE_CARGO_OWN_BUMP=1 run >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "subdir working directory"; }
+grep -qx 'opensuse-spec-model = "0.5.7"' \
+  <<<"$(git -C "$tmp/remote.git" show lockfile-refresh:sub/Cargo.toml)" \
+  || fail "subdir requirement not aligned on the branch"
+grep -qx 'version = "0.5.7"' \
+  <<<"$(git -C "$tmp/remote.git" show lockfile-refresh:sub/Cargo.lock)" \
+  || fail "subdir lock bump missing on the branch"
+
 
 echo "lockfile-refresh tests passed"

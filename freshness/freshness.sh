@@ -176,14 +176,27 @@ if [ "$want_outdated" -eq 1 ]; then
 fi
 
 if [ "$want_lockfile" -eq 1 ]; then
-  echo "Lockfile is up to date"
-  cargo metadata --locked --format-version 1 > /dev/null
   script_dir=$(cd "$(dirname "$0")" && pwd)
   if [ ! -f "$script_dir/toml-lock.py" ]; then
     echo "toml-lock.py is missing beside freshness.sh: $script_dir/toml-lock.py" >&2
     exit 2
   fi
-  python3 "$script_dir/toml-lock.py" check .
+  # toml-lock.py parses TOML with the standard-library tomllib,
+  # so the interpreter must be Python 3.11 or newer.
+  python_bin=""
+  for candidate in python3 python; do
+    if "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' > /dev/null 2>&1; then
+      python_bin=$candidate
+      break
+    fi
+  done
+  if [ -z "$python_bin" ]; then
+    echo "freshness lockfile check needs Python 3.11 or newer on PATH" >&2
+    exit 2
+  fi
+  echo "Lockfile is up to date"
+  cargo metadata --locked --format-version 1 > /dev/null
+  "$python_bin" "$script_dir/toml-lock.py" check .
 fi
 if [ "$want_machete" -eq 1 ]; then
   echo "No unused dependencies"
