@@ -53,12 +53,16 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       # Pyflakes integration is off explicitly: what the runner
       # ships must not change the check set. The pinned
-      # actionlint schema has no concurrency queue key; GitHub
-      # accepts queue: max with cancel-in-progress: false.
-      # Ignore that exact diagnostic only; every other
-      # unexpected key still fails.
+      # actionlint schema has no concurrency queue key and no
+      # job.workflow_repository or job.workflow_sha property;
+      # GitHub accepts queue: max with cancel-in-progress:
+      # false and sets both job properties for a reusable
+      # workflow. Ignore those exact diagnostics only: the
+      # property ignore names the job object type, so the
+      # same property on another object still fails, as
+      # does every other unexpected key or property.
       run: |
-        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes= -ignore 'unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'
+        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes= -ignore 'unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"' -ignore 'property "(workflow_repository|workflow_sha)" is not defined in object type \{check_run_id: number; container:'
     - name: shellcheck scripts
       if: inputs.shellcheck-globs != ''
       shell: bash

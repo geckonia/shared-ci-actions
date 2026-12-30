@@ -1,0 +1,120 @@
+# Weekly maintenance template. Copy into .github/workflows/
+# and replace the pin placeholder with the release SHA. One
+# schedule runs freshness, lockfile refresh, toolchain-pin,
+# upstream pin bumps, and a repository bump command as
+# independent jobs in the reusable workflow: one job failing
+# does not skip the others, and the run conclusion is the
+# one failure signal. The schedule trigger lives in the
+# consuming repository, where GitHub requires it, on the
+# default branch. Scheduled and manual runs share one
+# concurrency group with queue: max, so a dispatch queues
+# behind a pending weekly run instead of replacing it;
+# cancel-in-progress: false alone protects only the running
+# run. The group names the workflow alone, so a dispatch off
+# any ref queues behind the scheduled run and never races
+# its automation branches.
+#
+# Prerequisites: the freshness and lockfile-refresh jobs
+# run at the repository root, so the Cargo project and
+# its Cargo.lock sit there, and the lockfile refresh
+# branch is fixed as lockfile-refresh; a refresh branch
+# or PR under another name is not reused. The
+# toolchain-pin job requires a dtolnay/rust-toolchain
+# pin in this repository workflow files; a repository
+# whose workflows carry no such pin sets
+# enable-toolchain-pin: false.
+#
+# Writes authenticate with the automation-token secret: map
+# it to the repository PAT secret (contents and
+# pull-requests write) and set token-name to that secret
+# name, for example PIN_BUMP_PAT for a pin-only caller,
+# so PAT errors name the right secret. The secret is
+# required even when every write job is disabled: a
+# read-only caller maps github.token as a dummy, and
+# pat-check rejects that token if a write job is enabled
+# with it still mapped. GITHUB_TOKEN stays contents:
+# read.
+#
+# The inputs below the token-name line are examples, one per
+# job shape; delete the ones the repository does not use.
+# A job with no input set runs its default shape, and the
+# pin-bump and command-bump jobs skip while pins is empty
+# and bump-command is unset. Each enable-* input turns its
+# job off.
+name: maintenance
+on:
+  schedule:
+    # Weekly, Mondays 05:17 UTC, staggered from the
+    # codeql template schedule.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  maintenance:
+    uses: geckonia/shared-ci-actions/.github/workflows/maintenance.yml@<full-commit-sha> # v3.7.0
+    with:
+      token-name: LOCKFILE_REFRESH_PAT
+      # Every job defaults on; each enable-* input turns
+      # its job off. enable-toolchain-pin: false is the
+      # shape for a repository with no dtolnay pin in its
+      # workflow files.
+      # enable-freshness: false
+      # enable-lockfile-refresh: false
+      # enable-toolchain-pin: false
+      # enable-pin-bump: false
+      # enable-command-bump: false
+      # Toolchain: stable by default. A manifest holding
+      # rust-version derives the toolchain instead, and
+      # lockfile-rust-toolchain overrides the lockfile job
+      # alone.
+      # rust-toolchain: stable
+      # rust-version-manifest: Cargo.toml
+      # lockfile-rust-toolchain: stable
+      # Freshness at the repository root: the default
+      # checks, plus a repository command after them.
+      # freshness-checks: lockfile,audit,deny
+      # freshness-deny-args: check advisories
+      # freshness-cache: false
+      # freshness-extra-command: python3 scripts/check-tool-pins.py
+      # Lockfile refresh at the repository root: the
+      # branch is fixed as lockfile-refresh.
+      # lockfile-title: "build(deps): refresh Cargo.lock"
+      # lockfile-auto-merge: true
+      # Toolchain pin: requires a dtolnay/rust-toolchain
+      # pin in this repository workflow files. Zero max
+      # age is resolve-only, for a tag pin Dependabot
+      # tracks.
+      # toolchain-pin-max-age-days: "0"
+      # toolchain-pin-branch: v1
+      # Upstream pins as a JSON array. name, upstream,
+      # current-command, update-command, paths, and branch
+      # are required per entry; tag-pattern, title, body,
+      # and auto-merge take the pin-bump defaults when
+      # omitted. paths is newline-separated inside the JSON
+      # string, with a non-blank line. upstream is
+      # owner/name; branch is a valid branch name other
+      # than the default branch and lockfile-refresh.
+      # Names and branches are unique per entry and
+      # entries carry no other keys: the caller keeps
+      # both, unchecked.
+      # pins: >-
+      #   [{"name":"obs-build","upstream":"openSUSE/obs-build",
+      #   "tag-pattern":"^[0-9]{8}$",
+      #   "current-command":"sed -n 's/^VERSION=\"\\(.*\\)\"$/\\1/p' pin.sh",
+      #   "update-command":"bash scripts/bump-obs-build.sh",
+      #   "paths":"pin.sh","branch":"pin-bump-obs-build",
+      #   "title":"chore: bump obs-build pin to {latest}"}]
+      # Repository bump command for registry pins: a script
+      # in this repository owning its branch, commit, push,
+      # and PR, run with GH_TOKEN and DEFAULT_BRANCH set.
+      # bump-command: bash scripts/tool-pin-bump.sh
+    secrets:
+      automation-token: ${{ secrets.LOCKFILE_REFRESH_PAT }}

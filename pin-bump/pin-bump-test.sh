@@ -193,4 +193,64 @@ grep -qxF '        ACTIONLINT_VERSION: 9.9.9' \
   "$tmp/fixture/actionlint/action.yml" \
   || fail "mismatched update changed the pin"
 
+# The maintenance reusable workflow validates each pin
+# entry before checkout, so a malformed branch, upstream,
+# or paths value exits there instead of inside pin-bump
+# after the update command has run. The run block is
+# extracted and executed: a validation step that stops
+# rejecting a shape fails here.
+awk '
+  /- name: Validate the pin entry/ { in_step = 1 }
+  in_step && /^        run: \|/ { in_run = 1; next }
+  in_run && /^      - / { exit }
+  in_run { sub(/^          /, ""); print }
+' "$here/../.github/workflows/maintenance.yml" \
+  >"$tmp/validate-pin.sh"
+[ -s "$tmp/validate-pin.sh" ] \
+  || fail "maintenance pin validation script not found"
+run_validate() {
+  PIN_NAME=${PIN_NAME-obs-build} \
+  PIN_UPSTREAM=${PIN_UPSTREAM-openSUSE/obs-build} \
+  PIN_CURRENT_COMMAND=${PIN_CURRENT_COMMAND-true} \
+  PIN_UPDATE_COMMAND=${PIN_UPDATE_COMMAND-true} \
+  PIN_PATHS=${PIN_PATHS-pin.sh} \
+  PIN_BRANCH=${PIN_BRANCH-pin-bump-obs-build} \
+  PIN_AUTO_MERGE=${PIN_AUTO_MERGE-} \
+  DEFAULT_BRANCH=${DEFAULT_BRANCH-main} \
+    bash "$tmp/validate-pin.sh"
+}
+expect_validate() { # rc label
+  local want=$1 label=$2 rc=0
+  run_validate >"$tmp/validate.log" 2>&1 || rc=$?
+  [ "$rc" = "$want" ] || {
+    cat "$tmp/validate.log"
+    fail "pin validation $label: rc $rc, want $want"
+  }
+}
+expect_validate 0 valid
+(PIN_PATHS=$'pin.sh\n\n  \n' PIN_AUTO_MERGE=true \
+  expect_validate 0 paths-blank-lines)
+(PIN_NAME='' expect_validate 1 missing-name)
+(PIN_NAME='  ' expect_validate 1 blank-name)
+(PIN_UPSTREAM='' expect_validate 1 missing-upstream)
+(PIN_UPSTREAM='a b' expect_validate 1 upstream-space)
+(PIN_UPSTREAM=owner expect_validate 1 upstream-no-name)
+(PIN_UPSTREAM=owner/name/extra \
+  expect_validate 1 upstream-extra-segment)
+(PIN_CURRENT_COMMAND=' ' expect_validate 1 blank-current)
+(PIN_UPDATE_COMMAND='' expect_validate 1 missing-update)
+(PIN_PATHS='' expect_validate 1 missing-paths)
+(PIN_PATHS=$'  \n\t' expect_validate 1 blank-paths)
+(PIN_BRANCH='' expect_validate 1 missing-branch)
+(PIN_BRANCH='a b' expect_validate 1 branch-space)
+(PIN_BRANCH='*' expect_validate 1 branch-glob)
+(PIN_BRANCH=-x expect_validate 1 branch-option)
+(PIN_BRANCH=a..b expect_validate 1 branch-dotdot)
+(PIN_BRANCH=main expect_validate 1 branch-default)
+grep -q 'is the default branch' "$tmp/validate.log" \
+  || fail "pin validation branch-default message"
+(PIN_BRANCH=lockfile-refresh \
+  expect_validate 1 branch-lockfile-refresh)
+(PIN_AUTO_MERGE=yes expect_validate 1 auto-merge-shape)
+
 echo "pin-bump tests passed"

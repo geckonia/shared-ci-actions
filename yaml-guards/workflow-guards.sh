@@ -83,10 +83,57 @@ python3 yaml-guards/check.py needs-exact \
   .github/workflows/image-refresh.yml \
   'build=check' 'manifest=build,check'
 python3 yaml-guards/check.py coe .github/workflows/image-refresh.yml
+# The maintenance reusable workflow jobs are independent:
+# no needs between them, and the only conditions are the
+# enable inputs and the optional-input step gates.
+python3 yaml-guards/check.py if-exact \
+  .github/workflows/maintenance.yml \
+  'job:freshness=inputs.enable-freshness' \
+  "step:freshness:toolchain=inputs.rust-version-manifest != ''" \
+  "step:freshness:extra=inputs.freshness-extra-command != ''" \
+  'job:lockfile-refresh=inputs.enable-lockfile-refresh' \
+  "step:lockfile-refresh:toolchain=inputs.rust-version-manifest != '' && inputs.lockfile-rust-toolchain == ''" \
+  'job:toolchain-pin=inputs.enable-toolchain-pin' \
+  "job:pin-bump=inputs.enable-pin-bump && inputs.pins != '[]'" \
+  "job:command-bump=inputs.enable-command-bump && inputs.bump-command != ''"
+python3 yaml-guards/check.py needs-exact \
+  .github/workflows/maintenance.yml
+python3 yaml-guards/check.py coe .github/workflows/maintenance.yml
+# The enable inputs default true and the automation token
+# secret is required: the ci maintenance job sets
+# enable-toolchain-pin true explicitly and disables the
+# other jobs, so a flipped default vacates that self-test
+# to all-skipped green or drops the token requirement the
+# template documents.
+for input in enable-freshness enable-lockfile-refresh \
+    enable-toolchain-pin enable-pin-bump enable-command-bump; do
+  python3 yaml-guards/check.py input \
+    .github/workflows/maintenance.yml "$input" \
+    required=false default=true
+done
+python3 yaml-guards/check.py secret \
+  .github/workflows/maintenance.yml automation-token \
+  required=true
+# Write-job concurrency groups key by automation branch,
+# command-bump by caller workflow, and the shared checkout
+# exclude is anchored at the calling checkout root in
+# every job: an unanchored pattern hides a nested
+# .shared-ci-actions directory from the dirty guards.
+# shellcheck disable=SC2016
+for line in \
+    '      group: maintenance-branch-lockfile-refresh' \
+    '      group: maintenance-branch-${{ matrix.branch }}' \
+    '      group: ${{ github.workflow }}-command-bump'; do
+  test "$(grep -cxF "$line" \
+    .github/workflows/maintenance.yml)" = 1
+done
+test "$(grep -cF "printf '%s\\n' '/.shared-ci-actions/'" \
+  .github/workflows/maintenance.yml)" = 5
 for workflow in .github/workflows/*.yml .github/workflows/*.yaml; do
   [ -e "$workflow" ] || continue
   [ "$workflow" = .github/workflows/ci.yml ] && continue
   [ "$workflow" = .github/workflows/image-refresh.yml ] && continue
+  [ "$workflow" = .github/workflows/maintenance.yml ] && continue
   python3 yaml-guards/check.py coe "$workflow"
   python3 yaml-guards/check.py if-exact "$workflow"
   python3 yaml-guards/check.py needs-exact "$workflow"

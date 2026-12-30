@@ -26,11 +26,15 @@ named. Dependabot does not track the actionlint pin; the
 `pin-bump` workflow in this repository tracks upstream
 releases weekly and proposes the bump, version and digest
 together in both copies and here. The pinned actionlint
-schema has no concurrency `queue` key, so the `actionlint`
-and `lint` actions ignore that exact diagnostic only;
-GitHub accepts `queue: max` with
-`cancel-in-progress: false`, and every other unexpected key
-still fails.
+schema has no concurrency `queue` key and no
+`job.workflow_repository` or `job.workflow_sha` property,
+so the `actionlint` and `lint` actions ignore those exact
+diagnostics only, the property ignore naming the job
+object type so the same property on another object still
+fails; GitHub accepts `queue: max` with
+`cancel-in-progress: false` and sets both job properties
+for a reusable workflow, and every other unexpected key or
+property still fails.
 
 ```yaml
       - uses: actions/checkout@<full-commit-sha> # v7.0.1
@@ -1415,6 +1419,127 @@ Only exact `FROM <ref>` and
 `FROM <ref> AS <stage>` lines are modelled, and the
 ref needs an explicit tag; any other `FROM` shape
 fails the check instead of refreshing partially.
+
+### `maintenance` workflow
+
+Reusable workflow (`.github/workflows/maintenance.yml`)
+running the weekly maintenance jobs in one scheduled run:
+`freshness`, `lockfile-refresh`, `toolchain-pin`, upstream
+`pin-bump` entries, and a repository `command-bump`. The
+jobs are independent, with no `needs` between them, so one
+job failing does not skip or cancel the others and the run
+conclusion is the one failure signal. The calling
+repository schedules it once, weekly, in one concurrency
+group with `queue: max`, serializing whole runs of one
+caller. The `lockfile-refresh` and `pin-bump` jobs also
+hold concurrency groups keyed by automation branch, so
+two callers, or two pin entries naming one branch, queue
+instead of racing that branch; the `command-bump` branch
+is command-owned, so its group is keyed by caller
+workflow alone. Every job checks out the
+calling repository with no persisted credentials, then
+checks out this repository at the pinned workflow commit
+into `.shared-ci-actions` and runs the composite actions
+from there, so the workflow and the actions move at one
+version. The `.shared-ci-actions` path is reserved in the
+calling checkout and excluded from git status, so the
+write actions judge the calling tree alone. The
+`freshness` and `lockfile-refresh` jobs run at the
+calling repository root: the Cargo project and its
+`Cargo.lock` sit there, with no working-directory input,
+and the lockfile refresh branch is fixed as
+`lockfile-refresh`, so a refresh branch or PR under
+another name is not reused. The `toolchain-pin` job
+scans the calling repository `.github/workflows` files
+only, with no files input, and requires a
+`dtolnay/rust-toolchain` pin in one of them; a caller
+whose workflows carry no such pin, for example one built
+from the `rust-ci` template alone, sets
+`enable-toolchain-pin: false`. The dtolnay pin inside
+`setup-rust` is not a second pin in the calling files.
+Writes authenticate with the `automation-token` secret,
+a fine-grained PAT with contents and pull-requests
+write on the calling repository, and `token-name` names
+the caller secret in error messages; set it to the
+secret actually mapped, for example `PIN_BUMP_PAT` for a
+pin-only caller, rather than the `LOCKFILE_REFRESH_PAT`
+default. The secret is required even when every write
+job is disabled: a read-only caller maps `github.token`
+as a dummy, and `pat-check` rejects that token if a
+write job is enabled with it still mapped.
+`GITHUB_TOKEN` stays `contents: read`.
+`templates/maintenance.yml` is the caller template, with
+one commented example per input shape.
+
+```yaml
+name: maintenance
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+  queue: max
+jobs:
+  maintenance:
+    uses: geckonia/shared-ci-actions/.github/workflows/maintenance.yml@<full-commit-sha> # v3.7.0
+    with:
+      token-name: LOCKFILE_REFRESH_PAT
+    secrets:
+      automation-token: ${{ secrets.LOCKFILE_REFRESH_PAT }}
+```
+
+Inputs: `enable-freshness`, `enable-lockfile-refresh`,
+`enable-toolchain-pin`, `enable-pin-bump`, and
+`enable-command-bump` (all default true; the pin-bump job
+also needs a non-empty `pins`, and the command-bump job a
+set `bump-command`), `token-name` (default
+`LOCKFILE_REFRESH_PAT`), `rust-toolchain` (default
+`stable`, for the freshness and lockfile-refresh jobs),
+`rust-version-manifest` (default empty; when set, the
+toolchain is read from the manifest `rust-version` with
+`read-rust-version` instead), `lockfile-rust-toolchain`
+(default empty; overrides the lockfile-refresh toolchain
+alone), `freshness-checks` and `freshness-deny-args` (the
+`freshness` action inputs), `freshness-cache` (default
+true; the shared cargo cache in the freshness job),
+`freshness-extra-command` (default empty; a shell command
+run after the freshness action, for repository pin checks,
+skipped when freshness fails), `lockfile-title` (default
+`chore(deps): refresh Cargo.lock`), `lockfile-auto-merge`
+(default false), `toolchain-pin-max-age-days` (default
+`45`; zero is resolve-only) and `toolchain-pin-branch`
+(default `stable`), `pins` (default `[]`), and
+`bump-command` (default empty). The lockfile refresh
+branch is `lockfile-refresh`. Job timeouts are 60 minutes
+for freshness, 30 for lockfile-refresh and each pin bump,
+15 for command-bump, and 10 for toolchain-pin.
+
+`pins` is a JSON array of upstream pin entries, one
+pin-bump job per entry. Each entry requires `name`,
+`upstream`, `current-command`, `update-command`, `paths`
+(newline-separated), and `branch`; `tag-pattern`, `title`,
+`body`, and `auto-merge` take the `pin-bump` action
+defaults when omitted. `paths` carries a non-blank
+line, `upstream` is `owner/name`, and `branch` is a
+valid branch name other than the default branch and
+`lockfile-refresh`; the entry shape is validated before
+checkout, and an entry missing a required key fails its
+job. Names and branches are unique per entry and
+entries carry no other keys: the caller keeps both,
+unchecked.
+
+`bump-command` covers registry pins the upstream-tag
+shape does not model, for example tool pins rewritten from
+registry latest versions. It runs in a full-history
+default-branch checkout after `pat-check`, with `GH_TOKEN`
+set to the automation token and `DEFAULT_BRANCH` and
+`TOKEN_NAME` set. The command is a script in the calling
+repository and owns its branch reuse guard, commit, push,
+and PR.
 
 ## Inputs
 

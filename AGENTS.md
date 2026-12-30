@@ -13,7 +13,13 @@ Composite GitHub Actions shared by the Geckonia repositories:
 `docker-build/`, and `dependabot-automerge/`. The
 `image-refresh` reusable workflow lives in
 `.github/workflows/image-refresh.yml`; consuming
-repositories schedule it and pass their image name. The `templates/`
+repositories schedule it and pass their image name. The
+`maintenance` reusable workflow lives in
+`.github/workflows/maintenance.yml`; consuming
+repositories schedule it weekly and pass their automation
+PAT secret, and its jobs run the composite actions from a
+checkout of this repository at the pinned workflow commit.
+The `templates/`
 directory holds workflow templates the consuming repository
 copies in, schedule triggers included. Every action is a
 composite action: the calling
@@ -74,7 +80,7 @@ python3 -m unittest discover -s read-rust-version
 python3 narration-check/scripts/check-narration-comments.py --self-test
 python3 narration-check/scripts/check-narration-comments.py --all
 shellcheck */*.sh
-actionlint -color -pyflakes= -ignore 'unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'
+actionlint -color -pyflakes= -ignore 'unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"' -ignore 'property "(workflow_repository|workflow_sha)" is not defined in object type \{check_run_id: number; container:'
 typos
 ```
 
@@ -92,8 +98,11 @@ timeout leg), a `lockfile-crates` fixture run and `mutants`
 fixture runs (no-scope and nonempty diff) in the `test`
 job, a `lint` job running the local `lint` action
 (actionlint with shellcheck, typos, narration, and
-dependency review on pull requests), a `codeql` job running
-that local action, a `rust-fixture` job running the
+dependency review on pull requests), a `maintenance` job
+running the reusable workflow toolchain-pin leg against
+this repository, enabled explicitly with the other jobs
+disabled so the leg cannot vacate to all-skipped green, a
+`codeql` job running that local action, a `rust-fixture` job running the
 `setup-rust`, `rust-checks`, and `freshness` actions on a
 fixture crate, plus a `fixtures` job running fixture
 groups for the local `lint`, `narration-check`,
@@ -203,7 +212,15 @@ shared repository has no Cargo project for them to check.
   unknown, empty, or repeated `lint` check exits 2; the typos and dependency-review
   sibling validators run at the checkout root and only for a selected check, every
   selected check runs after an installer or validator failure, and the result step names
-  each failed step, installer and validators included. An invalid or explicitly empty
+  each failed step, installer and validators included. A `maintenance` pins entry
+  missing or blank in `name`, `upstream`, `current-command`, `update-command`,
+  `paths`, or `branch`, an `upstream` that is not `owner/name`, a `paths` value
+  with no non-blank line, an invalid `branch` or one naming the default branch
+  or `lockfile-refresh`, and an `auto-merge` other than true or false exit
+  non-zero before checkout; its enable inputs default true, its
+  `automation-token` secret is required, and its jobs carry no `needs` between
+  them. An invalid
+  or explicitly empty
   `docker-build` `push`, `load`, `provenance`, `cache-scope`, `cache-mode`,
   `cache-write`, `cache-restore`, `cache-save-if-main`, or `context`,
   an invalid `platforms` list, `push` without `tags`, and a missing

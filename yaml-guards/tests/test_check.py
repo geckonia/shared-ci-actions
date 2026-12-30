@@ -347,6 +347,47 @@ class CheckTest(unittest.TestCase):
             good, "no-other-defaults", "{file}", "infra-results"
         )
 
+    def test_workflow_call_input_and_secret(self):
+        text = (
+            "on:\n  workflow_call:\n"
+            "    inputs:\n"
+            "      enable-scan: {required: false, "
+            "type: boolean, default: true}\n"
+            "    secrets:\n"
+            "      automation-token: {required: true}\n"
+            "jobs: {}\n"
+        )
+        self.assert_accepted(
+            text, "input", "{file}", "enable-scan",
+            "required=false", "default=true",
+        )
+        self.assert_rejected(
+            text, "input", "{file}", "enable-scan",
+            "required=false", "default=false",
+        )
+        self.assert_accepted(
+            text, "secret", "{file}", "automation-token",
+            "required=true",
+        )
+        self.assert_rejected(
+            text, "secret", "{file}", "automation-token",
+            "required=false",
+        )
+        self.assert_rejected(
+            text, "secret", "{file}", "other-token",
+            "required=true",
+        )
+        malformed = (
+            "on:\n  workflow_call:\n"
+            "    inputs: {enable-scan: true}\n"
+            "jobs: {}\n"
+        )
+        result = self.run_check(
+            malformed, "input", "{file}", "enable-scan",
+            "required=false",
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_with_key_and_counts(self):
         text = (
             "jobs:\n  scan:\n    steps:\n"

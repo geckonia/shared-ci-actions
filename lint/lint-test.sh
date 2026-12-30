@@ -229,13 +229,14 @@ assert_lines "$(step_lines '      id: actionlint')" \
   '      working-directory: ${{ inputs.working-directory }}' \
   '        INPUT_SHELLCHECK_GLOBS: ${{ inputs.shellcheck-globs }}' \
   '        ACTION_PATH: ${{ github.action_path }}' \
-  '        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes= -ignore '\''unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'\''' \
+  '        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes= -ignore '\''unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'\'' -ignore '\''property "(workflow_repository|workflow_sha)" is not defined in object type \{check_run_id: number; container:'\''' \
   '          sibling="$action_path/../actionlint/shellcheck.sh"'
 # The actionlint action carries the same invocation: its
-# schema has no concurrency queue key, and the ignore names
-# that exact diagnostic only.
+# schema has no concurrency queue key and no
+# job.workflow_repository or job.workflow_sha property, and
+# the ignores name those exact diagnostics only.
 # shellcheck disable=SC2016
-grep -qxF '        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes= -ignore '\''unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'\''' \
+grep -qxF '        "${RUNNER_TEMP:-/tmp}/actionlint" -color -pyflakes= -ignore '\''unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'\'' -ignore '\''property "(workflow_repository|workflow_sha)" is not defined in object type \{check_run_id: number; container:'\''' \
   "$here/../actionlint/action.yml" \
   || fail "actionlint action does not ignore the queue diagnostic"
 # The typos and dependency-review steps forward every input
