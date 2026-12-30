@@ -459,12 +459,32 @@ grep -qx 'version = "1.0.0"' "$tmp/repo/Cargo.lock" \
   || fail "old python still ran cargo update"
 
 # A too-old python3 falls back to a python meeting the
-# minimum instead of refusing.
+# minimum instead of refusing. The linked interpreter is
+# whichever host python3 or python first meets the minimum:
+# linking host python3 unprobed links a too-old python3
+# even when host python qualifies, and both then fail.
 mkdir -p "$tmp/python-fallback"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 1' \
   >"$tmp/python-fallback/python3"
 chmod +x "$tmp/python-fallback/python3"
-ln -s "$(command -v python3)" "$tmp/python-fallback/python"
+host_python=""
+for candidate in python3 python; do
+  candidate_path=$(type -P "$candidate" || true)
+  [ -n "$candidate_path" ] || continue
+  case $candidate_path in
+    /*) ;;
+    */*) candidate_path=$PWD/$candidate_path ;;
+  esac
+  if "$candidate_path" \
+      -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
+      >/dev/null 2>&1; then
+    host_python=$candidate_path
+    break
+  fi
+done
+[ -n "$host_python" ] \
+  || fail "no host python3 or python meets Python 3.11"
+ln -s "$host_python" "$tmp/python-fallback/python"
 setup
 EXTRA_PATH="$tmp/python-fallback:" run >"$tmp/log" 2>&1 \
   || { cat "$tmp/log"; fail "python fallback"; }
