@@ -475,8 +475,9 @@ Refreshes `Cargo.lock` with `cargo update`, aligns each
 own-crate `Cargo.toml` requirement (the set named under
 `freshness`) to the locked version, and opens or updates the
 refresh PR. A diverged requirement in a shape the alignment
-cannot rewrite in place, a symlinked manifest or directory,
-and a hardlinked manifest refuse the refresh with no manifest
+cannot rewrite in place, a symlinked scan-path component,
+manifest, directory, or Cargo.lock, and a hardlinked
+manifest refuse the refresh with no manifest
 written; `[patch]` entries are not judged or aligned. The
 refresh needs Python 3.11 or newer as `python3` or `python`
 on `PATH` for `tomllib`, probed before any mutation; a
