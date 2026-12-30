@@ -90,12 +90,61 @@ setup() {
 }
 run() {
   (cd "$tmp/repo" && PATH="${EXTRA_PATH:-}$tmp/bin:$PATH" GH_LOG="$tmp/gh.log" GH_BODY_LOG="$tmp/gh-body.log" CURL_LOG="$tmp/curl.log" \
-    GITHUB_OUTPUT="$tmp/out" GITHUB_REPOSITORY=owner/repo \
+    GITHUB_OUTPUT="$tmp/out" GITHUB_REPOSITORY="${TEST_GITHUB_REPOSITORY-owner/repo}" \
     REFRESH_TOKEN="${TOKEN-github_pat_test}" TOKEN_NAME=BUMP_PAT \
-    BASE_INPUT="${BASE_INPUT-}" DEFAULT_BRANCH=main BRANCH="${BRANCH-lockfile-refresh}" \
+    BASE_INPUT="${BASE_INPUT-}" DEFAULT_BRANCH="${TEST_DEFAULT_BRANCH-main}" BRANCH="${BRANCH-lockfile-refresh}" \
     TITLE='chore(deps): refresh Cargo.lock' AUTO_MERGE="${AUTO_MERGE-false}" \
     WORKING_DIRECTORY="${WORKING_DIRECTORY-.}" LOCKFILE_REFRESH_RETRY_SLEEP=0 \
     bash "${REFRESH_SCRIPT:-$here/lockfile-refresh.sh}")
+}
+
+# A refusal before cargo update or branch checkout leaves the
+# working tree, HEAD, local branch refs, and remote refs
+# unchanged. Remote-tracking refs and git config move during
+# fetch and setup, so they stay outside the snapshot. The
+# changed-files guard runs after cargo update has moved the
+# working tree, so its cases assert no commit and no push.
+snapshot_tree() {
+  git -C "$tmp/repo" symbolic-ref -q HEAD || echo detached
+  git -C "$tmp/repo" rev-parse HEAD
+  git -C "$tmp/repo" for-each-ref \
+    --format='%(refname) %(objectname)' refs/heads
+  git -C "$tmp/repo" status --porcelain=v1 --no-renames
+  git -C "$tmp/remote.git" show-ref || true
+  (cd "$tmp/repo" && find . -path ./.git -prune -o -print | sort |
+    while IFS= read -r path; do
+      if [ -L "$path" ]; then
+        printf 'link %s -> %s\n' "$path" "$(readlink "$path")"
+      elif [ -f "$path" ]; then
+        if [ -x "$path" ]; then mode=x; else mode=-; fi
+        printf 'file %s %s ' "$path" "$mode"
+        cksum <"$path"
+      elif [ -d "$path" ]; then
+        printf 'dir %s\n' "$path"
+      else
+        printf 'other %s\n' "$path"
+      fi
+    done)
+}
+expect_unchanged() { # label before
+  local after
+  after=$(snapshot_tree)
+  if [ "$after" != "$2" ]; then
+    printf 'before:\n%s\nafter:\n%s\n' "$2" "$after" >&2
+    fail "$1 refusal changed the checkout or remote"
+  fi
+}
+snapshot_remote_head() {
+  git -C "$tmp/remote.git" show-ref || true
+  git -C "$tmp/repo" rev-parse HEAD
+}
+expect_no_commit_or_push() { # label before
+  local after
+  after=$(snapshot_remote_head)
+  if [ "$after" != "$2" ]; then
+    printf 'before:\n%s\nafter:\n%s\n' "$2" "$after" >&2
+    fail "$1 refusal committed or pushed"
+  fi
 }
 
 setup; run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "happy path"; }
@@ -108,14 +157,19 @@ setup; FAKE_CARGO_NOOP=1 run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "noop"; 
 grep -q '^changed=false$' "$tmp/out" || fail "noop output"
 grep -q 'pr create' "$tmp/gh.log" && fail "noop opened PR" || true
 
-setup; TOKEN='' run >"$tmp/log" 2>&1 && fail "empty token accepted"
+setup; before=$(snapshot_tree); TOKEN='' run >"$tmp/log" 2>&1 && fail "empty token accepted"
+expect_unchanged "empty token" "$before"
 grep -q 'secrets.BUMP_PAT is not set' "$tmp/log" || fail "empty token names secret"
-setup; TOKEN='ghs_x' run >"$tmp/log" 2>&1 && fail "ghs token accepted"
-setup; FAKE_PUSH=false run >"$tmp/log" 2>&1 && fail "no-push token accepted"
+setup; before=$(snapshot_tree); TOKEN='ghs_x' run >"$tmp/log" 2>&1 && fail "ghs token accepted"
+expect_unchanged "non-PAT token" "$before"
+setup; before=$(snapshot_tree); FAKE_PUSH=false run >"$tmp/log" 2>&1 && fail "no-push token accepted"
+expect_unchanged "no-push token" "$before"
 grep -q 'push permission' "$tmp/log" || fail "no-push message"
-setup; FAKE_PR_CODE=403 run >"$tmp/log" 2>&1 && fail "no-pr-write token accepted"
+setup; before=$(snapshot_tree); FAKE_PR_CODE=403 run >"$tmp/log" 2>&1 && fail "no-pr-write token accepted"
+expect_unchanged "no-pull-requests-write token" "$before"
 grep -q 'lacks pull-requests:write' "$tmp/log" || fail "no-pr-write message"
-setup; FAKE_CARGO_STRAY=1 run >"$tmp/log" 2>&1 && fail "stray change accepted"
+setup; before=$(snapshot_remote_head); FAKE_CARGO_STRAY=1 run >"$tmp/log" 2>&1 && fail "stray change accepted"
+expect_no_commit_or_push "stray change" "$before"
 grep -q 'unexpected changed files' "$tmp/log" || fail "stray message"
 
 # Reused branch with a maintainer commit refuses.
@@ -124,7 +178,9 @@ git -C "$tmp/repo" checkout -qb lockfile-refresh
 echo x >"$tmp/repo/other.txt"; git -C "$tmp/repo" add other.txt
 git -C "$tmp/repo" commit -qm other; git -C "$tmp/repo" push -q origin lockfile-refresh
 git -C "$tmp/repo" checkout -q main; git -C "$tmp/repo" branch -qD lockfile-refresh
+before=$(snapshot_tree)
 run >"$tmp/log" 2>&1 && fail "maintainer branch reused"
+expect_unchanged "maintainer branch" "$before"
 grep -q 'changes besides Cargo.lock and Cargo.toml' "$tmp/log" || fail "reuse refusal message"
 
 # Reused lockfile-only branch + existing PR: body refreshed, no create.
@@ -141,10 +197,44 @@ grep -q '^pr=9$' "$tmp/out" || fail "reuse pr output"
 
 grep -q 'github_pat' "$tmp/curl.log" && fail "token in curl argv" || true
 
-setup; BRANCH=main run >"$tmp/log" 2>&1 && fail "branch==base accepted"
+setup; before=$(snapshot_tree); BRANCH=main run >"$tmp/log" 2>&1 && fail "branch==base accepted"
+expect_unchanged "branch equals base" "$before"
 grep -q 'push straight to the base' "$tmp/log" || fail "branch==base message"
 grep -q '1.0.0' <<<"$(git -C "$tmp/remote.git" show main:Cargo.lock)" || fail "main was pushed to"
-setup; BASE_INPUT='main","head":"evil' run >"$tmp/log" 2>&1 && fail "injected base accepted"
+setup; before=$(snapshot_tree); BASE_INPUT='main","head":"evil' run >"$tmp/log" 2>&1 && fail "injected base accepted"
+expect_unchanged "injected base" "$before"
+
+setup; before=$(snapshot_tree); AUTO_MERGE=maybe run >"$tmp/log" 2>&1 && fail "invalid auto-merge accepted"
+expect_unchanged "invalid auto-merge" "$before"
+grep -q 'auto-merge must be true or false' "$tmp/log" || fail "invalid auto-merge message"
+setup; before=$(snapshot_tree); BRANCH='bad..branch' run >"$tmp/log" 2>&1 && fail "invalid branch accepted"
+expect_unchanged "invalid branch" "$before"
+grep -qF "branch 'bad..branch' is not a valid branch name" "$tmp/log" || fail "invalid branch message"
+setup; before=$(snapshot_tree); BASE_INPUT='bad..base' run >"$tmp/log" 2>&1 && fail "invalid base accepted"
+expect_unchanged "invalid base" "$before"
+grep -qF "base 'bad..base' is not a valid branch name" "$tmp/log" || fail "invalid base message"
+setup; before=$(snapshot_tree); BRANCH=main BASE_INPUT=other run >"$tmp/log" 2>&1 && fail "branch is default accepted"
+expect_unchanged "branch is default" "$before"
+grep -q 'is the default branch' "$tmp/log" || fail "branch is default message"
+setup; before=$(snapshot_tree); TEST_DEFAULT_BRANCH='' BASE_INPUT='' run >"$tmp/log" 2>&1 && fail "empty base accepted"
+expect_unchanged "empty base" "$before"
+grep -q 'base is empty' "$tmp/log" || fail "empty base message"
+setup; before=$(snapshot_tree); TEST_GITHUB_REPOSITORY='' run >"$tmp/log" 2>&1 && fail "empty repository accepted"
+expect_unchanged "empty repository" "$before"
+grep -q 'GITHUB_REPOSITORY is empty' "$tmp/log" || fail "empty repository message"
+setup; before=$(snapshot_tree); WORKING_DIRECTORY="$tmp" run >"$tmp/log" 2>&1 && fail "non-git working directory accepted"
+expect_unchanged "non-git working directory" "$before"
+grep -q 'working-directory is not a git checkout' "$tmp/log" || fail "non-git working directory message"
+[ ! -e "$tmp/Cargo.lock" ] || fail "non-git working directory still ran cargo update"
+
+# An unreachable origin refuses before branch checkout.
+setup
+git -C "$tmp/repo" remote set-url origin "$tmp/no-such-remote.git"
+before=$(snapshot_tree)
+run >"$tmp/log" 2>&1 && fail "unreachable origin accepted"
+expect_unchanged "unreachable origin" "$before"
+grep -q 'git ls-remote failed' "$tmp/log" \
+  || fail "unreachable origin message: $(cat "$tmp/log")"
 
 # A stale local refresh branch must not hide a maintainer commit
 # on the remote branch from the reuse guard.
@@ -157,7 +247,9 @@ echo x >"$tmp/repo/other.txt"; git -C "$tmp/repo" add other.txt
 git -C "$tmp/repo" commit -qm other; git -C "$tmp/repo" push -q origin lockfile-refresh
 git -C "$tmp/repo" reset -q --hard HEAD~1
 git -C "$tmp/repo" checkout -q main
+before=$(snapshot_tree)
 run >"$tmp/log" 2>&1 && fail "stale local branch hid maintainer commit"
+expect_unchanged "stale local branch" "$before"
 grep -q 'changes besides Cargo.lock and Cargo.toml' "$tmp/log" || fail "stale-local refusal message"
 
 
@@ -211,8 +303,10 @@ grep -qx 'opensuse-spec-model = "0.5.7"' <<<"$(git -C "$tmp/remote.git" show loc
   || fail "reused branch requirement not realigned"
 
 SETUP_OWN=1 setup
+before=$(snapshot_remote_head)
 FAKE_CARGO_OWN_BUMP=1 FAKE_CARGO_STRAY=1 run >"$tmp/log" 2>&1 \
   && fail "stray change beside alignment accepted"
+expect_no_commit_or_push "stray beside alignment" "$before"
 grep -q 'unexpected changed files' "$tmp/log" \
   || fail "stray beside alignment message"
 
@@ -271,8 +365,10 @@ mkdir -p "$tmp/actions"
 cp -R "$here" "$tmp/actions/lockfile-refresh"
 cp -R "$here/../pat-check" "$tmp/actions/pat-check"
 cp -R "$here/../lockfile-crates" "$tmp/actions/lockfile-crates"
+before=$(snapshot_tree)
 REFRESH_SCRIPT="$tmp/actions/lockfile-refresh/lockfile-refresh.sh" \
   run >"$tmp/log" 2>&1 && fail "missing toml-lock sibling accepted"
+expect_unchanged "missing toml-lock sibling" "$before"
 grep -q 'toml-lock.py is missing beside lockfile-refresh' "$tmp/log" \
   || fail "missing toml-lock sibling message"
 grep -qx 'version = "1.0.0"' "$tmp/repo/Cargo.lock" \
@@ -294,7 +390,9 @@ git -C "$tmp/repo" commit -qm maintainer
 git -C "$tmp/repo" push -q origin lockfile-refresh
 git -C "$tmp/repo" checkout -q main
 git -C "$tmp/repo" branch -qD lockfile-refresh
+before=$(snapshot_tree)
 run >"$tmp/log" 2>&1 && fail "maintainer toml branch reused"
+expect_unchanged "maintainer toml branch" "$before"
 grep -q 'changes besides Cargo.lock and Cargo.toml' "$tmp/log" \
   || fail "maintainer toml reuse message: $(cat "$tmp/log")"
 grep -q 'description = "maintainer"' \
@@ -315,7 +413,9 @@ git -C "$tmp/repo" commit -qm wrong-alignment
 git -C "$tmp/repo" push -q origin lockfile-refresh
 git -C "$tmp/repo" checkout -q main
 git -C "$tmp/repo" branch -qD lockfile-refresh
+before=$(snapshot_tree)
 run >"$tmp/log" 2>&1 && fail "wrong-alignment branch reused"
+expect_unchanged "wrong-alignment branch" "$before"
 grep -q 'changes besides Cargo.lock and Cargo.toml' "$tmp/log" \
   || fail "wrong-alignment reuse message: $(cat "$tmp/log")"
 
@@ -324,9 +424,12 @@ grep -q 'changes besides Cargo.lock and Cargo.toml' "$tmp/log" \
 # refuses reuse: automation only modifies the root lockfile and
 # aligns existing manifests.
 reuse_refuses() {
+  local before
+  before=$(snapshot_tree)
   run >"$tmp/log" 2>&1 && fail "$1 branch reused"
   grep -q 'changes besides Cargo.lock and Cargo.toml' "$tmp/log" \
     || fail "$1 reuse message: $(cat "$tmp/log")"
+  expect_unchanged "$1" "$before"
 }
 push_reuse_branch() {
   git -C "$tmp/repo" add -A
@@ -376,34 +479,46 @@ push_reuse_branch deleted-lock
 reuse_refuses "deleted Cargo.lock"
 
 
+# A dirty checkout refuses before cargo update, leaving the
+# dirty content and the lockfile as they were.
+setup
+printf 'description = "dirty"\n' >>"$tmp/repo/Cargo.toml"
+before=$(snapshot_tree)
+run >"$tmp/log" 2>&1 && fail "dirty checkout accepted"
+expect_unchanged "dirty checkout" "$before"
+grep -q 'checkout is dirty before the refresh' "$tmp/log" \
+  || fail "dirty checkout message: $(cat "$tmp/log")"
+
 # An absent Cargo.lock on the checked-out main branch refuses
-# with the missing-lockfile diagnostic and stays absent: the
-# guard runs before cargo update could create it. The deleted
-# lockfile fixture above is on a reused automation branch.
+# before cargo update can create it.
 setup
 git -C "$tmp/repo" rm -q Cargo.lock
 git -C "$tmp/repo" commit -qm missing-lock
 git -C "$tmp/repo" push -q origin main
+before=$(snapshot_tree)
 run >"$tmp/log" 2>&1 && fail "missing Cargo.lock accepted"
+expect_unchanged "missing Cargo.lock" "$before"
 grep -q 'no Cargo.lock in the working directory' "$tmp/log" \
   || fail "missing Cargo.lock message: $(cat "$tmp/log")"
 [ ! -e "$tmp/repo/Cargo.lock" ] && [ ! -L "$tmp/repo/Cargo.lock" ] \
-  || fail "missing Cargo.lock was created by the refusal"
+  || fail "missing Cargo.lock refusal created the lockfile"
 
-# A directory in place of Cargo.lock refuses with the same
-# missing-lockfile diagnostic and is left in place.
+# A Cargo.lock directory is not a regular file and refuses
+# the same way, leaving the directory in place.
 setup
 git -C "$tmp/repo" rm -q Cargo.lock
-mkdir "$tmp/repo/Cargo.lock"
-printf 'keep\n' >"$tmp/repo/Cargo.lock/keep"
-git -C "$tmp/repo" add Cargo.lock/keep
-git -C "$tmp/repo" commit -qm directory-lock
+mkdir -p "$tmp/repo/Cargo.lock"
+printf 'placeholder\n' >"$tmp/repo/Cargo.lock/placeholder"
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm lockfile-directory
 git -C "$tmp/repo" push -q origin main
-run >"$tmp/log" 2>&1 && fail "directory Cargo.lock accepted"
+before=$(snapshot_tree)
+run >"$tmp/log" 2>&1 && fail "Cargo.lock directory accepted"
+expect_unchanged "Cargo.lock directory" "$before"
 grep -q 'no Cargo.lock in the working directory' "$tmp/log" \
-  || fail "directory Cargo.lock message: $(cat "$tmp/log")"
-grep -qx keep "$tmp/repo/Cargo.lock/keep" \
-  || fail "directory Cargo.lock was replaced by the refusal"
+  || fail "Cargo.lock directory message: $(cat "$tmp/log")"
+[ -d "$tmp/repo/Cargo.lock" ] \
+  || fail "Cargo.lock directory refusal removed the directory"
 
 # A root Cargo.lock symlink targeting a regular file
 # refuses before cargo update runs through the link.
@@ -415,7 +530,9 @@ ln -s lock-target "$tmp/repo/Cargo.lock"
 git -C "$tmp/repo" add -A
 git -C "$tmp/repo" commit -qm symlinked-lock
 git -C "$tmp/repo" push -q origin main
+before=$(snapshot_tree)
 run >"$tmp/log" 2>&1 && fail "symlinked Cargo.lock accepted"
+expect_unchanged "symlinked Cargo.lock" "$before"
 grep -q 'Cargo.lock is a symlink' "$tmp/log" \
   || fail "symlinked Cargo.lock message: $(cat "$tmp/log")"
 grep -qx 'version = "1.0.0"' "$tmp/repo/lock-target" \
@@ -432,12 +549,12 @@ for lock_link_target in no-such-target .; do
   git -C "$tmp/repo" add -A
   git -C "$tmp/repo" commit -qm symlinked-lock
   git -C "$tmp/repo" push -q origin main
+  before=$(snapshot_tree)
   run >"$tmp/log" 2>&1 \
     && fail "Cargo.lock symlink to $lock_link_target accepted"
+  expect_unchanged "Cargo.lock symlink" "$before"
   grep -q 'Cargo.lock is a symlink' "$tmp/log" \
     || fail "Cargo.lock symlink to $lock_link_target message: $(cat "$tmp/log")"
-  [ "$(readlink "$tmp/repo/Cargo.lock")" = "$lock_link_target" ] \
-    || fail "Cargo.lock symlink to $lock_link_target was replaced"
   if [ "$lock_link_target" = no-such-target ]; then
     [ ! -e "$tmp/repo/no-such-target" ] \
       && [ ! -L "$tmp/repo/no-such-target" ] \
@@ -454,7 +571,9 @@ git -C "$tmp/repo" commit -q --allow-empty -m unrelated
 git -C "$tmp/repo" push -q origin lockfile-refresh
 git -C "$tmp/repo" checkout -q main
 git -C "$tmp/repo" branch -qD lockfile-refresh
+before=$(snapshot_tree)
 run >"$tmp/log" 2>&1 && fail "unrelated-history branch reused"
+expect_unchanged "unrelated-history branch" "$before"
 grep -q 'shares no history' "$tmp/log" \
   || fail "unrelated-history message: $(cat "$tmp/log")"
 
@@ -464,36 +583,69 @@ chmod +x "$tmp/repo/Cargo.toml"
 push_reuse_branch mode-changed-toml
 reuse_refuses "mode-changed Cargo.toml"
 
-setup; FAKE_CARGO_CHMOD_TOML=1 run >"$tmp/log" 2>&1 \
+setup; before=$(snapshot_remote_head); FAKE_CARGO_CHMOD_TOML=1 run >"$tmp/log" 2>&1 \
   && fail "mode-changed manifest accepted"
+expect_no_commit_or_push "mode-changed manifest" "$before"
 grep -q 'unexpected changed files' "$tmp/log" \
   || fail "mode-changed manifest message: $(cat "$tmp/log")"
 
 # A cargo update side effect editing Cargo.toml beyond the
 # own-crate alignment refuses instead of entering the PR, as
-# do a nested Cargo.lock, an added manifest, and deletions.
+# do a nested Cargo.lock and an added manifest. A deleted
+# manifest or lockfile refuses in the alignment rewrite.
 SETUP_OWN=1 setup
+before=$(snapshot_remote_head)
 FAKE_CARGO_OWN_BUMP=1 FAKE_CARGO_TOML_EDIT=1 run >"$tmp/log" 2>&1 \
   && fail "cargo toml side effect accepted"
+expect_no_commit_or_push "cargo toml side effect" "$before"
 grep -q 'unexpected changed files' "$tmp/log" \
   || fail "cargo toml side effect message: $(cat "$tmp/log")"
 git -C "$tmp/remote.git" show-ref --verify -q refs/heads/lockfile-refresh \
   && fail "cargo toml side effect pushed a branch" || true
 
-setup; FAKE_CARGO_NESTED_LOCK=1 run >"$tmp/log" 2>&1 \
+setup; before=$(snapshot_remote_head); FAKE_CARGO_NESTED_LOCK=1 run >"$tmp/log" 2>&1 \
   && fail "nested lock change accepted"
+expect_no_commit_or_push "nested lock change" "$before"
 grep -q 'unexpected changed files' "$tmp/log" \
   || fail "nested lock change message: $(cat "$tmp/log")"
 
-setup; FAKE_CARGO_ADD_TOML=1 run >"$tmp/log" 2>&1 \
+setup; before=$(snapshot_remote_head); FAKE_CARGO_ADD_TOML=1 run >"$tmp/log" 2>&1 \
   && fail "added manifest accepted"
+expect_no_commit_or_push "added manifest" "$before"
 grep -q 'unexpected changed files' "$tmp/log" \
   || fail "added manifest message: $(cat "$tmp/log")"
 
-setup; FAKE_CARGO_DELETE_TOML=1 run >"$tmp/log" 2>&1 \
+setup; before=$(snapshot_remote_head); FAKE_CARGO_DELETE_TOML=1 run >"$tmp/log" 2>&1 \
   && fail "deleted manifest accepted"
-setup; FAKE_CARGO_DELETE_LOCK=1 run >"$tmp/log" 2>&1 \
+expect_no_commit_or_push "deleted manifest" "$before"
+grep -q 'no Cargo.toml in .' "$tmp/log" \
+  || fail "deleted manifest message: $(cat "$tmp/log")"
+setup; before=$(snapshot_remote_head); FAKE_CARGO_DELETE_LOCK=1 run >"$tmp/log" 2>&1 \
   && fail "deleted lockfile accepted"
+expect_no_commit_or_push "deleted lockfile" "$before"
+grep -q 'Cargo.lock is missing' "$tmp/log" \
+  || fail "deleted lockfile message: $(cat "$tmp/log")"
+
+# A symlinked manifest refuses the alignment rewrite after
+# cargo update: the link and its target stay untouched and
+# nothing is committed or pushed.
+SETUP_OWN=1 setup
+mv "$tmp/repo/Cargo.toml" "$tmp/repo/manifest-target.toml"
+ln -s manifest-target.toml "$tmp/repo/Cargo.toml"
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm symlinked-manifest
+git -C "$tmp/repo" push -q origin main
+before=$(snapshot_remote_head)
+FAKE_CARGO_OWN_BUMP=1 run >"$tmp/log" 2>&1 \
+  && fail "symlinked manifest accepted"
+expect_no_commit_or_push "symlinked manifest" "$before"
+grep -q 'Cargo.toml is a symlinked manifest' "$tmp/log" \
+  || fail "symlinked manifest message: $(cat "$tmp/log")"
+[ -L "$tmp/repo/Cargo.toml" ] \
+  || fail "symlinked manifest link replaced"
+grep -qx 'opensuse-spec-model = "0.5.1"' \
+  "$tmp/repo/manifest-target.toml" \
+  || fail "symlinked manifest target rewritten"
 
 # No Python 3.11 or newer interpreter refuses before cargo
 # update moves the lockfile, naming the requirement.
@@ -504,8 +656,10 @@ for old_python in python3 python; do
   chmod +x "$tmp/old-python/$old_python"
 done
 setup
+before=$(snapshot_tree)
 EXTRA_PATH="$tmp/old-python:" run >"$tmp/log" 2>&1 \
   && fail "old python accepted"
+expect_unchanged "old python" "$before"
 grep -q 'lockfile-refresh needs Python 3.11 or newer' "$tmp/log" \
   || fail "old python message: $(cat "$tmp/log")"
 grep -qx 'version = "1.0.0"' "$tmp/repo/Cargo.lock" \
