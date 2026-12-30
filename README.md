@@ -1352,13 +1352,20 @@ check resolves the latest release tag, reads the
 Dockerfile at that tag, and resolves every external
 `FROM` base to its current digest. The published version
 image carries those digests in the
-`dev.geckonia.base-digests` label: a missing label or a
-digest difference rebuilds from the release tag with
-digest pins rewritten in the runner only, per architecture
-on native runners, and publishes the version tag (and
-`latest`, unless disabled) as one attested manifest. An
-exact match is a no-op. The version never changes; only
-the base layers move.
+`dev.geckonia.base-digests` label. An exact match is a
+no-op: same label on every platform child, platform set
+matching the matrix (a single-platform manifest matches a
+one-entry matrix), one embedded attestation descriptor per
+platform in an index, a verified GitHub attestation, and
+`latest` naming the same digest when enabled. Anything
+else rebuilds from the release tag with digest pins
+rewritten in the runner only, per architecture on native
+runners: a missing image or label, a digest difference, or
+a published shape failing those checks is repaired by the
+same rebuild. The manifest is staged under a temporary
+reference, attested and verified, and only then promoted
+to the version tag (and `latest`, unless disabled). The
+version never changes; only the base layers move.
 
 ```yaml
 name: image-refresh
@@ -1384,7 +1391,8 @@ jobs:
 
 Inputs: `image` (required, bare ghcr.io name),
 `dockerfile` (default `Dockerfile`, repository-root
-relative), `context` (default `.`), `matrix` (JSON
+relative), `context` (default `.`, a directory inside the release
+tree), `matrix` (JSON
 runner/platform array, default native amd64 and arm64),
 `strip-v` (default false; set when the image tag drops
 the release tag v), `latest` (default true),

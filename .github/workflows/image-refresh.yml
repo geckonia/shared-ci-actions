@@ -7,21 +7,29 @@
 # to its current digest. Any other FROM shape fails the
 # check: the workflow models exact FROM lines only.
 # The published version image carries those digests in the
-# dev.geckonia.base-digests label; a missing label or a
-# digest difference rebuilds, an exact match is a no-op.
+# dev.geckonia.base-digests label. An exact match is a
+# no-op: same label on every platform child, platform set
+# matching the matrix (a single-platform manifest matches
+# a one-entry matrix), one embedded attestation descriptor
+# per platform in an index, a verified GitHub attestation,
+# and latest naming the same digest when enabled. Anything
+# else rebuilds: a missing image or label, a digest
+# difference, or a published shape failing those checks is
+# repaired by the same rebuild.
 # A rebuild checks out the release tag, rewrites digest
 # pins in the Dockerfile to the current digests in the
 # runner only, builds per architecture on native runners,
-# pushes by digest, attests each digest, and publishes the
-# version tag (and latest, when enabled) as one manifest.
+# pushes by digest, attests each digest, stages the
+# manifest under a temporary reference, attests and
+# verifies that digest, and only then promotes it to the
+# version tag (and latest, when enabled).
 # The version never changes: only the base layers move.
 # Each architecture digest and its platform child digest
 # are attested and verified, then the caller's
 # check-command runs against the pushed
 # digest; a failing check keeps the manifest unpublished,
 # so the checks a release runs on its image run here too.
-# The manifest digest is attested and verified after
-# publishing. The caller schedules this workflow under the
+# The caller schedules this workflow under the
 # same concurrency group its release publisher uses, so a
 # refresh and a release never publish at the same time.
 name: image-refresh
@@ -39,7 +47,7 @@ on:
         type: string
         default: Dockerfile
       context:
-        description: Build context directory.
+        description: Build context directory inside the release tree.
         required: false
         type: string
         default: .
@@ -128,6 +136,7 @@ jobs:
           SHA: ${{ steps.release.outputs.sha }}
           IMAGE: ${{ inputs.image }}
           DOCKERFILE: ${{ inputs.dockerfile }}
+          CONTEXT: ${{ inputs.context }}
           STRIP_V: ${{ inputs.strip-v }}
           LATEST: ${{ inputs.latest }}
           MATRIX: ${{ inputs.matrix }}
@@ -140,6 +149,11 @@ jobs:
           grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]*$' <<< "$DOCKERFILE" \
             && [[ "$DOCKERFILE" != *".."* ]] || {
             echo "dockerfile '$DOCKERFILE' is not a plain relative path" >&2; exit 1; }
+          if [ "$CONTEXT" != "." ]; then
+            grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]*$' <<< "$CONTEXT" \
+              && [[ "$CONTEXT" != *".."* ]] || {
+              echo "context '$CONTEXT' is not a plain relative path" >&2; exit 1; }
+          fi
           gh api "repos/$REPO/contents/$DOCKERFILE?ref=$SHA" \
             --jq .content | base64 -d > /tmp/Dockerfile.refresh
           test -s /tmp/Dockerfile.refresh || {
@@ -209,36 +223,51 @@ jobs:
           }
           facts() {
             docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' 2>/dev/null \
-              | jq -r '"\(.digest) \([.manifests[]? | select(.platform.os == "linux") | "linux/" + .platform.architecture] | sort | join(",")) \([.manifests[]? | select(.annotations."vnd.docker.reference.type" == "attestation-manifest")] | length)"' \
+              | jq -r '"\(.digest) \(if .manifests then ([.manifests[]? | select(.platform.os == "linux") | "linux/" + .platform.architecture] | sort | join(",")) else "single" end) \([.manifests[]? | select(.annotations."vnd.docker.reference.type" == "attestation-manifest")] | length)"' \
               || echo "missing - 0"
           }
           published=$(labels_of "$IMAGE:$version")
           expected=$(printf '%s' "$MATRIX" | jq -r '[.[].platform] | length')
+          want_platforms=$(printf '%s' "$MATRIX" | jq -r '[.[].platform] | sort | join(",")')
           children=$(printf '%s' "$published" | awk -F'|' '{print NF}')
-          if [ "$published" != missing ] && [ "$children" != "$expected" ]; then
-            published=stale
-          fi
+          vdigest=missing; vplatforms=missing; vattest=0; attest_ok=false
+          latest_labels=missing; ldigest=missing
           if [ "$published" != missing ]; then
             read -r vdigest vplatforms vattest <<< "$(facts "$IMAGE:$version")"
-            want_platforms=$(printf '%s' "$MATRIX" | jq -r '[.[].platform] | sort | join(",")')
-            if [ "$vplatforms" != "$want_platforms" ] || [ "$vattest" != "$expected" ] \
-                || ! gh attestation verify "oci://$IMAGE@$vdigest" --repo "$REPO" >/dev/null 2>&1; then
-              published=stale
+            if gh attestation verify "oci://$IMAGE@$vdigest" --repo "$REPO" >/dev/null 2>&1; then
+              attest_ok=true
             fi
             if [ "$LATEST" = "true" ]; then
               latest_labels=$(labels_of "$IMAGE:latest")
               read -r ldigest _ _ <<< "$(facts "$IMAGE:latest")"
-              if [ "$latest_labels" != "$published" ] || [ "$ldigest" != "$vdigest" ]; then
-                published=stale
-              fi
             fi
           fi
-          if [ "$published" != missing ] && [ "$published" != stale ]; then
-            published=$(printf '%s' "$published" | tr '|' '\n' | sort -u)
-            if [ "$(printf '%s\n' "$published" | wc -l)" != 1 ]; then published=stale; fi
-          fi
-          rebuild=false
-          if [ "$published" != "$resolved" ]; then rebuild=true; fi
+          # refresh-decision: exact match is a no-op, anything
+          # else rebuilds (see the header for the criteria).
+          rebuild=$(PUBLISHED="$published" RESOLVED="$resolved" \
+            EXPECTED="$expected" CHILDREN="$children" \
+            WANT_PLATFORMS="$want_platforms" VPLATFORMS="$vplatforms" \
+            VATTEST="$vattest" ATTEST_OK="$attest_ok" LATEST="$LATEST" \
+            LATEST_LABELS="$latest_labels" LDIGEST="$ldigest" \
+            VDIGEST="$vdigest" python3 - <<'PY'
+          import os
+          e = os.environ
+          published = e["PUBLISHED"]
+          labels = sorted(set(published.split("|")))
+          stale = published == "missing" or len(labels) != 1
+          stale = stale or e["CHILDREN"] != e["EXPECTED"]
+          if e["VPLATFORMS"] == "single":
+              stale = stale or e["EXPECTED"] != "1"
+          elif e["VPLATFORMS"] != "missing":
+              stale = stale or e["VPLATFORMS"] != e["WANT_PLATFORMS"]
+              stale = stale or e["VATTEST"] != e["EXPECTED"]
+          stale = stale or e["ATTEST_OK"] != "true"
+          if e["LATEST"] == "true" and published != "missing":
+              stale = stale or e["LATEST_LABELS"] != published
+              stale = stale or e["LDIGEST"] != e["VDIGEST"]
+          print("true" if stale or labels != [e["RESOLVED"]] else "false")
+          PY
+          )
           {
             echo "version=$version"
             echo "bases=$resolved"
@@ -276,6 +305,26 @@ jobs:
           test "$(gh api "repos/$REPO/commits/$TAG" --jq .sha)" = "$SHA"
           gh api "repos/$REPO/tarball/$SHA" > /tmp/release.tgz
           tar xzf /tmp/release.tgz --strip-components=1
+      - name: Require a context inside the release tree
+        env:
+          CONTEXT: ${{ inputs.context }}
+        run: |
+          set -euo pipefail
+          if [ "$CONTEXT" != "." ]; then
+            grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]*$' <<< "$CONTEXT" \
+              && [[ "$CONTEXT" != *".."* ]] || {
+              echo "context '$CONTEXT' is not a plain relative path" >&2; exit 1; }
+          fi
+          test -d "$CONTEXT" || {
+            echo "context '$CONTEXT' is not a directory in the release tree" >&2
+            exit 1; }
+          root=$(pwd -P)
+          resolved=$(cd "$CONTEXT" && pwd -P)
+          case "$resolved" in
+            "$root"|"$root"/*) ;;
+            *) echo "context '$CONTEXT' resolves outside the release tree" >&2
+               exit 1 ;;
+          esac
       - name: Pin bases to current digests
         env:
           DOCKERFILE: ${{ inputs.dockerfile }}
@@ -473,44 +522,63 @@ jobs:
         run: |
           set -euo pipefail
           cd /tmp/digests
-          found=$(printf '%s\n' * | wc -l | tr -d ' ')
-          test "$found" = "$COUNT" || {
-            echo "expected $COUNT arch digests, found $found" >&2; exit 1; }
+          shopt -s nullglob
+          files=(*)
+          if [ "${#files[@]}" != "$COUNT" ]; then
+            echo "expected $COUNT arch digests, found ${#files[@]}" >&2
+            exit 1
+          fi
+          refs=()
+          for f in "${files[@]}"; do
+            if [[ ! "$f" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "digest filename '$f' is not a sha256 hex digest" >&2
+              exit 1
+            fi
+            refs+=("$IMAGE@sha256:$f")
+          done
           test "$(gh api "repos/$REPO/commits/$TAG" --jq .sha)" = "$SHA" || {
             echo "release tag $TAG moved during the refresh" >&2; exit 1; }
           current=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
           if [ "$current" != "$TAG" ]; then LATEST=false; fi
-          tags=(-t "$IMAGE:$VERSION")
-          if [ "$LATEST" = "true" ]; then tags+=(-t "$IMAGE:latest"); fi
-          refs=()
-          for f in *; do refs+=("$IMAGE@sha256:$f"); done
-          docker buildx imagetools create "${tags[@]}" "${refs[@]}"
-          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" \
-            --format '{{json .Manifest}}' | jq -er .digest)
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          # Stage under a temporary reference first: the public
+          # tags move only after this digest is attested and
+          # verified. The digest comes from the create result,
+          # never from a tag lookup.
+          meta=$(mktemp)
+          docker buildx imagetools create --metadata-file "$meta" \
+            -t "$IMAGE:refresh-staging" "${refs[@]}"
+          digest=$(jq -er '."containerimage.descriptor".digest' "$meta")
+          rm -f "$meta"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "staging create reported no digest" >&2
+            exit 1
+          fi
+          {
+            echo "digest=$digest"
+            echo "latest=$LATEST"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ inputs.image }}
           subject-digest: ${{ steps.manifest.outputs.digest }}
           push-to-registry: true
-      - name: Verify the published manifest
+      - name: Verify the staged manifest
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ inputs.image }}
-          VERSION: ${{ needs.check.outputs.version }}
           DIGEST: ${{ steps.manifest.outputs.digest }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           current=""
           for attempt in 1 2 3; do
-            current=$(docker buildx imagetools inspect "$IMAGE:$VERSION" \
+            current=$(docker buildx imagetools inspect "$IMAGE:refresh-staging" \
               --format '{{json .Manifest}}' | jq -r '.digest // empty' || true)
             if [ "$current" = "$DIGEST" ]; then break; fi
             case "$attempt" in 1) sleep 10;; 2) sleep 30;; esac
           done
           if [ "$current" != "$DIGEST" ]; then
-            echo "tag $IMAGE:$VERSION resolves to ${current:-<none>}, not $DIGEST" >&2
+            echo "staging tag resolves to ${current:-<none>}, not $DIGEST" >&2
             exit 1
           fi
           for attempt in 1 2 3; do
@@ -521,3 +589,63 @@ jobs:
           done
           echo "no attestation for $IMAGE@$DIGEST" >&2
           exit 1
+      - name: Promote the staged manifest to the public tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          IMAGE: ${{ inputs.image }}
+          VERSION: ${{ needs.check.outputs.version }}
+          LATEST: ${{ steps.manifest.outputs.latest }}
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+        run: |
+          set -euo pipefail
+          repo=${IMAGE#ghcr.io/}
+          token=$(curl -fsSL -u "$ACTOR:$GH_TOKEN" \
+            "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull,push" \
+            | jq -er .token)
+          accept="application/vnd.oci.image.index.v1+json"
+          accept="$accept, application/vnd.docker.distribution.manifest.list.v2+json"
+          accept="$accept, application/vnd.oci.image.manifest.v1+json"
+          accept="$accept, application/vnd.docker.distribution.manifest.v2+json"
+          curl -fsSL -H "Authorization: Bearer $token" -H "Accept: $accept" \
+            -D /tmp/manifest.headers -o /tmp/manifest.json \
+            "https://ghcr.io/v2/$repo/manifests/$DIGEST"
+          content_type=$(tr -d '\r' < /tmp/manifest.headers \
+            | awk 'tolower($1) == "content-type:" {print $2}' | tail -1)
+          test -n "$content_type" || {
+            echo "manifest fetch reported no content type" >&2; exit 1; }
+          actual=$(sha256sum /tmp/manifest.json | awk '{print $1}')
+          test "sha256:$actual" = "$DIGEST" || {
+            echo "fetched manifest hashes to sha256:$actual, not $DIGEST" >&2
+            exit 1; }
+          tags=("$VERSION")
+          if [ "$LATEST" = "true" ]; then tags+=(latest); fi
+          for tag in "${tags[@]}"; do
+            curl -fsSL -X PUT -H "Authorization: Bearer $token" \
+              -H "Content-Type: $content_type" \
+              --data-binary @/tmp/manifest.json \
+              "https://ghcr.io/v2/$repo/manifests/$tag" -o /dev/null
+          done
+      - name: Verify the published tags
+        env:
+          IMAGE: ${{ inputs.image }}
+          VERSION: ${{ needs.check.outputs.version }}
+          LATEST: ${{ steps.manifest.outputs.latest }}
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+        run: |
+          set -euo pipefail
+          tags=("$VERSION")
+          if [ "$LATEST" = "true" ]; then tags+=(latest); fi
+          for tag in "${tags[@]}"; do
+            current=""
+            for attempt in 1 2 3; do
+              current=$(docker buildx imagetools inspect "$IMAGE:$tag" \
+                --format '{{json .Manifest}}' | jq -r '.digest // empty' || true)
+              if [ "$current" = "$DIGEST" ]; then break; fi
+              case "$attempt" in 1) sleep 10;; 2) sleep 30;; esac
+            done
+            if [ "$current" != "$DIGEST" ]; then
+              echo "tag $IMAGE:$tag resolves to ${current:-<none>}, not $DIGEST" >&2
+              exit 1
+            fi
+          done
