@@ -251,7 +251,9 @@ jobs:
                  else "unknown" end' || echo unknown)
               vplatforms="single:$platform"
             fi
-            if gh attestation verify "oci://$IMAGE@$vdigest" --repo "$REPO" >/dev/null 2>&1; then
+            # Either signer: the caller release workflow, or a previous refresh manifest.
+            if gh attestation verify "oci://$IMAGE@$vdigest" --repo "$REPO" >/dev/null 2>&1 \
+              || gh attestation verify "oci://$IMAGE@$vdigest" --repo "$REPO" --signer-workflow geckonia/shared-ci-actions/.github/workflows/image-refresh.yml >/dev/null 2>&1; then
               attest_ok=true
             fi
             if [ "$LATEST" = "true" ]; then
@@ -399,7 +401,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
-            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO"; then
+            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO" --signer-workflow geckonia/shared-ci-actions/.github/workflows/image-refresh.yml; then
               exit 0
             fi
             case "$attempt" in 1) sleep 10;; 2) sleep 30;; esac
@@ -473,7 +475,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in 1 2 3; do
-            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO"; then
+            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO" --signer-workflow geckonia/shared-ci-actions/.github/workflows/image-refresh.yml; then
               exit 0
             fi
             case "$attempt" in 1) sleep 10;; 2) sleep 30;; esac
@@ -601,7 +603,7 @@ jobs:
             exit 1
           fi
           for attempt in 1 2 3; do
-            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO"; then
+            if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$REPO" --signer-workflow geckonia/shared-ci-actions/.github/workflows/image-refresh.yml; then
               exit 0
             fi
             case "$attempt" in 1) sleep 10;; 2) sleep 30;; esac
