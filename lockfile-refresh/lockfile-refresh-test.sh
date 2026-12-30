@@ -392,6 +392,23 @@ grep -q 'Cargo.lock is a symlink' "$tmp/log" \
 grep -qx 'version = "1.0.0"' "$tmp/repo/lock-target" \
   || fail "symlinked Cargo.lock still ran cargo update"
 
+# Dangling and directory-target Cargo.lock symlinks give
+# the same diagnostic, not a missing lockfile: the symlink
+# check runs before the regular-file check they would
+# otherwise fail.
+for lock_link_target in no-such-target .; do
+  setup
+  rm "$tmp/repo/Cargo.lock"
+  ln -s "$lock_link_target" "$tmp/repo/Cargo.lock"
+  git -C "$tmp/repo" add -A
+  git -C "$tmp/repo" commit -qm symlinked-lock
+  git -C "$tmp/repo" push -q origin main
+  run >"$tmp/log" 2>&1 \
+    && fail "Cargo.lock symlink to $lock_link_target accepted"
+  grep -q 'Cargo.lock is a symlink' "$tmp/log" \
+    || fail "Cargo.lock symlink to $lock_link_target message: $(cat "$tmp/log")"
+done
+
 # An automation branch with unrelated history refuses reuse
 # instead of resetting over it.
 setup

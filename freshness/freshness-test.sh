@@ -56,6 +56,30 @@ fail() {
   exit 1
 }
 
+# toml-lock.py needs Python 3.11 or newer (tomllib) and
+# the yaml-guards checks need PyYAML, and the host python3
+# may be older while python qualifies: probe once, before
+# any helper runs it, for an interpreter meeting both, and
+# use it for every Python call in this test. The fallback
+# fixture at the end links this same interpreter.
+host_python=""
+for candidate in python3 python; do
+  candidate_path=$(type -P "$candidate" || true)
+  [ -n "$candidate_path" ] || continue
+  case $candidate_path in
+    /*) ;;
+    */*) candidate_path=$PWD/$candidate_path ;;
+  esac
+  if "$candidate_path" \
+      -c 'import sys, yaml; sys.exit(sys.version_info < (3, 11))' \
+      >/dev/null 2>&1; then
+    host_python=$candidate_path
+    break
+  fi
+done
+[ -n "$host_python" ] \
+  || fail "no host python3 or python meets Python 3.11 with PyYAML"
+
 mkdir -p "$tmp/project"
 cat > "$tmp/project/Cargo.toml" <<'EOF'
 [package]
@@ -278,13 +302,13 @@ grep -qx 'deny=false' "$tmp/out" || fail "validate output deny"
 # environment, and an unknown value fails instead of running.
 # Parsed env counts: a quoted or spaced env key is the same
 # key to GitHub and invisible to a plain-spelling count.
-[ "$(python3 "$script_dir/../yaml-guards/check.py" env-count \
+[ "$("$host_python" "$script_dir/../yaml-guards/check.py" env-count \
     "$script_dir/action.yml" FRESHNESS_VALIDATE_ONLY 1)" -eq 1 ] \
   || fail "validate step does not pin validate-only on"
-[ "$(python3 "$script_dir/../yaml-guards/check.py" env-count \
+[ "$("$host_python" "$script_dir/../yaml-guards/check.py" env-count \
     "$script_dir/action.yml" FRESHNESS_VALIDATE_ONLY 0)" -eq 1 ] \
   || fail "run step does not pin validate-only off against inherited job env"
-[ "$(python3 "$script_dir/../yaml-guards/check.py" env-values \
+[ "$("$host_python" "$script_dir/../yaml-guards/check.py" env-values \
     FRESHNESS_VALIDATE_ONLY "$script_dir/action.yml" \
     | wc -l | tr -d ' ')" -eq 2 ] \
   || fail "validate-only env occurrences"
@@ -302,10 +326,9 @@ grep -qx 'cargo metadata --locked --format-version 1' "$CARGO_LOG" \
 # diverged requirement fails the lockfile check naming the
 # requirement and the locked version, and a requirement outside
 # the plain X.Y.Z shape fails closed.
-toml_lock() { python3 "$script_dir/toml-lock.py" "$@"; }
+toml_lock() { "$host_python" "$script_dir/toml-lock.py" "$@"; }
 expect_fail_named() {
-  name=$1
-  pattern=$2
+  local name=$1 pattern=$2
   shift 2
   if "$@" > "$tmp/toml-lock.log" 2>&1; then
     fail "$name accepted"
@@ -753,6 +776,9 @@ printf '%s\n' '[package]' 'name = "fixture"' 'version = "0.1.0"' \
 ln "$case_dir/Cargo.toml" "$case_dir/Cargo.toml.hardlink"
 printf '[[package]]\nname = "geectl"\nversion = "0.5.10"\n' \
   > "$case_dir/Cargo.lock"
+expect_fail_named "hardlinked manifest check" \
+  "requires geectl 0.5.1, Cargo.lock has 0.5.10" \
+  toml_lock check "$case_dir"
 expect_fail_named "hardlinked manifest rewrite" \
   "is hardlinked" toml_lock rewrite "$case_dir"
 grep -qx 'geectl = "0.5.1"' "$case_dir/Cargo.toml" \
@@ -867,7 +893,7 @@ printf '%s\n' '[dependencies]' 'geectl = "0.5.10"' \
   > "$case_dir/Cargo.toml"
 printf '%s\n' '[dependencies]' 'rpmcrab = "0.4.8"' \
   > "$case_dir/member/Cargo.toml"
-python3 - "$script_dir/toml-lock.py" "$case_dir" <<'PYEOF' \
+"$host_python" - "$script_dir/toml-lock.py" "$case_dir" <<'PYEOF' \
   || fail "write atomicity"
 import importlib.util
 import os
@@ -979,30 +1005,13 @@ expect_fail_named "old python lockfile check" \
 
 # A too-old python3 falls back to a python meeting the
 # minimum instead of refusing. The linked interpreter is
-# whichever host python3 or python first meets the minimum:
+# the host interpreter probed at the top of this test:
 # linking host python3 unprobed links a too-old python3
 # even when host python qualifies, and both then fail.
 mkdir -p "$tmp/python-fallback"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 1' \
   > "$tmp/python-fallback/python3"
 chmod +x "$tmp/python-fallback/python3"
-host_python=""
-for candidate in python3 python; do
-  candidate_path=$(type -P "$candidate" || true)
-  [ -n "$candidate_path" ] || continue
-  case $candidate_path in
-    /*) ;;
-    */*) candidate_path=$PWD/$candidate_path ;;
-  esac
-  if "$candidate_path" \
-      -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
-      >/dev/null 2>&1; then
-    host_python=$candidate_path
-    break
-  fi
-done
-[ -n "$host_python" ] \
-  || fail "no host python3 or python meets Python 3.11"
 ln -s "$host_python" "$tmp/python-fallback/python"
 (cd "$tmp/project" && PATH="$tmp/python-fallback:$PATH" \
   INPUT_CHECKS=lockfile bash "$script_dir/freshness.sh") \

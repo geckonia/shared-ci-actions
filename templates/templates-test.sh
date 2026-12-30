@@ -342,32 +342,38 @@ for line in \
   grep -qxF "$line" "$here/maintenance.yml" \
     || fail "maintenance template does not show opt-out: $line"
 done
+assert_job_lines() {
+  local job=$1 template=$2
+  shift 2
+  local block line
+  block=$(job_block "$job" "$here/$template")
+  [ -n "$block" ] || fail "$template has no $job job"
+  for line in "$@"; do
+    grep -qxF "$line" <<< "$block" \
+      || fail "$template $job does not wire: $line"
+  done
+}
 # The reusable call, the token-name, and the secret mapping
 # sit on the maintenance job itself.
 # shellcheck disable=SC2016
-assert_job_lines_maintenance() {
-  local block line
-  block=$(job_block maintenance "$here/maintenance.yml")
-  [ -n "$block" ] || fail "maintenance template has no maintenance job"
-  for line in \
-      '    uses: geckonia/shared-ci-actions/.github/workflows/maintenance.yml@<full-commit-sha> # v3.7.0' \
-      '      token-name: LOCKFILE_REFRESH_PAT' \
-      '    secrets:' \
-      '      automation-token: ${{ secrets.LOCKFILE_REFRESH_PAT }}'; do
-    grep -qxF "$line" <<< "$block" \
-      || fail "maintenance template job does not wire: $line"
-  done
-}
-assert_job_lines_maintenance
+assert_job_lines maintenance maintenance.yml \
+  '    uses: geckonia/shared-ci-actions/.github/workflows/maintenance.yml@<full-commit-sha> # v3.7.0' \
+  '      token-name: LOCKFILE_REFRESH_PAT' \
+  '    secrets:' \
+  '      automation-token: ${{ secrets.LOCKFILE_REFRESH_PAT }}'
 # The caller token-name names a real workflow_call input
-# on the reusable workflow, and the commented pins example,
-# uncommented as a copying repository would, parses as the
-# JSON array and passes the pin validator.
+# on the reusable workflow. The keys shown under with: are
+# exactly the workflow_call inputs, the pins entry keys are
+# exactly the name plus the keys forwarded into pin-bump,
+# and the commented pins example, uncommented as a copying
+# repository would, parses as the JSON array and passes
+# the pin validator.
 yaml_check input "$here/../.github/workflows/maintenance.yml" \
   token-name required=false default=LOCKFILE_REFRESH_PAT \
   || fail "maintenance workflow has no token-name input"
 python3 - "$here/maintenance.yml" \
-  "$here/../.github/workflows/maintenance.yml" <<'PYEOF'
+  "$here/../.github/workflows/maintenance.yml" \
+  "$here/../pin-bump/action.yml" <<'PYEOF'
 import json
 import os
 import pathlib
@@ -381,10 +387,38 @@ template = "templates/maintenance.yml"
 
 
 def fail(message):
-    raise SystemExit(f"{template} pins example: {message}")
+    raise SystemExit(f"{template}: {message}")
 
 
 lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
+workflow = yaml.safe_load(pathlib.Path(sys.argv[2]).read_text())
+trigger = workflow.get("on", workflow.get(True)) or {}
+try:
+    workflow_inputs = set(trigger["workflow_call"]["inputs"])
+except (KeyError, TypeError):
+    fail("maintenance workflow workflow_call inputs not found")
+# Every workflow input is shown under with:, token-name for
+# real and the rest as commented examples, and nothing else
+# is: a renamed workflow input leaves a stale example, and
+# a new input with no example is undiscoverable here.
+shown_inputs = set()
+in_with = False
+for line in lines:
+    if line == "    with:":
+        in_with = True
+        continue
+    if in_with:
+        if line and not line.startswith("      "):
+            break
+        match = re.match(r"^      (?:# )?([a-z][a-z0-9-]*):", line)
+        if match:
+            shown_inputs.add(match.group(1))
+if shown_inputs != workflow_inputs:
+    fail(
+        "with: keys differ from workflow_call inputs: "
+        f"stale {sorted(shown_inputs - workflow_inputs)}, "
+        f"missing {sorted(workflow_inputs - shown_inputs)}"
+    )
 start = next(
     (
         index
@@ -438,18 +472,45 @@ if not isinstance(pins, list) or len(pins) != 1:
 entry = pins[0]
 if not isinstance(entry, dict):
     fail(f"pins entry is not an object: {entry!r}")
-allowed = {
-    "name",
-    "upstream",
-    "current-command",
-    "update-command",
-    "paths",
-    "branch",
-    "tag-pattern",
-    "title",
-    "body",
-    "auto-merge",
+# The entry keys are the matrix metadata name plus the
+# keys the workflow forwards from the matrix into the
+# pin-bump action. Forwarded keys must still exist as
+# action inputs and every required action input must be
+# supplied, so dropping or renaming an action input fails
+# here instead of leaving a stale entry key behind.
+pin_bump = yaml.safe_load(pathlib.Path(sys.argv[3]).read_text())
+try:
+    action_inputs = pin_bump["inputs"]
+    pin_step = next(
+        step
+        for step in workflow["jobs"]["pin-bump"]["steps"]
+        if str(step.get("uses", "")).endswith("/pin-bump")
+    )
+    step_with = pin_step["with"]
+except (KeyError, StopIteration, TypeError):
+    fail("pin-bump action inputs or workflow step not found")
+forwarded = {
+    key
+    for key, value in step_with.items()
+    if isinstance(value, str)
+    and value.strip() == "${{ matrix.%s }}" % key
 }
+if not forwarded <= set(action_inputs):
+    fail(
+        "forwarded keys are not pin-bump inputs: "
+        f"{sorted(forwarded - set(action_inputs))}"
+    )
+required = {
+    key
+    for key, spec in action_inputs.items()
+    if isinstance(spec, dict) and spec.get("required")
+}
+if not required <= set(step_with):
+    fail(
+        "required pin-bump inputs not supplied: "
+        f"{sorted(required - set(step_with))}"
+    )
+allowed = {"name"} | forwarded
 if not set(entry) <= allowed:
     fail(f"entry carries extra keys: {sorted(set(entry) - allowed)}")
 for key in sorted(set(entry) - {"auto-merge"}):
@@ -464,7 +525,6 @@ if "auto-merge" in entry and not isinstance(
 # the same rules: a whitespace-only paths or the
 # lockfile-refresh branch passes a truthiness check here
 # and fails there.
-workflow = yaml.safe_load(pathlib.Path(sys.argv[2]).read_text())
 try:
     step = workflow["jobs"]["pin-bump"]["steps"][0]
 except (KeyError, IndexError, TypeError):
@@ -476,17 +536,17 @@ validator = step["run"]
 
 def run_validator(candidate):
     env = dict(os.environ)
-    values = {
-        "PIN_NAME": candidate.get("name", ""),
-        "PIN_UPSTREAM": candidate.get("upstream", ""),
-        "PIN_CURRENT_COMMAND": candidate.get("current-command", ""),
-        "PIN_UPDATE_COMMAND": candidate.get("update-command", ""),
-        "PIN_PATHS": candidate.get("paths", ""),
-        "PIN_BRANCH": candidate.get("branch", ""),
-        "PIN_AUTO_MERGE": candidate.get("auto-merge", ""),
-        "DEFAULT_BRANCH": "main",
-    }
-    for key, value in values.items():
+    for key, expression in step.get("env", {}).items():
+        match = re.fullmatch(
+            r"\$\{\{ matrix\.([a-z][a-z0-9-]*) \}\}",
+            str(expression).strip(),
+        )
+        if match:
+            value = candidate.get(match.group(1), "")
+        elif key == "DEFAULT_BRANCH":
+            value = "main"
+        else:
+            fail(f"pin validator env {key} not modelled: {expression}")
         if isinstance(value, bool):
             value = "true" if value else "false"
         env[key] = str(value)
@@ -516,39 +576,25 @@ PYEOF
 # and disables the other jobs, so the self-test leg cannot
 # vacate to all-skipped green on a default flip;
 # workflow-guards pins the defaults themselves.
-ci_maintenance_block=$(job_block maintenance \
-  "$here/../.github/workflows/ci.yml")
-[ -n "$ci_maintenance_block" ] \
-  || fail "ci workflow has no maintenance job"
-for line in \
-    '    uses: ./.github/workflows/maintenance.yml' \
-    '      enable-freshness: false' \
-    '      enable-lockfile-refresh: false' \
-    '      enable-toolchain-pin: true' \
-    '      enable-pin-bump: false' \
-    '      enable-command-bump: false'; do
-  grep -qxF "$line" <<< "$ci_maintenance_block" \
-    || fail "ci maintenance job does not wire: $line"
-done
+assert_job_lines maintenance ../.github/workflows/ci.yml \
+  '    uses: ./.github/workflows/maintenance.yml' \
+  '      enable-freshness: false' \
+  '      enable-lockfile-refresh: false' \
+  '      enable-toolchain-pin: true' \
+  '      enable-pin-bump: false' \
+  '      enable-command-bump: false'
 # The ci empty-pins job enables pin-bump alone with the
 # '[ ]' spelling, so matrix expansion in the reusable
 # workflow catches an empty-pins guard regression; flipping
 # either wiring vacates that fixture to all-skipped green.
-ci_empty_pins_block=$(job_block maintenance-empty-pins \
-  "$here/../.github/workflows/ci.yml")
-[ -n "$ci_empty_pins_block" ] \
-  || fail "ci workflow has no maintenance-empty-pins job"
-for line in \
-    '    uses: ./.github/workflows/maintenance.yml' \
-    '      enable-freshness: false' \
-    '      enable-lockfile-refresh: false' \
-    '      enable-toolchain-pin: false' \
-    '      enable-pin-bump: true' \
-    '      enable-command-bump: false' \
-    "      pins: '[ ]'"; do
-  grep -qxF "$line" <<< "$ci_empty_pins_block" \
-    || fail "ci maintenance-empty-pins job does not wire: $line"
-done
+assert_job_lines maintenance-empty-pins ../.github/workflows/ci.yml \
+  '    uses: ./.github/workflows/maintenance.yml' \
+  '      enable-freshness: false' \
+  '      enable-lockfile-refresh: false' \
+  '      enable-toolchain-pin: false' \
+  '      enable-pin-bump: true' \
+  '      enable-command-bump: false' \
+  "      pins: '[ ]'"
 grep -qxF '  queue: max' "$here/../.github/workflows/cache-audit.yml" \
   || fail "cache-audit workflow does not wire:   queue: max"
 test "$(yaml_check triggers "$here/../.github/workflows/cache-audit.yml")" = 'schedule,workflow_dispatch' \
@@ -583,17 +629,6 @@ test "$(sha256_stdin <"$here/../.github/workflows/cache-audit.yml")" \
 # copying repository gets. A flipped changes output or gate
 # result passes the required check with every heavy job
 # skipped.
-assert_job_lines() {
-  local job=$1 template=$2
-  shift 2
-  local block line
-  block=$(job_block "$job" "$here/$template")
-  [ -n "$block" ] || fail "$template has no $job job"
-  for line in "$@"; do
-    grep -qxF "$line" <<< "$block" \
-      || fail "$template $job does not wire: $line"
-  done
-}
 assert_no_job_key() {
   yaml_check no-job-key "$here/$2" "$1" "$3" \
     || fail "$2 $1 must not carry: $3"
