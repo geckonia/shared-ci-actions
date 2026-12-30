@@ -99,30 +99,42 @@ run() {
 }
 
 # A refusal before cargo update or branch checkout leaves the
-# working tree, HEAD, local branch refs, and remote refs
-# unchanged. Remote-tracking refs and git config move during
+# working tree, HEAD, local branch and tag refs, and remote
+# refs unchanged. Remote-tracking refs and git config move during
 # fetch and setup, so they stay outside the snapshot. The
 # changed-files guard runs after cargo update has moved the
 # working tree, so its cases assert no commit and no push.
+mode_of() {
+  local mode
+  mode=$(stat -c '%a' -- "$1" 2>/dev/null) || mode=
+  if [[ $mode =~ ^[0-7]+$ ]]; then
+    printf '%s' "$mode"; return 0
+  fi
+  mode=$(stat -f '%Lp' -- "$1" 2>/dev/null) || mode=
+  if [[ $mode =~ ^[0-7]+$ ]]; then
+    printf '%s' "$mode"; return 0
+  fi
+  return 1
+}
 snapshot_tree() {
   git -C "$tmp/repo" symbolic-ref -q HEAD || echo detached
   git -C "$tmp/repo" rev-parse HEAD
   git -C "$tmp/repo" for-each-ref \
-    --format='%(refname) %(objectname)' refs/heads
+    --format='%(refname) %(objectname)' refs/heads refs/tags
   git -C "$tmp/repo" status --porcelain=v1 --no-renames
   git -C "$tmp/remote.git" show-ref || true
   (cd "$tmp/repo" && find . -path ./.git -prune -o -print | sort |
     while IFS= read -r path; do
+      mode=$(mode_of "$path") || fail "cannot stat $path"
       if [ -L "$path" ]; then
-        printf 'link %s -> %s\n' "$path" "$(readlink "$path")"
+        printf 'link %s %s -> %s\n' "$path" "$mode" "$(readlink "$path")"
       elif [ -f "$path" ]; then
-        if [ -x "$path" ]; then mode=x; else mode=-; fi
         printf 'file %s %s ' "$path" "$mode"
         cksum <"$path"
       elif [ -d "$path" ]; then
-        printf 'dir %s\n' "$path"
+        printf 'dir %s %s\n' "$path" "$mode"
       else
-        printf 'other %s\n' "$path"
+        printf 'other %s %s\n' "$path" "$mode"
       fi
     done)
 }
@@ -146,6 +158,22 @@ expect_no_commit_or_push() { # label before
     fail "$1 refusal committed or pushed"
   fi
 }
+
+# The snapshot itself sees mode-only changes and local tags,
+# so a refusal making either cannot pass as unchanged.
+setup
+chmod 640 "$tmp/repo/Cargo.toml"; before=$(snapshot_tree)
+chmod 600 "$tmp/repo/Cargo.toml"
+[ "$(snapshot_tree)" != "$before" ] \
+  || fail "snapshot misses a file mode change"
+chmod 750 "$tmp/repo"; before=$(snapshot_tree)
+chmod 700 "$tmp/repo"
+[ "$(snapshot_tree)" != "$before" ] \
+  || fail "snapshot misses a directory mode change"
+chmod 755 "$tmp/repo"; before=$(snapshot_tree)
+git -C "$tmp/repo" tag v0
+[ "$(snapshot_tree)" != "$before" ] \
+  || fail "snapshot misses a local tag"
 
 setup; run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "happy path"; }
 grep -q '^changed=true$' "$tmp/out" || fail "changed output"
