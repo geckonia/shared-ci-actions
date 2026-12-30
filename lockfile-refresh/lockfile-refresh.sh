@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Refresh Cargo.lock and open or update the refresh PR with a PAT:
-# events a PAT creates trigger workflows, events the workflow
-# GITHUB_TOKEN creates do not, so a GITHUB_TOKEN PR would never
-# run CI.
+# Refresh Cargo.lock, align own-crate Cargo.toml requirements to
+# it through the sibling freshness toml-lock.py, and open or
+# update the refresh PR with a PAT: events a PAT creates trigger
+# workflows, events the workflow GITHUB_TOKEN creates do not, so
+# a GITHUB_TOKEN PR would never run CI.
 set -euo pipefail
 
 fail() { echo "::error::$*" >&2; exit 1; }
@@ -53,9 +54,9 @@ git config user.name "github-actions[bot]"
 git config user.email "github-actions[bot]@users.noreply.github.com"
 
 # Reuse the automation-owned branch when it exists: its diff against
-# the base must be Cargo.lock only, anything else is a maintainer
-# commit and refuses. Reset to the live base so the refresh always
-# computes from the current lockfile.
+# the base must be Cargo.lock and Cargo.toml paths only, anything
+# else is a maintainer commit and refuses. Reset to the live base
+# so the refresh always computes from the current lockfile.
 reused=""
 rc=0
 git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null 2>&1 || rc=$?
@@ -68,11 +69,11 @@ case "$rc" in
     diff_out=$(git diff --name-only "origin/$base...origin/$branch" -- .)
     git checkout -qB "$branch" "origin/$branch"
     if [ -n "$diff_out" ]; then
-      others=$(printf '%s\n' "$diff_out" | grep -v '^Cargo.lock$' || true)
+      others=$(printf '%s\n' "$diff_out" | grep -Ev '(^|/)Cargo\.(lock|toml)$' || true)
     else
       others=""
     fi
-    [ -z "$others" ] || fail "branch $branch carries non-lockfile changes; refusing to reuse it (delete $branch to re-create it)"
+    [ -z "$others" ] || fail "branch $branch carries changes besides Cargo.lock and Cargo.toml; refusing to reuse it (delete $branch to re-create it)"
     git reset -q --hard "origin/$base"
     ;;
   2)
@@ -83,18 +84,27 @@ case "$rc" in
 esac
 
 # The PAT leaves the environment while cargo runs repository
-# configuration; it returns for the push and PR steps.
+# configuration; it returns for the push and PR steps. The
+# own-crate alignment runs in the same window: cargo update
+# moves Cargo.lock alone, so each own-crate requirement floor
+# is rewritten to the locked version before the change guard.
+toml_lock="$script_dir/../freshness/toml-lock.py"
+[ -f "$toml_lock" ] || fail "toml-lock.py is missing beside lockfile-refresh: $toml_lock"
 unset GH_TOKEN REFRESH_TOKEN
 cargo update
+python3 "$toml_lock" rewrite .
 export GH_TOKEN="$token"
-changed=$(git status --porcelain=v1 --no-renames | awk '{print $2}' | sort)
-if [ -n "$changed" ] && [ "$changed" != "Cargo.lock" ]; then
-  echo "::error::unexpected changed files after cargo update:" >&2
-  printf '%s\n' "$changed" >&2
-  exit 1
+changed=$(git status --porcelain=v1 -z --no-renames | tr '\0' '\n' | cut -c4- | sort)
+if [ -n "$changed" ]; then
+  others=$(printf '%s\n' "$changed" | grep -Ev '(^|/)Cargo\.(lock|toml)$' || true)
+  if [ -n "$others" ]; then
+    echo "::error::unexpected changed files after cargo update:" >&2
+    printf '%s\n' "$changed" >&2
+    exit 1
+  fi
 fi
-if git diff --quiet -- Cargo.lock; then
-  echo "Cargo.lock already fresh; no PR."
+if [ -z "$changed" ]; then
+  echo "Cargo.lock already fresh and own-crate requirements aligned; no PR."
   if [ -n "$reused" ]; then
     # Deleting the branch auto-closes the PR it carried.
     git push -q --force-with-lease="refs/heads/$branch:$(git rev-parse "origin/$branch")" \
@@ -103,7 +113,10 @@ if git diff --quiet -- Cargo.lock; then
   out changed false; out pr ""
   exit 0
 fi
-git add Cargo.lock
+while IFS= read -r changed_path; do
+  [ -n "$changed_path" ] || continue
+  git add -- "$changed_path"
+done <<< "$changed"
 git commit -qm "$title"
 if [ -n "$reused" ]; then
   git push -q --force-with-lease origin "$branch"
@@ -120,8 +133,16 @@ body_file=$(mktemp)
 {
   echo "Refresh Cargo.lock to the latest compatible versions, including transitive-only updates Dependabot never proposes (it only bumps direct Cargo.toml dependencies)."
   echo ""
+  echo "Own-crate Cargo.toml requirements are aligned to the Cargo.lock versions."
+  echo ""
   echo "Updated crates:"
-  if [ -s "$updated" ]; then cat "$updated"; else echo "- (lockfile entries changed; see the diff)"; fi
+  if [ -s "$updated" ]; then
+    cat "$updated"
+  elif git diff --quiet "origin/$base" HEAD -- Cargo.lock; then
+    echo "- (no Cargo.lock entries changed; own-crate requirements aligned)"
+  else
+    echo "- (lockfile entries changed; see the diff)"
+  fi
   echo ""
   echo "If a Dependabot PR covers the same entries, close whichever goes stale first."
 } >"$body_file"

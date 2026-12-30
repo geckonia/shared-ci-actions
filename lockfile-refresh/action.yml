@@ -1,8 +1,9 @@
 ---
 name: lockfile-refresh
 description: >-
-  Refresh Cargo.lock with cargo update and open or update the
-  refresh PR with a PAT so CI runs on it.
+  Refresh Cargo.lock with cargo update, align own-crate
+  Cargo.toml requirements to it, and open or update the refresh
+  PR with a PAT so CI runs on it.
 author: Tomáš Chvátal
 inputs:
   token:
@@ -40,7 +41,9 @@ inputs:
     default: "."
 outputs:
   changed:
-    description: true when Cargo.lock changed and a PR was opened or reused.
+    description: >-
+      true when Cargo.lock or an own-crate Cargo.toml requirement
+      changed and a PR was opened or reused.
     value: ${{ steps.refresh.outputs.changed }}
   pr:
     description: Refresh PR number, empty when nothing changed.
