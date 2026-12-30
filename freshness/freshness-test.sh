@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests for freshness.sh with stub cargo and stub check-tool
-# binaries recording their calls. The tools live under a stub
+# binaries recording their calls, in a fixture project whose
+# own-crate requirement matches its Cargo.lock. The tools live under a stub
 # CARGO_HOME: freshness.sh runs them by installed path, so a stub
 # cargo recording `machete`, `outdated`, `audit`, or `deny` as its
 # first argument means the alias-shadowable form came back.
@@ -55,12 +56,35 @@ fail() {
   exit 1
 }
 
+mkdir -p "$tmp/project"
+cat > "$tmp/project/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+opensuse-spec-model = "0.5.7"
+serde = "1.0.0"
+EOF
+cat > "$tmp/project/Cargo.lock" <<'EOF'
+[[package]]
+name = "opensuse-spec-model"
+version = "0.5.7"
+
+[[package]]
+name = "serde"
+version = "1.0.219"
+EOF
+run_freshness() {
+  (cd "$tmp/project" && bash "$script_dir/freshness.sh")
+}
+
 # All checks run in fixed order. The prebuilt tools are present
 # as stubs and the pinned cargo-outdated skips its install. The
 # check tools run by binary name, not through cargo.
 : > "$CARGO_LOG"
 INPUT_CHECKS="deny,audit,outdated,machete,lockfile" \
-  bash "$script_dir/freshness.sh" > /dev/null
+  run_freshness > /dev/null
 cat > "$tmp/expected" <<'EOF'
 cargo metadata --locked --format-version 1
 cargo-machete
@@ -72,7 +96,7 @@ diff "$tmp/expected" "$CARGO_LOG" || fail "all-checks call order"
 
 # A subset runs only its tools.
 : > "$CARGO_LOG"
-INPUT_CHECKS="lockfile audit deny" bash "$script_dir/freshness.sh" > /dev/null
+INPUT_CHECKS="lockfile audit deny" run_freshness > /dev/null
 cat > "$tmp/expected" <<'EOF'
 cargo metadata --locked --format-version 1
 cargo-audit audit
@@ -83,7 +107,7 @@ diff "$tmp/expected" "$CARGO_LOG" || fail "subset call order"
 # An advisories-only deny run passes its categories through.
 : > "$CARGO_LOG"
 INPUT_CHECKS="deny" INPUT_DENY_ARGS="check advisories" \
-  bash "$script_dir/freshness.sh" > /dev/null
+  run_freshness > /dev/null
 cat > "$tmp/expected" <<'EOF'
 cargo-deny check advisories
 EOF
@@ -92,7 +116,7 @@ diff "$tmp/expected" "$CARGO_LOG" || fail "deny-args call order"
 # Unknown, empty, and repeated checks fail before any cargo call.
 for bad in "bogus" "" "audit,audit"; do
   : > "$CARGO_LOG"
-  if INPUT_CHECKS="$bad" bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
+  if INPUT_CHECKS="$bad" run_freshness > /dev/null 2>&1; then
     fail "checks input accepted: '$bad'"
   fi
   [ ! -s "$CARGO_LOG" ] || fail "cargo called for bad input: '$bad'"
@@ -105,7 +129,7 @@ for bad in "" "fetch" "check --allow unlicensed" "check --offline" \
     "check advisories advisories" "check all advisories" "check bogus"; do
   : > "$CARGO_LOG"
   if INPUT_CHECKS="deny" INPUT_DENY_ARGS="$bad" \
-      bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
+      run_freshness > /dev/null 2>&1; then
     fail "deny-args input accepted: '$bad'"
   fi
   [ ! -s "$CARGO_LOG" ] || fail "cargo called for bad deny-args: '$bad'"
@@ -113,7 +137,7 @@ done
 
 # A failing check tool fails the script.
 if TOOL_FAIL_ON=cargo-audit INPUT_CHECKS="audit" \
-    bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
+    run_freshness > /dev/null 2>&1; then
   fail "failing cargo-audit accepted"
 fi
 
@@ -129,7 +153,7 @@ STUB
     chmod +x "$tmp/cargo-home/bin/cargo-audit.exe"
     : > "$CARGO_LOG"
     if TOOL_FAIL_ON=cargo-audit INPUT_CHECKS="audit" \
-        bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
+        run_freshness > /dev/null 2>&1; then
       fail "stale .exe masked a failing cargo-audit"
     fi
     if grep -q 'cargo-audit\.exe' "$CARGO_LOG"; then
@@ -155,7 +179,7 @@ printf 'cargo-audit.exe %s\n' "$*" >> "$CARGO_LOG"
 STUB
 chmod +x "$tmp/cargo-home/bin/cargo-audit.exe"
 : > "$CARGO_LOG"
-INPUT_CHECKS="audit" bash "$script_dir/freshness.sh" > /dev/null \
+INPUT_CHECKS="audit" run_freshness > /dev/null \
   || fail "Windows .exe tool rejected"
 grep -qx 'cargo-audit.exe audit' "$CARGO_LOG" \
   || fail "Windows .exe tool not run: $(cat "$CARGO_LOG")"
@@ -164,7 +188,7 @@ rm "$tmp/bin/uname" "$tmp/cargo-home/bin/cargo-audit.exe"
 # check all is a deny category standing alone.
 : > "$CARGO_LOG"
 INPUT_CHECKS="deny" INPUT_DENY_ARGS="check all" \
-  bash "$script_dir/freshness.sh" > /dev/null \
+  run_freshness > /dev/null \
   || fail "deny-args check all rejected"
 grep -qx 'cargo-deny check all' "$CARGO_LOG" \
   || fail "deny check all not run: $(cat "$CARGO_LOG")"
@@ -219,7 +243,7 @@ rm "$tmp/bin/uname"
 # A stale cargo-outdated installs the pin without --force.
 : > "$CARGO_LOG"
 STUB_VERSION=0.18.0 INPUT_CHECKS="outdated" \
-  bash "$script_dir/freshness.sh" > /dev/null
+  run_freshness > /dev/null
 grep -qx 'cargo install cargo-outdated@0.19.0 --locked' "$CARGO_LOG" \
   || fail "stale cargo-outdated not installed: $(cat "$CARGO_LOG")"
 
@@ -230,7 +254,7 @@ for pair in "machete cargo-machete" "audit cargo-audit" "deny cargo-deny"; do
   set -- $pair
   : > "$CARGO_LOG"
   if STALE_TOOL="$2" INPUT_CHECKS="$1" \
-      bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
+      run_freshness > /dev/null 2>&1; then
     fail "stale $2 accepted"
   fi
   [ ! -s "$CARGO_LOG" ] || fail "stale $2 ran its check"
@@ -238,7 +262,7 @@ done
 
 # A missing prebuilt tool fails instead of skipping its check.
 mv "$tmp/cargo-home/bin/cargo-audit" "$tmp/cargo-audit.bak"
-if INPUT_CHECKS="audit" bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
+if INPUT_CHECKS="audit" run_freshness > /dev/null 2>&1; then
   fail "missing cargo-audit accepted"
 fi
 mv "$tmp/cargo-audit.bak" "$tmp/cargo-home/bin/cargo-audit"
@@ -246,7 +270,7 @@ mv "$tmp/cargo-audit.bak" "$tmp/cargo-home/bin/cargo-audit"
 # Validate-only mode names the prebuilt tools to install.
 : > "$tmp/out"
 GITHUB_OUTPUT="$tmp/out" FRESHNESS_VALIDATE_ONLY=1 \
-  INPUT_CHECKS="audit,lockfile" bash "$script_dir/freshness.sh" > /dev/null
+  INPUT_CHECKS="audit,lockfile" run_freshness > /dev/null
 grep -qx 'audit=true' "$tmp/out" || fail "validate output audit"
 grep -qx 'deny=false' "$tmp/out" || fail "validate output deny"
 
@@ -265,13 +289,649 @@ grep -qx 'deny=false' "$tmp/out" || fail "validate output deny"
     | wc -l | tr -d ' ')" -eq 2 ] \
   || fail "validate-only env occurrences"
 if FRESHNESS_VALIDATE_ONLY=yes INPUT_CHECKS="lockfile" \
-    bash "$script_dir/freshness.sh" > /dev/null 2>&1; then
+    run_freshness > /dev/null 2>&1; then
   fail "unknown validate-only value accepted"
 fi
 : > "$CARGO_LOG"
 FRESHNESS_VALIDATE_ONLY=0 INPUT_CHECKS="lockfile" \
-  bash "$script_dir/freshness.sh" > /dev/null
+  run_freshness > /dev/null
 grep -qx 'cargo metadata --locked --format-version 1' "$CARGO_LOG" \
   || fail "validate-only 0 did not run the check"
+
+# Own-crate requirements hold to the Cargo.lock version: a
+# diverged requirement fails the lockfile check naming the
+# requirement and the locked version, and a requirement outside
+# the plain X.Y.Z shape fails closed.
+toml_lock() { python3 "$script_dir/toml-lock.py" "$@"; }
+expect_fail_named() {
+  name=$1
+  pattern=$2
+  shift 2
+  if "$@" > "$tmp/toml-lock.log" 2>&1; then
+    fail "$name accepted"
+  fi
+  grep -qF "$pattern" "$tmp/toml-lock.log" \
+    || fail "$name message: $(cat "$tmp/toml-lock.log")"
+}
+make_case() {
+  case_dir="$tmp/case-$1"
+  rm -rf "$case_dir"
+  mkdir -p "$case_dir"
+}
+run_lockfile_in() {
+  (cd "$1" && INPUT_CHECKS=lockfile bash "$script_dir/freshness.sh")
+}
+
+make_case diverged
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+opensuse-spec-model = "0.5.1"
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "opensuse-spec-model"
+version = "0.5.7"
+EOF
+expect_fail_named "diverged own crate" \
+  "requires opensuse-spec-model 0.5.1, Cargo.lock has 0.5.7" \
+  run_lockfile_in "$case_dir"
+toml_lock rewrite "$case_dir" > /dev/null \
+  || fail "diverged rewrite"
+grep -qx 'opensuse-spec-model = "0.5.7"' "$case_dir/Cargo.toml" \
+  || fail "diverged rewrite content: $(cat "$case_dir/Cargo.toml")"
+run_lockfile_in "$case_dir" > /dev/null \
+  || fail "aligned lockfile check after rewrite"
+
+for req in '>=0.5.1, <0.6' '0.5' '0.5.*' '~0.5.1'; do
+  make_case complex
+  cat > "$case_dir/Cargo.toml" <<EOF
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+opensuse-spec-model = "$req"
+EOF
+  cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "opensuse-spec-model"
+version = "0.5.7"
+EOF
+  expect_fail_named "non-plain requirement $req" \
+    "is not a plain X.Y.Z requirement" \
+    toml_lock check "$case_dir"
+  expect_fail_named "non-plain rewrite $req" \
+    "is not a plain X.Y.Z requirement" \
+    toml_lock rewrite "$case_dir"
+done
+
+# A renamed inline-table path dependency rewrites its version
+# in place, prefix and path preserved.
+make_case rename
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+model = { package = "opensuse-spec-model", path = "../model", version = "^0.5.1" }
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "opensuse-spec-model"
+version = "0.5.7"
+EOF
+toml_lock rewrite "$case_dir" > /dev/null || fail "rename rewrite"
+grep -qF 'version = "^0.5.7"' "$case_dir/Cargo.toml" \
+  || fail "rename rewrite version: $(cat "$case_dir/Cargo.toml")"
+grep -qF 'path = "../model"' "$case_dir/Cargo.toml" \
+  || fail "rename rewrite path"
+toml_lock check "$case_dir" > /dev/null || fail "rename check"
+
+# A workspace.dependencies requirement is judged at its
+# definition; the inheriting member names no version.
+make_case workspace
+mkdir -p "$case_dir/member"
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[workspace]
+members = ["member"]
+
+[workspace.dependencies]
+geectl = "0.5.1"
+EOF
+cat > "$case_dir/member/Cargo.toml" <<'EOF'
+[package]
+name = "member"
+version = "0.1.0"
+
+[dependencies]
+geectl = { workspace = true }
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+EOF
+expect_fail_named "workspace divergence" \
+  "Cargo.toml: workspace.dependencies.geectl requires geectl 0.5.1" \
+  toml_lock check "$case_dir"
+toml_lock rewrite "$case_dir" > /dev/null || fail "workspace rewrite"
+grep -qx 'geectl = "0.5.10"' "$case_dir/Cargo.toml" \
+  || fail "workspace rewrite content"
+grep -qx 'geectl = { workspace = true }' "$case_dir/member/Cargo.toml" \
+  || fail "workspace member rewritten"
+toml_lock check "$case_dir" > /dev/null || fail "workspace check"
+
+# An inherited own crate with no workspace.dependencies entry
+# fails closed.
+make_case inherited-missing
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl = { workspace = true }
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+EOF
+expect_fail_named "inherited without definition" \
+  "defines no geectl entry" toml_lock check "$case_dir"
+
+# Target dependency tables and the dependency-table form
+# rewrite; an exact prefix is preserved.
+make_case target-table
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[target.'cfg(unix)'.dependencies]
+geectl = "=0.5.1"
+
+[dev-dependencies.rpmcrab]
+version = "0.4.0"
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+
+[[package]]
+name = "rpmcrab"
+version = "0.4.8"
+EOF
+toml_lock rewrite "$case_dir" > /dev/null || fail "target rewrite"
+grep -qx 'geectl = "=0.5.10"' "$case_dir/Cargo.toml" \
+  || fail "target rewrite content: $(cat "$case_dir/Cargo.toml")"
+grep -qx 'version = "0.4.8"' "$case_dir/Cargo.toml" \
+  || fail "table-form rewrite content"
+toml_lock check "$case_dir" > /dev/null || fail "target check"
+
+# Missing and repeated lock entries, malformed TOML, and a
+# missing lockfile or manifest fail closed.
+make_case missing-lock-entry
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl = "0.5.10"
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "fixture"
+version = "0.1.0"
+EOF
+expect_fail_named "missing lock entry" \
+  "has no Cargo.lock entry" toml_lock check "$case_dir"
+cat >> "$case_dir/Cargo.lock" <<'EOF'
+
+[[package]]
+name = "geectl"
+version = "0.5.9"
+
+[[package]]
+name = "geectl"
+version = "0.5.10"
+EOF
+expect_fail_named "repeated lock entry" \
+  "has 2 Cargo.lock entries" toml_lock check "$case_dir"
+printf '%s\n' '[dependencies]' 'geectl =' > "$case_dir/Cargo.toml"
+expect_fail_named "malformed manifest" \
+  "is not valid TOML" toml_lock check "$case_dir"
+make_case missing-files
+expect_fail_named "missing lockfile" \
+  "Cargo.lock is missing" toml_lock check "$case_dir"
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "fixture"
+version = "0.1.0"
+EOF
+expect_fail_named "missing manifest" \
+  "no Cargo.toml" toml_lock check "$case_dir"
+
+# A diverged entry outside the rewritable shapes refuses the
+# whole rewrite: the rewritable entry stays untouched.
+make_case unrecognized
+mkdir -p "$case_dir/member"
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl = "0.5.1"
+EOF
+cat > "$case_dir/member/Cargo.toml" <<'EOF'
+dependencies = { rpmcrab = "0.4.0" }
+
+[package]
+name = "member"
+version = "0.1.0"
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+
+[[package]]
+name = "rpmcrab"
+version = "0.4.8"
+EOF
+expect_fail_named "unrecognized rewrite shape" \
+  "is not in a rewritable shape" toml_lock rewrite "$case_dir"
+grep -qx 'geectl = "0.5.1"' "$case_dir/Cargo.toml" \
+  || fail "unrecognized shape rewrote another manifest"
+
+# Nested manifests are scanned; target and .git manifests are
+# not.
+make_case nested
+mkdir -p "$case_dir/crates/member" "$case_dir/target/fixture" \
+  "$case_dir/.git"
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl = "0.5.10"
+EOF
+cat > "$case_dir/crates/member/Cargo.toml" <<'EOF'
+[package]
+name = "member"
+version = "0.1.0"
+
+[dependencies]
+rpmcrab = "0.4.0"
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+
+[[package]]
+name = "rpmcrab"
+version = "0.4.8"
+EOF
+expect_fail_named "nested divergence" \
+  "crates/member/Cargo.toml: dependencies.rpmcrab" \
+  toml_lock check "$case_dir"
+printf '%s\n' '[package]' 'name = "member"' 'version = "0.1.0"' \
+  '' '[dependencies]' 'rpmcrab = "0.4.8"' \
+  > "$case_dir/crates/member/Cargo.toml"
+printf '%s\n' '[dependencies]' 'geectl = "0.5.1"' \
+  > "$case_dir/target/fixture/Cargo.toml"
+printf '%s\n' '[dependencies]' 'geectl = "0.5.1"' \
+  > "$case_dir/.git/Cargo.toml"
+toml_lock check "$case_dir" > /dev/null \
+  || fail "target or .git manifest scanned"
+
+# A path-only own-crate dependency and an own-crate key renamed
+# to another crate name no floor here; an own-crate dependency
+# with neither version nor path fails closed.
+make_case path-only
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl = { path = "../geectl" }
+rpmcrab = { package = "serde", version = "1.0.0" }
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "serde"
+version = "1.0.219"
+EOF
+toml_lock check "$case_dir" > /dev/null || fail "path-only check"
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl = { git = "https://example.invalid/geectl" }
+EOF
+expect_fail_named "versionless own crate" \
+  "names no version requirement" toml_lock check "$case_dir"
+
+# Dotted keys and quoted keys rewrite in the same bounded
+# forms.
+make_case dotted
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl.version = "0.5.1"
+"rpmcrab" = '0.4.0'
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+
+[[package]]
+name = "rpmcrab"
+version = "0.4.8"
+EOF
+toml_lock rewrite "$case_dir" > /dev/null || fail "dotted rewrite"
+grep -qx 'geectl.version = "0.5.10"' "$case_dir/Cargo.toml" \
+  || fail "dotted rewrite content: $(cat "$case_dir/Cargo.toml")"
+grep -qx "\"rpmcrab\" = '0.4.8'" "$case_dir/Cargo.toml" \
+  || fail "quoted rewrite content"
+toml_lock check "$case_dir" > /dev/null || fail "dotted check"
+
+# An aligned rewrite writes nothing, and an unknown mode fails.
+cp "$tmp/project/Cargo.toml" "$tmp/project-before.toml"
+toml_lock rewrite "$tmp/project" > /dev/null || fail "aligned rewrite"
+cmp "$tmp/project-before.toml" "$tmp/project/Cargo.toml" \
+  || fail "aligned rewrite changed the manifest"
+expect_fail_named "unknown mode" "usage:" toml_lock bogus "$tmp/project"
+
+
+# A symlinked manifest is judged through the link in check and
+# refused in rewrite, link and target untouched. A hardlinked
+# manifest is refused in rewrite with both links untouched.
+make_case symlinked-manifest
+cat > "$tmp/symlink-target.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl = "0.5.1"
+EOF
+ln -s "$tmp/symlink-target.toml" "$case_dir/Cargo.toml"
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+EOF
+expect_fail_named "symlinked manifest divergence" \
+  "requires geectl 0.5.1, Cargo.lock has 0.5.10" \
+  toml_lock check "$case_dir"
+expect_fail_named "symlinked manifest rewrite" \
+  "is a symlink" toml_lock rewrite "$case_dir"
+[ -L "$case_dir/Cargo.toml" ] || fail "symlinked manifest link replaced"
+grep -qx 'geectl = "0.5.1"' "$tmp/symlink-target.toml" \
+  || fail "symlinked manifest target rewritten"
+
+make_case hardlinked-manifest
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl = "0.5.1"
+EOF
+ln "$case_dir/Cargo.toml" "$tmp/hardlink-target.toml"
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+EOF
+expect_fail_named "hardlinked manifest rewrite" \
+  "hard link" toml_lock rewrite "$case_dir"
+grep -qx 'geectl = "0.5.1"' "$case_dir/Cargo.toml" \
+  || fail "hardlinked manifest rewritten"
+grep -qx 'geectl = "0.5.1"' "$tmp/hardlink-target.toml" \
+  || fail "hardlinked manifest other link rewritten"
+
+# [patch] requirements are not judged and a symlinked directory
+# is not descended: both bounds pass check with the diverged
+# requirement outside the judged set.
+make_case patch-bound
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[patch.crates-io]
+geectl = { version = "0.5.1" }
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+EOF
+toml_lock check "$case_dir" > "$tmp/toml-lock.log" 2>&1 \
+  || fail "patch requirement judged: $(cat "$tmp/toml-lock.log")"
+grep -q '(0 checked)' "$tmp/toml-lock.log" \
+  || fail "patch bound count: $(cat "$tmp/toml-lock.log")"
+
+make_case symlinked-dir
+mkdir -p "$tmp/linked-member"
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl = "0.5.10"
+EOF
+cat > "$tmp/linked-member/Cargo.toml" <<'EOF'
+[package]
+name = "member"
+version = "0.1.0"
+
+[dependencies]
+geectl = "0.5.1"
+EOF
+ln -s "$tmp/linked-member" "$case_dir/member"
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+EOF
+toml_lock check "$case_dir" > /dev/null \
+  || fail "symlinked directory descended"
+toml_lock rewrite "$case_dir" > /dev/null \
+  || fail "symlinked directory rewrite"
+grep -qx 'geectl = "0.5.1"' "$tmp/linked-member/Cargo.toml" \
+  || fail "symlinked directory manifest rewritten"
+
+# A multiline inline table fails rewrite closed, file untouched.
+make_case multiline-inline
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl = { version = "0.5.1", features = [
+  "serde",
+] }
+EOF
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+EOF
+cp "$case_dir/Cargo.toml" "$tmp/multiline-before.toml"
+expect_fail_named "multiline inline rewrite" \
+  "is not in a rewritable shape" toml_lock rewrite "$case_dir"
+cmp "$tmp/multiline-before.toml" "$case_dir/Cargo.toml" \
+  || fail "multiline inline manifest rewritten"
+
+# A directory named Cargo.toml and a non-regular Cargo.lock
+# fail closed instead of being skipped or opened.
+make_case manifest-directory
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+EOF
+mkdir -p "$case_dir/member/Cargo.toml"
+cat > "$case_dir/Cargo.lock" <<'EOF'
+[[package]]
+name = "fixture"
+version = "0.1.0"
+EOF
+expect_fail_named "manifest directory" \
+  "member/Cargo.toml is not a regular file" toml_lock check "$case_dir"
+make_case lock-directory
+cat > "$case_dir/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+EOF
+mkdir -p "$case_dir/Cargo.lock"
+expect_fail_named "lockfile directory" \
+  "Cargo.lock is not a regular file" toml_lock check "$case_dir"
+
+# alignment-diff accepts exactly the rewrite output for the new
+# lockfile and refuses any other manifest change.
+make_case alignment-diff
+mkdir -p "$case_dir/old" "$case_dir/new"
+cat > "$case_dir/old/Cargo.toml" <<'EOF'
+[package]
+name = "fixture"
+version = "0.1.0"
+
+[dependencies]
+geectl = "0.5.1"
+EOF
+cat > "$case_dir/new/Cargo.lock" <<'EOF'
+[[package]]
+name = "geectl"
+version = "0.5.10"
+EOF
+sed 's/0.5.1/0.5.10/' "$case_dir/old/Cargo.toml" > "$case_dir/new/Cargo.toml"
+toml_lock alignment-diff "$case_dir/old" "$case_dir/new" Cargo.toml \
+  > /dev/null || fail "alignment-only diff refused"
+sed 's/0.5.1/0.5.9/' "$case_dir/old/Cargo.toml" > "$case_dir/new/Cargo.toml"
+expect_fail_named "non-lock alignment diff" \
+  "not own-crate requirement alignment only" \
+  toml_lock alignment-diff "$case_dir/old" "$case_dir/new" Cargo.toml
+sed -e 's/0.5.1/0.5.10/' -e 's/version = "0.1.0"/version = "0.2.0"/' \
+  "$case_dir/old/Cargo.toml" > "$case_dir/new/Cargo.toml"
+expect_fail_named "package edit alignment diff" \
+  "not own-crate requirement alignment only" \
+  toml_lock alignment-diff "$case_dir/old" "$case_dir/new" Cargo.toml
+expect_fail_named "nested lock alignment diff" \
+  "not own-crate requirement alignment only" \
+  toml_lock alignment-diff "$case_dir/old" "$case_dir/new" member/Cargo.lock
+
+# Staging failures write nothing and report without a traceback;
+# a rename failure names the manifests already replaced.
+make_case write-texts
+mkdir -p "$case_dir/a" "$case_dir/b"
+printf 'old a\n' > "$case_dir/a/Cargo.toml"
+printf 'old b\n' > "$case_dir/b/Cargo.toml"
+cat > "$tmp/write-texts-test.py" <<'PYEOF'
+import importlib.util
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("toml_lock", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+root = Path(sys.argv[2])
+first = root / "a" / "Cargo.toml"
+second = root / "b" / "Cargo.toml"
+texts = {first: "new a\n", second: "new b\n"}
+
+real_mkstemp = tempfile.mkstemp
+def refused_mkstemp(**kwargs):
+    raise OSError("staging refused")
+tempfile.mkstemp = refused_mkstemp
+errors = []
+assert module.write_texts(texts, errors) is False
+assert "staging refused" in errors[0], errors
+assert first.read_text() == "old a\n"
+assert second.read_text() == "old b\n"
+tempfile.mkstemp = real_mkstemp
+
+real_lstat = os.lstat
+def refused_lstat(path):
+    raise OSError("stat refused")
+os.lstat = refused_lstat
+errors = []
+assert module.write_texts(texts, errors) is False
+assert "stat refused" in errors[0], errors
+assert first.read_text() == "old a\n"
+os.lstat = real_lstat
+
+real_replace = os.replace
+calls = []
+def failing_replace(source, destination):
+    calls.append(destination)
+    if len(calls) == 2:
+        raise OSError("rename refused")
+    return real_replace(source, destination)
+os.replace = failing_replace
+errors = []
+assert module.write_texts(texts, errors) is False
+assert "rename refused" in errors[0], errors
+assert "already replaced" in errors[0], errors
+assert str(first) in errors[0], errors
+assert first.read_text() == "new a\n"
+assert second.read_text() == "old b\n"
+os.replace = real_replace
+leftovers = list(root.glob("*/.Cargo.toml.*"))
+assert not leftovers, leftovers
+PYEOF
+python3 "$tmp/write-texts-test.py" "$script_dir/toml-lock.py" "$case_dir" \
+  || fail "write_texts staging and rename handling"
+
+# An interpreter without tomllib gets the requirement message,
+# not a traceback.
+mkdir -p "$tmp/no-tomllib"
+printf '%s\n' 'raise ModuleNotFoundError("No module named tomllib")' \
+  > "$tmp/no-tomllib/tomllib.py"
+if PYTHONPATH="$tmp/no-tomllib" toml_lock check "$tmp/project" \
+    > "$tmp/toml-lock.log" 2>&1; then
+  fail "missing tomllib accepted"
+fi
+grep -qx 'python3.11+ with tomllib is required' "$tmp/toml-lock.log" \
+  || fail "missing tomllib message: $(cat "$tmp/toml-lock.log")"
+grep -q 'Traceback' "$tmp/toml-lock.log" \
+  && fail "missing tomllib traceback" || true
+
+# A missing toml-lock.py sibling fails the lockfile check
+# instead of skipping the own-crate comparison.
+mkdir -p "$tmp/no-sibling"
+cp "$script_dir/freshness.sh" "$tmp/no-sibling/freshness.sh"
+run_no_sibling() {
+  (cd "$tmp/project" && INPUT_CHECKS=lockfile \
+    bash "$tmp/no-sibling/freshness.sh")
+}
+expect_fail_named "missing toml-lock sibling" \
+  "toml-lock.py is missing beside freshness.sh" run_no_sibling
 
 echo "freshness tests passed"

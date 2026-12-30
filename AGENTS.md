@@ -130,8 +130,20 @@ shared repository has no Cargo project for them to check.
   so an incomplete copy fails, and holds the copies to one value.
 - Fail closed: an empty or unresolvable `lockfile-crates` `base`,
   an empty `output` or one naming the Cargo.lock, no Cargo.lock at the base or `HEAD` exit non-zero.
-  An unknown, empty, or repeated `freshness` check, `deny-args` outside the cargo-deny check
-  categories, an invalid `codeql` language, build mode, upload value, or language/build-mode pair,
+  An unknown, empty, or repeated `freshness` check, a
+  `freshness` lockfile check holding an own-crate requirement in
+  any shape but plain `X.Y.Z`, an own-crate requirement
+  differing from the single `Cargo.lock` version of that crate,
+  a missing or repeated own-crate lock entry, malformed TOML, a
+  missing `Cargo.lock` or manifest, or one that does not
+  resolve to a regular file, a missing `toml-lock.py` sibling,
+  or a `python3` without `tomllib` (`python3.11+` required;
+  `[patch]` requirements are not judged, symlinked directories
+  are not descended, and a symlinked manifest is read through
+  the link in check, where the `lockfile-refresh` rewrite
+  refuses one holding a diverged requirement), `deny-args` outside the cargo-deny check categories,
+  an invalid `codeql` language, build mode, upload value, or
+  language/build-mode pair,
   `manual` without a `build-command` that builds or a `build-command` outside `manual`, an invalid
   `dependency-review` severity, comment mode, license expression, or package URL, a missing
   `dependency-review` config file, an invalid `typos` `isolated` value or missing config file, an
@@ -154,8 +166,17 @@ shared repository has no Cargo project for them to check.
   next version, a dirty checkout, a bump changing nothing, and a change outside the allowed paths
   exit non-zero; a pre-release or an already-moved main is a no-op success. An empty or
   installation-token `lockfile-refresh` token, a token without push or pull-requests write, a dirty
-  checkout, a reused branch carrying non-lockfile changes, and a refresh changing files besides
-  `Cargo.lock` exit non-zero; an already-fresh lockfile is a no-op success that deletes the reused
+  checkout, a reused branch or a refresh carrying anything but a
+  modified root `Cargo.lock` and modified `Cargo.toml` files
+  whose changes are exactly the own-crate alignment for the new
+  lockfile (an added, deleted, typechanged, or renamed path, a
+  nested `Cargo.lock`, a mode change, and any other `Cargo.toml`
+  content included), a diverged requirement outside the
+  rewritable shapes (a multiline inline table included), a
+  symlinked or hardlinked manifest holding a diverged
+  requirement, a missing `toml-lock.py` sibling, and a `python3`
+  without `tomllib` exit non-zero; a fresh lockfile with aligned own-crate
+  requirements is a no-op success that deletes the reused
   branch. An unknown, empty, or repeated `rust-checks` check, an
   invalid `rust-checks` toolchain, components, or cache boolean,
   cache inputs set with cache off, sccache set with the rust

@@ -1,8 +1,10 @@
 ---
 name: freshness
 description: >-
-  Fail on a stale Cargo.lock, unused, outdated, or vulnerable
-  dependencies, and on cargo-deny policy failures.
+  Fail on a stale Cargo.lock, an own-crate Cargo.toml
+  requirement differing from Cargo.lock, unused, outdated, or
+  vulnerable dependencies, and on cargo-deny policy failures.
+  The lockfile check needs python3.11+ with tomllib.
 author: Tomáš Chvátal
 inputs:
   checks:

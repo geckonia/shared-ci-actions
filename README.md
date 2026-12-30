@@ -186,13 +186,13 @@ version:
 
 ### `freshness`
 
-Fails on a stale `Cargo.lock`, unused dependencies, outdated
-dependencies, advisories, and cargo-deny policy failures. The
-caller checks out the repository and installs the Rust toolchain
-and cache; the action installs cargo-machete, cargo-audit, and
-cargo-deny as pinned prebuilt binaries and runs the `checks`
-input subset in a fixed
-order. The tools run by their installed binary path, never as
+Fails on a stale `Cargo.lock`, an own-crate `Cargo.toml`
+requirement differing from `Cargo.lock`, unused dependencies,
+outdated dependencies, advisories, and cargo-deny policy
+failures. The caller checks out the repository and installs the
+Rust toolchain and cache; the action installs cargo-machete,
+cargo-audit, and cargo-deny as pinned prebuilt binaries and runs
+the `checks` input subset in a fixed order. The tools run by their installed binary path, never as
 `cargo <tool>`: a repository `.cargo/config.toml` alias named
 `audit`, `machete`, `outdated`, or `deny` shadows the external
 subcommand and would replace the check. The `.exe` installed
@@ -208,6 +208,29 @@ options such as `--allow` are rejected. `deny-args: check
 advisories` with `checks: deny` is an advisories-only run against
 a freshly fetched advisory database. Feature selection stays with
 the consuming `deny.toml`; no `--all-features` is added.
+The `lockfile` check holds each Geckonia own-crate requirement
+(`geectl`, `opensuse-spec-model`, `opensuse-source-validator`,
+`rpmcrab`, `rpmcrab-core`, `bugwarden`, `bugwarden-core`,
+`freshcrab`, `freshcrab-api`, `freshcrab-ui`, `buildcrab`,
+`buildcrab-core`, `buildcrab-backends`, `ruprogress-mcp`, and
+`redmine-client`) in every `Cargo.toml` under the working
+directory, `target` and `.git` excluded and symlinked
+directories not descended, to the single version of that crate
+in `Cargo.lock`: `cargo update` moves the lockfile alone, so a
+plain `X.Y.Z` requirement floor (optional `^` or `=` prefix)
+left behind the locked version fails the check. Renamed
+dependencies judge by their `package` name,
+`workspace.dependencies` requirements judge at their definition,
+and target dependency tables count. `[patch]` requirements and
+requirements on other crates are not judged by this comparison.
+A requirement in any other shape, a missing or repeated
+own-crate lock entry, malformed TOML, and a missing
+`Cargo.lock` or manifest, or one that does not resolve to a
+regular file, fail the check; a symlinked manifest is read
+through the link here, unlike the rewrite under
+`lockfile-refresh`, which refuses it. The
+comparison needs `python3.11+` with `tomllib` on the runner and
+fails naming that requirement on an older interpreter.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/freshness@<full-commit-sha> # v3.0.0
@@ -444,8 +467,15 @@ reuses the pushed branch and open PR.
 
 ### `lockfile-refresh`
 
-Refreshes `Cargo.lock` with `cargo update` and opens or updates
-the refresh PR. The token must be a fine-grained PAT with
+Refreshes `Cargo.lock` with `cargo update`, aligns each
+own-crate `Cargo.toml` requirement (the set named under
+`freshness`, `[patch]` requirements excluded and symlinked
+directories not descended) to the locked version, and opens or
+updates the refresh PR. The alignment needs `python3.11+` with
+`tomllib` on the runner. A diverged requirement outside the
+rewritable shapes (a multiline inline table included), and a
+symlinked or hardlinked manifest holding one, fail the refresh
+for a hand alignment instead of being rewritten. The token must be a fine-grained PAT with
 `contents:write` and `pull-requests:write`; installation tokens
 and the workflow `GITHUB_TOKEN` are rejected, since their events
 start no workflows and the PR would never run CI. Token liveness
@@ -453,9 +483,16 @@ is probed before any mutation: push permission from the repos
 API, pull-requests write from a create probe whose head cannot
 be a branch, so the probe never creates a PR. The refresh branch
 is automation-owned: an existing branch whose diff against the
-base touches anything but `Cargo.lock` refuses reuse. A run with
-nothing to update deletes the reused branch, which auto-closes
-its PR. The PR body lists the updated crates from the
+merge base is anything but a modified root `Cargo.lock` and
+modified `Cargo.toml` files whose changes are exactly the
+own-crate alignment for the branch lockfile refuses reuse, as
+does a refresh changing anything else. An added, deleted,
+typechanged, or renamed path, a nested `Cargo.lock`, and a mode
+change refuse on both guards. A run
+with a fresh lockfile and aligned own-crate requirements
+deletes the reused branch, which auto-closes its PR; an
+own-crate alignment alone still opens the PR. The PR body
+states the alignment and lists the updated crates from the
 `lockfile-crates` parser. The calling workflow keeps the
 schedule, concurrency, permissions (`contents: read`; writes use
 the PAT), the full-history checkout of the default branch with
@@ -1621,8 +1658,8 @@ The scripts run under bash and use the Python 3 standard
 library, with one exception: `toolchain-pin` parses workflow
 YAML with PyYAML, which `python3` on the runner must import, and
 fails when it cannot. `read-rust-version`, `post-release-bump`,
-`check-version`, and `toolchain-drift` need Python 3.11 or
-newer for `tomllib`. No GNU-only grep or date flags and no bash
+`check-version`, `toolchain-drift`, `freshness`, and
+`lockfile-refresh` need Python 3.11 or newer for `tomllib`. No GNU-only grep or date flags and no bash
 4 associative arrays, so the scripts run on macOS runners with
 bash 3.2; a recursive `**` component glob in `toolchain-pin`
 `files` or `actionlint` `shellcheck-globs` needs bash 4 globstar

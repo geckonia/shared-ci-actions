@@ -5,8 +5,10 @@
 # pinned prebuilt binaries; cargo-outdated has no prebuilt
 # manifest in the installer, so this script installs its pin
 # with --locked and skips the install when the pinned binary is
-# present. A check failure fails the step; no check reports
-# without failing.
+# present. The lockfile check also holds each own-crate
+# Cargo.toml requirement to the Cargo.lock version through the
+# sibling toml-lock.py. A check failure fails the step; no check
+# reports without failing.
 #
 # The check tools run by their installed binary path, never as
 # `cargo <tool>`: a repository .cargo/config.toml alias named audit,
@@ -176,6 +178,12 @@ fi
 if [ "$want_lockfile" -eq 1 ]; then
   echo "Lockfile is up to date"
   cargo metadata --locked --format-version 1 > /dev/null
+  script_dir=$(cd "$(dirname "$0")" && pwd)
+  if [ ! -f "$script_dir/toml-lock.py" ]; then
+    echo "toml-lock.py is missing beside freshness.sh: $script_dir/toml-lock.py" >&2
+    exit 2
+  fi
+  python3 "$script_dir/toml-lock.py" check .
 fi
 if [ "$want_machete" -eq 1 ]; then
   echo "No unused dependencies"
