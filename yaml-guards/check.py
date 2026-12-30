@@ -137,6 +137,28 @@ def load(path):
             raise CheckError(
                 f"{path}: input {name} is not a mapping"
             )
+    if isinstance(trigger, dict):
+        call = get_ci(trigger, "workflow_call")
+        if call is not None and not isinstance(call, dict):
+            raise CheckError(
+                f"{path}: workflow_call is not a mapping"
+            )
+        if isinstance(call, dict):
+            for section in ("inputs", "secrets"):
+                value = get_ci(call, section)
+                if value is not None and \
+                        not isinstance(value, dict):
+                    raise CheckError(
+                        f"{path}: workflow_call {section} "
+                        "is not a mapping"
+                    )
+                for name, spec in (value or {}).items():
+                    if not isinstance(spec, dict):
+                        raise CheckError(
+                            f"{path}: workflow_call "
+                            f"{section[:-1]} {name} "
+                            "is not a mapping"
+                        )
     return document
 
 
@@ -189,6 +211,25 @@ def has_ci(container, key):
 def mapping(document, name):
     value = get_ci(document, name)
     return value if isinstance(value, dict) else {}
+
+
+def call_mapping(document, section):
+    trigger = get_ci(document, "on")
+    if not isinstance(trigger, dict):
+        return {}
+    call = get_ci(trigger, "workflow_call")
+    if not isinstance(call, dict):
+        return {}
+    value = get_ci(call, section)
+    return value if isinstance(value, dict) else {}
+
+
+def inputs_of(document):
+    # A composite action carries inputs at the top level; a
+    # reusable workflow carries them under workflow_call.
+    if has_ci(document, "inputs"):
+        return mapping(document, "inputs")
+    return call_mapping(document, "inputs")
 
 
 def jobs(document):
@@ -946,36 +987,41 @@ def run(mode, args):
 
     if mode == "action-inputs":
         document = load(args[0])
-        for key in mapping(document, "inputs"):
+        for key in inputs_of(document):
             print(key_name(key))
         return 0
 
-    if mode == "input":
+    if mode in ("input", "secret"):
         # input FILE NAME required=true|false default=VALUE|none
+        # secret FILE NAME required=true|false
         path, name = args[0], args[1]
-        want = parse_want(args[2:], {"required", "default"})
-        inputs = mapping(load(path), "inputs")
-        spec = get_ci(inputs, name)
+        allowed = {"required", "default"} \
+            if mode == "input" else {"required"}
+        want = parse_want(args[2:], allowed)
+        document = load(path)
+        specs = inputs_of(document) if mode == "input" \
+            else call_mapping(document, "secrets")
+        spec = get_ci(specs, name)
         if not isinstance(spec, dict):
-            return fail(f"{path}: no input {name}")
+            return fail(f"{path}: no {mode} {name}")
         if "required" in want:
             got = stringify(get_ci(spec, "required"))
             if got != want["required"]:
                 return fail(
-                    f"{path}: input {name} required is {got}, "
+                    f"{path}: {mode} {name} required is {got}, "
                     f"want {want['required']}"
                 )
         if "default" in want:
             if want["default"] == "none":
                 if has_ci(spec, "default"):
                     return fail(
-                        f"{path}: input {name} carries a default"
+                        f"{path}: {mode} {name} carries a default"
                     )
             elif stringify(get_ci(spec, "default")) \
                     != want["default"] \
                     or not has_ci(spec, "default"):
                 return fail(
-                    f"{path}: input {name} default is "
+                    f"{path}: {mode} {name} default is "
                     f"{get_ci(spec, 'default')!r}, "
                     f"want {want['default']!r}"
                 )
@@ -983,7 +1029,7 @@ def run(mode, args):
 
     if mode == "no-other-defaults":
         path, allowed = args
-        for name, spec in mapping(load(path), "inputs").items():
+        for name, spec in inputs_of(load(path)).items():
             if key_name(name) != allowed and isinstance(spec, dict) \
                     and has_ci(spec, "default"):
                 return fail(

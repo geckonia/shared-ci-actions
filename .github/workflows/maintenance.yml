@@ -1,0 +1,449 @@
+# Weekly maintenance in one reusable workflow: freshness,
+# lockfile refresh, toolchain-pin, upstream pin bumps, and a
+# repository bump command. The calling repository schedules
+# this workflow once; each job is independent, with no needs
+# between them, so one job failing does not skip or cancel
+# the others and the run conclusion is the one failure
+# signal. The caller concurrency group serializes whole
+# runs of one caller. The lockfile-refresh and pin-bump
+# jobs also hold concurrency groups keyed by automation
+# branch, so two callers, or two pin entries naming one
+# branch, queue instead of racing that branch. The
+# command-bump branch is command-owned, so its group is
+# keyed by caller workflow alone.
+#
+# Every job checks out the calling repository with no
+# persisted credentials, then checks out this repository at
+# the pinned workflow commit into .shared-ci-actions and
+# runs the composite actions from there, so the actions and
+# the workflow move at one version. The .shared-ci-actions
+# path is reserved in the calling checkout and is excluded
+# from git status through .git/info/exclude, so the
+# dirty-checkout guards in the write actions judge the
+# calling tree alone. The freshness and lockfile-refresh
+# jobs run at the calling repository root: the Cargo
+# project and its Cargo.lock sit there, and the lockfile
+# refresh branch is fixed as lockfile-refresh. The
+# toolchain-pin job scans the calling repository
+# .github/workflows files only and requires a
+# dtolnay/rust-toolchain pin in one of them; a caller
+# whose workflows carry no such pin sets
+# enable-toolchain-pin: false. The dtolnay pin inside
+# setup-rust lives in this repository and is not a
+# second pin in the calling files.
+#
+# Writes authenticate with the automation-token secret, a
+# fine-grained PAT with contents and pull-requests write on
+# the calling repository: a PR opened with GITHUB_TOKEN
+# starts no workflows, so CI would never run on it. The
+# token-name input names the caller secret in error
+# messages; set it to the secret actually mapped, for
+# example PIN_BUMP_PAT for a pin-only caller. The secret
+# is required even when every write job is disabled: a
+# read-only caller maps github.token as a dummy, and
+# pat-check rejects that token if a write job is enabled
+# with it still mapped. GITHUB_TOKEN stays contents:
+# read in every job.
+name: maintenance
+
+on:
+  workflow_call:
+    inputs:
+      enable-freshness:
+        description: Run the freshness job.
+        required: false
+        type: boolean
+        default: true
+      enable-lockfile-refresh:
+        description: Run the lockfile-refresh job.
+        required: false
+        type: boolean
+        default: true
+      enable-toolchain-pin:
+        description: >-
+          Run the toolchain-pin job. It requires a
+          dtolnay/rust-toolchain pin in the calling
+          repository workflow files; set false when the
+          calling workflows carry no such pin.
+        required: false
+        type: boolean
+        default: true
+      enable-pin-bump:
+        description: Run the pin-bump job when pins is non-empty.
+        required: false
+        type: boolean
+        default: true
+      enable-command-bump:
+        description: Run the command-bump job when bump-command is set.
+        required: false
+        type: boolean
+        default: true
+      token-name:
+        description: >-
+          Caller secret name named in PAT error messages.
+          Set it to the secret actually mapped, for example
+          PIN_BUMP_PAT for a pin-only caller.
+        required: false
+        type: string
+        default: LOCKFILE_REFRESH_PAT
+      rust-toolchain:
+        description: >-
+          Toolchain for the freshness and lockfile-refresh
+          jobs. A set rust-version-manifest overrides it in
+          both jobs, and lockfile-rust-toolchain overrides
+          it in the lockfile-refresh job alone.
+        required: false
+        type: string
+        default: stable
+      rust-version-manifest:
+        description: >-
+          Cargo manifest holding rust-version. When set, the
+          toolchain is read from the manifest with
+          read-rust-version instead of rust-toolchain.
+        required: false
+        type: string
+        default: ''
+      lockfile-rust-toolchain:
+        description: >-
+          Toolchain for the lockfile-refresh job alone.
+          Empty uses the manifest toolchain, or
+          rust-toolchain when no manifest is set.
+        required: false
+        type: string
+        default: ''
+      freshness-checks:
+        description: Freshness checks, as the freshness action checks input.
+        required: false
+        type: string
+        default: lockfile,machete,outdated,audit,deny
+      freshness-deny-args:
+        description: Freshness deny categories, as the freshness action deny-args input.
+        required: false
+        type: string
+        default: check
+      freshness-cache:
+        description: Run the shared cargo cache in the freshness job.
+        required: false
+        type: boolean
+        default: true
+      freshness-extra-command:
+        description: >-
+          Shell command run in the freshness job after the
+          freshness action, for repository pin checks. Empty
+          runs none. A freshness failure skips it.
+        required: false
+        type: string
+        default: ''
+      lockfile-title:
+        description: Lockfile refresh PR title and commit subject.
+        required: false
+        type: string
+        default: "chore(deps): refresh Cargo.lock"
+      lockfile-auto-merge:
+        description: Enable rebase auto-merge on the lockfile refresh PR.
+        required: false
+        type: boolean
+        default: false
+      toolchain-pin-max-age-days:
+        description: >-
+          Oldest accepted dtolnay pin age in days. Zero is
+          resolve-only, for a tag pin Dependabot tracks.
+        required: false
+        type: string
+        default: "45"
+      toolchain-pin-branch:
+        description: Upstream branch the dtolnay pin tracks.
+        required: false
+        type: string
+        default: stable
+      pins:
+        description: >-
+          JSON array of upstream pin entries for the pin-bump
+          job. Each entry requires name, upstream,
+          current-command, update-command, paths, and
+          branch; tag-pattern, title, body, and auto-merge
+          take the pin-bump action defaults when omitted.
+          paths is newline-separated with a non-blank line.
+          upstream is owner/name and branch is a valid
+          branch name other than the default branch and
+          lockfile-refresh; the entry shape is validated
+          before checkout. Names and branches are unique
+          per entry and entries carry no other keys: the
+          caller keeps both, unchecked. An empty array
+          skips the job.
+        required: false
+        type: string
+        default: '[]'
+      bump-command:
+        description: >-
+          Repository bump command, for registry pins the
+          upstream-tag pin-bump shape does not model. It runs
+          in a full-history default-branch checkout after
+          pat-check, with GH_TOKEN set to the automation
+          token and DEFAULT_BRANCH and TOKEN_NAME set. The
+          command owns its branch reuse guard, commit, push,
+          and PR. Empty skips the job.
+        required: false
+        type: string
+        default: ''
+    secrets:
+      automation-token:
+        description: >-
+          Fine-grained PAT with contents and pull-requests
+          write on the calling repository. Required even
+          when every write job is disabled; a read-only
+          caller maps github.token as a dummy.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  freshness:
+    if: inputs.enable-freshness
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out shared-ci-actions at the workflow pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared-ci-actions
+          persist-credentials: false
+      - name: Exclude the shared checkout from git status
+        run: |
+          exclude=$(git rev-parse --git-path info/exclude)
+          printf '%s\n' '/.shared-ci-actions/' >> "$exclude"
+      - id: toolchain
+        if: inputs.rust-version-manifest != ''
+        uses: ./.shared-ci-actions/read-rust-version
+        with:
+          manifest: ${{ inputs.rust-version-manifest }}
+      - uses: ./.shared-ci-actions/setup-rust
+        with:
+          toolchain: ${{ steps.toolchain.outputs.value || inputs.rust-toolchain }}
+          cache: ${{ inputs.freshness-cache }}
+      - uses: ./.shared-ci-actions/freshness
+        with:
+          checks: ${{ inputs.freshness-checks }}
+          deny-args: ${{ inputs.freshness-deny-args }}
+      - id: extra
+        if: inputs.freshness-extra-command != ''
+        name: Repository freshness checks
+        env:
+          EXTRA_COMMAND: ${{ inputs.freshness-extra-command }}
+        run: bash -euo pipefail -c "$EXTRA_COMMAND"
+
+  lockfile-refresh:
+    if: inputs.enable-lockfile-refresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency:
+      group: maintenance-branch-lockfile-refresh
+      cancel-in-progress: false
+      queue: max
+    steps:
+      # Full history on the default branch: the reuse guard
+      # diffs against origin/<default>, and the refresh
+      # branch forks the default branch, not the ref a
+      # manual dispatch ran on.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out shared-ci-actions at the workflow pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared-ci-actions
+          persist-credentials: false
+      - name: Exclude the shared checkout from git status
+        run: |
+          exclude=$(git rev-parse --git-path info/exclude)
+          printf '%s\n' '/.shared-ci-actions/' >> "$exclude"
+      - id: toolchain
+        if: inputs.rust-version-manifest != '' && inputs.lockfile-rust-toolchain == ''
+        uses: ./.shared-ci-actions/read-rust-version
+        with:
+          manifest: ${{ inputs.rust-version-manifest }}
+      - uses: ./.shared-ci-actions/setup-rust
+        with:
+          toolchain: ${{ inputs.lockfile-rust-toolchain || steps.toolchain.outputs.value || inputs.rust-toolchain }}
+          cache: "false"
+      - uses: ./.shared-ci-actions/lockfile-refresh
+        with:
+          token: ${{ secrets.automation-token }}
+          token-name: ${{ inputs.token-name }}
+          branch: lockfile-refresh
+          title: ${{ inputs.lockfile-title }}
+          auto-merge: ${{ inputs.lockfile-auto-merge }}
+
+  toolchain-pin:
+    if: inputs.enable-toolchain-pin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out shared-ci-actions at the workflow pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared-ci-actions
+          persist-credentials: false
+      - name: Exclude the shared checkout from git status
+        run: |
+          exclude=$(git rev-parse --git-path info/exclude)
+          printf '%s\n' '/.shared-ci-actions/' >> "$exclude"
+      - uses: ./.shared-ci-actions/toolchain-pin
+        with:
+          max-age-days: ${{ inputs.toolchain-pin-max-age-days }}
+          branch: ${{ inputs.toolchain-pin-branch }}
+          token: ${{ github.token }}
+
+  pin-bump:
+    name: Bump ${{ matrix.name }} pin
+    if: inputs.enable-pin-bump && inputs.pins != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    concurrency:
+      group: maintenance-branch-${{ matrix.branch }}
+      cancel-in-progress: false
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.pins) }}
+    steps:
+      - name: Validate the pin entry
+        env:
+          PIN_NAME: ${{ matrix.name }}
+          PIN_UPSTREAM: ${{ matrix.upstream }}
+          PIN_CURRENT_COMMAND: ${{ matrix.current-command }}
+          PIN_UPDATE_COMMAND: ${{ matrix.update-command }}
+          PIN_PATHS: ${{ matrix.paths }}
+          PIN_BRANCH: ${{ matrix.branch }}
+          PIN_AUTO_MERGE: ${{ matrix.auto-merge }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          trim() {
+            local value=$1
+            value=${value#"${value%%[![:space:]]*}"}
+            value=${value%"${value##*[![:space:]]}"}
+            printf '%s' "$value"
+          }
+          fail() { echo "pins entry $PIN_NAME: $*" >&2; exit 1; }
+          [ -n "$(trim "$PIN_NAME")" ] \
+            || { echo "pins entry is missing name" >&2; exit 1; }
+          [ -n "$(trim "$PIN_UPSTREAM")" ] || fail "missing upstream"
+          [[ $PIN_UPSTREAM =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*/\.?[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] \
+            || fail "upstream '$PIN_UPSTREAM' is not owner/name"
+          [ -n "$(trim "$PIN_CURRENT_COMMAND")" ] \
+            || fail "missing current-command"
+          [ -n "$(trim "$PIN_UPDATE_COMMAND")" ] \
+            || fail "missing update-command"
+          paths=0
+          while IFS= read -r line; do
+            [ -n "$(trim "$line")" ] && paths=$((paths + 1))
+          done <<< "$PIN_PATHS"
+          [ "$paths" -gt 0 ] || fail "paths has no non-blank line"
+          [ -n "$(trim "$PIN_BRANCH")" ] || fail "missing branch"
+          case $PIN_BRANCH in
+            @|HEAD|-*|*..*|*~*|*^*|*:*|*\?*|*\**|*\[*|*\\*|*" "*|*/|/*|*.|*.lock|*//*)
+              fail "branch '$PIN_BRANCH' is not a valid branch name" ;;
+          esac
+          git check-ref-format "refs/heads/$PIN_BRANCH" 2>/dev/null \
+            || fail "branch '$PIN_BRANCH' is not a valid branch name"
+          [ "$PIN_BRANCH" != "$DEFAULT_BRANCH" ] \
+            || fail "branch '$PIN_BRANCH' is the default branch"
+          [ "$PIN_BRANCH" != lockfile-refresh ] \
+            || fail "branch 'lockfile-refresh' belongs to the lockfile-refresh job"
+          case $PIN_AUTO_MERGE in
+            ''|true|false) ;;
+            *) fail "auto-merge must be true or false" ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out shared-ci-actions at the workflow pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared-ci-actions
+          persist-credentials: false
+      - name: Exclude the shared checkout from git status
+        run: |
+          exclude=$(git rev-parse --git-path info/exclude)
+          printf '%s\n' '/.shared-ci-actions/' >> "$exclude"
+      - uses: ./.shared-ci-actions/pin-bump
+        with:
+          token: ${{ secrets.automation-token }}
+          token-name: ${{ inputs.token-name }}
+          upstream: ${{ matrix.upstream }}
+          tag-pattern: ${{ matrix.tag-pattern }}
+          current-command: ${{ matrix.current-command }}
+          update-command: ${{ matrix.update-command }}
+          paths: ${{ matrix.paths }}
+          branch: ${{ matrix.branch }}
+          title: ${{ matrix.title }}
+          body: ${{ matrix.body }}
+          auto-merge: ${{ matrix.auto-merge }}
+
+  command-bump:
+    if: inputs.enable-command-bump && inputs.bump-command != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    concurrency:
+      group: ${{ github.workflow }}-command-bump
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out shared-ci-actions at the workflow pin
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared-ci-actions
+          persist-credentials: false
+      - name: Exclude the shared checkout from git status
+        run: |
+          exclude=$(git rev-parse --git-path info/exclude)
+          printf '%s\n' '/.shared-ci-actions/' >> "$exclude"
+      - uses: ./.shared-ci-actions/pat-check
+        with:
+          token: ${{ secrets.automation-token }}
+          token-name: ${{ inputs.token-name }}
+      - name: Run the repository bump command
+        env:
+          BUMP_COMMAND: ${{ inputs.bump-command }}
+          GH_TOKEN: ${{ secrets.automation-token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TOKEN_NAME: ${{ inputs.token-name }}
+        run: bash -euo pipefail -c "$BUMP_COMMAND"

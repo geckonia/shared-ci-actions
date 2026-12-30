@@ -93,6 +93,8 @@ test "$(yaml_check jobs "$here/mutants.yml")" = 'mutants,report' \
   || fail "mutants template jobs"
 test "$(yaml_check jobs "$here/cache-audit.yml")" = 'cache-audit' \
   || fail "cache-audit template jobs"
+test "$(yaml_check jobs "$here/maintenance.yml")" = 'maintenance' \
+  || fail "maintenance template jobs"
 # Conditions and dependencies are enumerated exactly in
 # every template: a check step conditional on the event
 # skips on pull requests while the job and gate read
@@ -138,7 +140,11 @@ yaml_check if-exact "$here/cache-audit.yml" \
   || fail "cache-audit template conditions"
 yaml_check needs-exact "$here/cache-audit.yml" \
   || fail "cache-audit template needs"
-for template in rust-ci.yml docker.yml codeql.yml mutants.yml cache-audit.yml; do
+yaml_check if-exact "$here/maintenance.yml" \
+  || fail "maintenance template conditions"
+yaml_check needs-exact "$here/maintenance.yml" \
+  || fail "maintenance template needs"
+for template in rust-ci.yml docker.yml codeql.yml mutants.yml cache-audit.yml maintenance.yml; do
   yaml_check template-uses "$here/$template" \
     || fail "$template uses is not the placeholder"
 done
@@ -150,6 +156,10 @@ for template in rust-ci.yml docker.yml codeql.yml mutants.yml cache-audit.yml; d
   test "$versions" = "v3.0.0" \
     || fail "$template pin versions are not one v3.0.0: $versions"
 done
+versions=$(grep -o 'shared-ci-actions/[^@]*@<full-commit-sha> # v[0-9.]*' \
+  "$here/maintenance.yml" | grep -o 'v[0-9.]*$' | sort -u)
+test "$versions" = "v3.7.0" \
+  || fail "maintenance.yml pin versions are not one v3.7.0: $versions"
 # Each named pin is present: one version across the template
 # still passes when a pin line disappears. The parser count
 # matches the commented-line count, so a respelled extra copy
@@ -179,10 +189,11 @@ assert_pin docker.yml 'actions/checkout@<full-commit-sha>' 1 v7.0.1
 # Every template pin is a placeholder the copying repository
 # fills at one release: a real SHA here is tracked by no
 # Dependabot entry and goes stale silently.
-for template in rust-ci.yml docker.yml codeql.yml mutants.yml cache-audit.yml; do
+for template in rust-ci.yml docker.yml codeql.yml mutants.yml cache-audit.yml maintenance.yml; do
   yaml_check no-uses-sha "$here/$template" \
     || fail "$template carries a real pin SHA instead of the placeholder"
 done
+assert_pin maintenance.yml 'geckonia/shared-ci-actions/.github/workflows/maintenance.yml@<full-commit-sha>' 1 v3.7.0
 assert_pin mutants.yml 'actions/upload-artifact@<full-commit-sha>' 2 v7.0.2
 assert_pin mutants.yml 'actions/download-artifact@<full-commit-sha>' 1 v8.0.2
 # The mutants matrix is concurrency-capped: the organisation
@@ -298,6 +309,74 @@ for template in mutants.yml cache-audit.yml; do
       || fail "$template does not wire: $line"
   done
 done
+# The maintenance template queues the same way, in a
+# workflow-only group: a dispatch off any ref queues behind
+# the scheduled run instead of racing its automation
+# branches.
+test "$(yaml_check triggers "$here/maintenance.yml")" = 'schedule,workflow_dispatch' \
+  || fail "maintenance template triggers are not exactly schedule+workflow_dispatch"
+# shellcheck disable=SC2016
+for line in \
+    '  schedule:' \
+    '    - cron: "17 5 * * 1"' \
+    '  workflow_dispatch:' \
+    'permissions:' \
+    '  contents: read' \
+    'concurrency:' \
+    '  group: ${{ github.workflow }}' \
+    '  cancel-in-progress: false' \
+    '  queue: max'; do
+  grep -qxF "$line" "$here/maintenance.yml" \
+    || fail "maintenance template does not wire: $line"
+done
+# Every enable-* opt-out is shown as a commented example:
+# the toolchain-pin job defaults on and requires a
+# dtolnay pin in the calling workflow files, so the
+# opt-out shape is part of the template contract.
+for line in \
+    '      # enable-freshness: false' \
+    '      # enable-lockfile-refresh: false' \
+    '      # enable-toolchain-pin: false' \
+    '      # enable-pin-bump: false' \
+    '      # enable-command-bump: false'; do
+  grep -qxF "$line" "$here/maintenance.yml" \
+    || fail "maintenance template does not show opt-out: $line"
+done
+# The reusable call, the token-name, and the secret mapping
+# sit on the maintenance job itself.
+# shellcheck disable=SC2016
+assert_job_lines_maintenance() {
+  local block line
+  block=$(job_block maintenance "$here/maintenance.yml")
+  [ -n "$block" ] || fail "maintenance template has no maintenance job"
+  for line in \
+      '    uses: geckonia/shared-ci-actions/.github/workflows/maintenance.yml@<full-commit-sha> # v3.7.0' \
+      '      token-name: LOCKFILE_REFRESH_PAT' \
+      '    secrets:' \
+      '      automation-token: ${{ secrets.LOCKFILE_REFRESH_PAT }}'; do
+    grep -qxF "$line" <<< "$block" \
+      || fail "maintenance template job does not wire: $line"
+  done
+}
+assert_job_lines_maintenance
+# The ci maintenance job enables toolchain-pin explicitly
+# and disables the other jobs, so the self-test leg cannot
+# vacate to all-skipped green on a default flip;
+# workflow-guards pins the defaults themselves.
+ci_maintenance_block=$(job_block maintenance \
+  "$here/../.github/workflows/ci.yml")
+[ -n "$ci_maintenance_block" ] \
+  || fail "ci workflow has no maintenance job"
+for line in \
+    '    uses: ./.github/workflows/maintenance.yml' \
+    '      enable-freshness: false' \
+    '      enable-lockfile-refresh: false' \
+    '      enable-toolchain-pin: true' \
+    '      enable-pin-bump: false' \
+    '      enable-command-bump: false'; do
+  grep -qxF "$line" <<< "$ci_maintenance_block" \
+    || fail "ci maintenance job does not wire: $line"
+done
 grep -qxF '  queue: max' "$here/../.github/workflows/cache-audit.yml" \
   || fail "cache-audit workflow does not wire:   queue: max"
 test "$(yaml_check triggers "$here/../.github/workflows/cache-audit.yml")" = 'schedule,workflow_dispatch' \
@@ -309,7 +388,7 @@ sha256_stdin() {
     shasum -a 256 | cut -d' ' -f1
   fi
 }
-# Structural backstop: both scheduled templates and the
+# Structural backstop: the scheduled templates and the
 # cache-audit workflow copy are pinned whole-file, so
 # wiring moved between jobs, steps or blocks, or a
 # top-level key inserted, fails even where no named
@@ -321,6 +400,9 @@ test "$(sha256_stdin <"$here/mutants.yml")" \
 test "$(sha256_stdin <"$here/cache-audit.yml")" \
   = 68aa0cf741c6a2e1bd16efc9dc4c18666e4180b9ddc094f7e6d203c7939ead86 \
   || fail "cache-audit template changed; update the pin if intentional"
+test "$(sha256_stdin <"$here/maintenance.yml")" \
+  = 95f9938dea5567271ba2484ea02e897bd4f21c333989231dd15916d51a8b4d8e \
+  || fail "maintenance template changed; update the pin if intentional"
 test "$(sha256_stdin <"$here/../.github/workflows/cache-audit.yml")" \
   = 610e891edee70e76c6bbc50c10c62ea049122b017765c79135453dd8e2b2d569 \
   || fail "cache-audit workflow changed; update the pin if intentional"
@@ -397,7 +479,7 @@ done
 # shellcheck disable=SC2016
 for line in \
     '    concurrency:' \
-    '      group: ${{ github.workflow }}-${{ matrix.name }}' \
+    '      group: maintenance-branch-${{ matrix.branch }}' \
     '      cancel-in-progress: false' \
     '      queue: max'; do
   grep -qxF "$line" "$here/../.github/workflows/pin-bump.yml" \
