@@ -129,6 +129,52 @@ class DecisionTest(unittest.TestCase):
         self.assertEqual(decide(ATTEST_OK="false"), "true")
 
 
+def platform_program():
+    text = WORKFLOW.read_text()
+    match = re.search(
+        r"jq -r \\\n\s+'(if \.os and \.architecture then.*?)' \|\| echo unknown",
+        text,
+        re.S,
+    )
+    assert match, "platform jq program not found"
+    return match.group(1)
+
+
+class PlatformTest(unittest.TestCase):
+    def platform(self, config):
+        result = subprocess.run(
+            ["jq", "-r", platform_program()],
+            input=json.dumps(config),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return result.stdout.strip()
+
+    def test_amd64(self):
+        self.assertEqual(
+            self.platform({"os": "linux", "architecture": "amd64"}),
+            "linux/amd64",
+        )
+
+    def test_arm64_default_variant_normalized(self):
+        self.assertEqual(
+            self.platform(
+                {"os": "linux", "architecture": "arm64", "variant": "v8"}
+            ),
+            "linux/arm64",
+        )
+
+    def test_arm64_without_variant(self):
+        self.assertEqual(
+            self.platform({"os": "linux", "architecture": "arm64"}),
+            "linux/arm64",
+        )
+
+    def test_unknown_config(self):
+        self.assertEqual(self.platform({}), "unknown")
+
+
 class FactsTest(unittest.TestCase):
     def facts(self, manifest):
         result = subprocess.run(

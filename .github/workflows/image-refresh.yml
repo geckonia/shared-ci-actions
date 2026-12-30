@@ -240,11 +240,14 @@ jobs:
             if [ "$vplatforms" = single ]; then
               # A single manifest carries no platform list; the
               # image config names its platform. Unknown rebuilds.
-              platform=$(docker buildx imagetools inspect "$IMAGE:$version" \
+              # arm64/v8 is the default variant and normalizes
+              # to linux/arm64, matching the matrix spelling.
+              platform=$(docker buildx imagetools inspect "$IMAGE@$vdigest" \
                 --format '{{json .Image}}' 2>/dev/null | jq -r \
                 'if .os and .architecture then
                    "\(.os)/\(.architecture)" +
-                   (if .variant then "/\(.variant)" else "" end)
+                   (if .variant and (.architecture != "arm64" or .variant != "v8")
+                    then "/\(.variant)" else "" end)
                  else "unknown" end' || echo unknown)
               vplatforms="single:$platform"
             fi
