@@ -62,6 +62,12 @@ while IFS= read -r crate; do
       esac
       echo "$crate $VERSION already on crates.io, skipping" ;;
     404)
+      # The published .crate must carry the license text: a
+      # workspace-root LICENSE does not reach member crates.
+      package_files=$(cargo package --list -p "$crate" --locked) \
+        || fail "cannot list package files for crate '$crate'"
+      grep -qiE '^(LICENSE|LICENCE|COPYING)([-._].*)?$' <<<"$package_files" \
+        || fail "crate '$crate' package ships no license file; add LICENSE to the crate root"
       echo "publishing $crate $VERSION"
       # Arguments split on whitespace by design: flags, not
       # paths. Globbing is off so a flag value cannot expand.

@@ -17,6 +17,11 @@ EOF
 cat >"$tmp/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$CARGO_LOG"
+if [ "$1" = package ]; then
+  [ -n "${FAKE_NO_LICENSE:-}" ] || printf 'Cargo.toml\nLICENSE\nsrc/lib.rs\n'
+  [ -n "${FAKE_NO_LICENSE:-}" ] && printf 'Cargo.toml\nsrc/lib.rs\n'
+  exit 0
+fi
 if [ "$1" = metadata ]; then
   printf '{"packages":[{"name":"aaa","version":"%s"},{"name":"bbb","version":"%s"}]}' \
     "${FAKE_AAA_VERSION:-1.2.3}" "${FAKE_BBB_VERSION:-1.2.3}"
@@ -77,5 +82,11 @@ grep -qF 'CRATES_PUBLISH_API: "https://crates.io/api/v1"' "$here/action.yml" \
 # inherited job environment hanging or killing the retry path.
 grep -qF 'CRATES_PUBLISH_RETRY_SLEEP: ""' "$here/action.yml" \
   || fail "action does not pin the retry-sleep hook against inherited job env"
+
+# A crate whose package ships no license file must not publish.
+: >"$tmp/cargo.log"
+FAKE_NO_LICENSE=1 run >"$tmp/log" 2>&1 && fail "license-less crate published"
+grep -q 'ships no license file' "$tmp/log" || fail "license message"
+grep -q '^publish' "$tmp/cargo.log" && fail "license-less crate reached publish" || true
 
 echo "crates-publish tests passed"
