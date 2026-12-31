@@ -4,7 +4,7 @@
 set -euo pipefail
 
 checks_input="${INPUT_CHECKS:-}"
-normalized=$(printf '%s' "$checks_input" | tr ',\n\t' '   ')
+normalized=$(printf '%s' "$checks_input" | tr ',\r\n\t' '    ')
 read -r -a requested <<< "$normalized"
 if [ "${#requested[@]}" -eq 0 ]; then
   echo "checks input is empty" >&2

@@ -1374,9 +1374,10 @@ actionlint and narration run in the working directory; typos
 and the input validators run at the checkout root, the git
 top level of the working directory, where their config paths
 resolve, so a working directory in a subdirectory resolves
-them at the enclosing checkout top level. Outside a git
-checkout the working directory is the root. Every selected
-check runs and the result names each failed leg.
+them at the enclosing checkout top level. When the git
+lookup fails the diagnostic is reported and the working
+directory is the root. Every selected check runs and the
+result names each failed leg.
 dependency-review reads the GitHub pull-request dependency
 graph, so locally it validates its inputs and reports a
 named skip, and the exit status reflects the local legs. A

@@ -24,10 +24,11 @@ inputs and reports a named skip, and the exit status reflects
 the local legs. The checkout root is the git top level of
 the working directory, so a working directory in a
 subdirectory resolves typos and validator paths at the
-enclosing checkout top level; outside a git checkout the
-working directory is the root, and when git is not installed
-the typos and dependency-review legs name the remedy and
-treat the working directory as the root, while the narration
+enclosing checkout top level; when the git lookup fails the
+diagnostic is reported and the working directory is the
+root, and when git is not installed the typos and
+dependency-review legs name the remedy and treat the
+working directory as the root, while the narration
 leg fails on the missing git. Recursive shellcheck-globs
 and typos-files patterns need bash 4 globstar: under stock
 macOS /bin/bash 3.2 those legs fail naming the pattern and
@@ -161,7 +162,10 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-script_dir=$(cd "$(dirname "$0")" && pwd)
+script_dir=$(cd "$(dirname "$0")" && pwd) || {
+  echo "local-lint: cannot enter script directory: $(dirname "$0")" >&2
+  exit 2
+}
 for sibling in validate.sh result.sh; do
   if [ ! -f "$script_dir/$sibling" ]; then
     echo "local-lint: sibling script not found: lint/$sibling" >&2
@@ -178,14 +182,35 @@ case "$working_directory" in
   *) work_dir=$PWD/$working_directory ;;
 esac
 if [ ! -d "$work_dir" ]; then
-  echo "local-lint: working directory does not exist: $working_directory" >&2
+  # A path under a directory without execute permission stats
+  # as missing; name the entry failure instead when the first
+  # existing ancestor cannot be entered.
+  probe=$work_dir
+  while [ ! -d "$probe" ]; do
+    parent=$(dirname "$probe")
+    if [ "$parent" = "$probe" ]; then
+      break
+    fi
+    probe=$parent
+  done
+  if [ "$probe" != "$work_dir" ] && [ ! -x "$probe" ]; then
+    echo "local-lint: cannot enter working directory: $working_directory" >&2
+  else
+    echo "local-lint: working directory does not exist: $working_directory" >&2
+  fi
   exit 2
 fi
-work_dir=$(cd "$work_dir" && pwd -P)
+work_dir=$(cd "$work_dir" && pwd -P) || {
+  echo "local-lint: cannot enter working directory: $working_directory" >&2
+  exit 2
+}
 
 # The action validator owns the check list grammar; its outputs
 # select the legs, so the local and CI selections cannot drift.
-tmp=$(mktemp -d)
+tmp=$(mktemp -d) || {
+  echo "local-lint: cannot create a temporary directory" >&2
+  exit 2
+}
 trap 'rm -rf "$tmp"' EXIT
 if ! INPUT_CHECKS=$checks GITHUB_OUTPUT="$tmp/outputs" \
     bash "$script_dir/validate.sh"; then
@@ -212,11 +237,20 @@ done < "$tmp/outputs"
 # silently resolving them in a subdirectory; the narration
 # leg requires git and fails on it below.
 checkout_root=$work_dir
-if command -v git > /dev/null 2>&1; then
-  checkout_root=$(git -C "$work_dir" rev-parse --show-toplevel \
-    2>/dev/null) || checkout_root=$work_dir
-  if [ -z "$checkout_root" ]; then
-    checkout_root=$work_dir
+if [ "$want_typos" -eq 0 ] \
+    && [ "$want_dependency_review" -eq 0 ]; then
+  : # No selected leg resolves paths at the checkout root.
+elif command -v git > /dev/null 2>&1; then
+  if git_root=$(git -C "$work_dir" rev-parse --show-toplevel \
+      2> "$tmp/git-root.err") && [ -n "$git_root" ]; then
+    checkout_root=$git_root
+  else
+    # A failed lookup (outside a checkout, or git refusing the
+    # repository) falls back to the working directory as root;
+    # preserve the diagnostic and name the fallback, so where
+    # the validators and typos resolve config is never silent.
+    cat "$tmp/git-root.err" >&2
+    echo "local-lint: git checkout lookup failed in $work_dir; treating the working directory as the checkout root" >&2
   fi
 elif [ "$want_typos" -eq 1 ] \
     || [ "$want_dependency_review" -eq 1 ]; then
@@ -335,14 +369,14 @@ if [ "$want_typos" -eq 1 ]; then
   echo "== lint: typos"
   status=0
   typos_args=()
-  case "$typos_isolated" in
-    true) typos_args+=(--isolated) ;;
-    false) ;;
-    *)
-      echo "local-lint: invalid typos-isolated: $typos_isolated (want true or false)" >&2
-      status=2
-      ;;
-  esac
+  # The sibling validator owns rejecting an invalid isolated
+  # value; the typos action adds --isolated only for true and
+  # otherwise still runs, so mirror that flag handling here
+  # instead of failing the leg a second time and suppressing
+  # the tool diagnostics.
+  if [ "$typos_isolated" = true ]; then
+    typos_args+=(--isolated)
+  fi
   if [ -n "$typos_config" ]; then
     typos_args+=(--config "$typos_config")
   fi
@@ -351,9 +385,14 @@ if [ "$want_typos" -eq 1 ]; then
   # as a literal path and fails there, naming the path.
   typos_paths=()
   if [ -n "$typos_files" ]; then
-    normalized=$(printf '%s' "$typos_files" | tr '\n\t' '  ')
+    if ! normalized=$(printf '%s' "$typos_files" \
+        | tr '\r\n\t' '   '); then
+      echo "local-lint: cannot normalize typos-files" >&2
+      status=2
+      normalized=
+    fi
     read -r -a patterns <<< "$normalized"
-    if [ "${#patterns[@]}" -eq 0 ]; then
+    if [ "$status" -eq 0 ] && [ "${#patterns[@]}" -eq 0 ]; then
       echo "local-lint: typos-files is blank; empty checks the tree" >&2
       status=2
     fi
@@ -384,11 +423,17 @@ if [ "$want_typos" -eq 1 ]; then
           printf '%s\n' "${expanded[@]}"
         fi
       )
+      matches_status=$?
       shopt -u nullglob
       if [ "$globstar" -eq 1 ]; then
         shopt -u globstar
       fi
       IFS=$saved_ifs
+      if [ "$matches_status" -ne 0 ]; then
+        echo "local-lint: cannot enter checkout root: $checkout_root" >&2
+        status=2
+        continue
+      fi
       if [ -z "$matches" ]; then
         typos_paths+=("$pattern")
       else
@@ -401,9 +446,16 @@ if [ "$want_typos" -eq 1 ]; then
   if require_tool typos \
       "brew install typos-cli, or cargo install typos-cli"; then
     if [ "$status" -eq 0 ]; then
-      (cd "$checkout_root" && typos \
-        ${typos_args[@]+"${typos_args[@]}"} \
-        ${typos_paths[@]+"${typos_paths[@]}"}) || status=$?
+      # -- keeps a leading-dash path (a root -notes.rs matched
+      # by *.rs) a path, never a typos option.
+      if [ "${#typos_paths[@]}" -gt 0 ]; then
+        (cd "$checkout_root" && typos \
+          ${typos_args[@]+"${typos_args[@]}"} -- \
+          "${typos_paths[@]}") || status=$?
+      else
+        (cd "$checkout_root" && typos \
+          ${typos_args[@]+"${typos_args[@]}"}) || status=$?
+      fi
     fi
   else
     status=2
