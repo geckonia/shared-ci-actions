@@ -318,7 +318,16 @@ printf 'env INPUT_FAIL_ON_SEVERITY=%s INPUT_COMMENT_SUMMARY_IN_PR=%s INPUT_CONFI
   "${INPUT_ALLOWLIST_FILE-<unset>}" \
   "${INPUT_SELF_TEST-<unset>}" \
   "${EVENT_BASE_SHA-<unset>}" >> "$STUB_LOG"
-if [ -e "$STUB_FAIL_DIR/$name" ]; then
+fail_marker=$name
+# shellcheck runs twice in the actionlint leg: --version asserts
+# presence, then shellcheck.sh checks the matched scripts. A
+# shellcheck marker fails only the script call, so that call's
+# exit status cannot hide behind the version probe; a
+# shellcheck-version marker fails only the probe.
+if [ "$name" = shellcheck ] && [ "${1-}" = --version ]; then
+  fail_marker=shellcheck-version
+fi
+if [ -e "$STUB_FAIL_DIR/$fail_marker" ]; then
   echo "$name stub failure" >&2
   exit 3
 fi
@@ -439,6 +448,18 @@ expect_status zero "local-lint typos only" "$status"
 log_exact "typos cwd=$consumer_root args=" "local-lint typos only"
 log_lacks "actionlint cwd=" "local-lint typos only"
 log_lacks "check-narration-comments.py" "local-lint typos only"
+# The dependency-review validator stays skipped: its license
+# helper never runs, and an invalid dependency-review input
+# cannot fail a typos-only run.
+log_lacks "check-licenses.py" "local-lint typos only"
+reset_stubs
+status=0
+out=$(run_local --checks typos \
+  --dependency-review-fail-on-severity bogus 2>&1) || status=$?
+expect_status zero "local-lint typos only invalid dependency-review" \
+  "$status"
+log_lacks "check-licenses.py" \
+  "local-lint typos only invalid dependency-review"
 
 # The --flag=value parser form selects and forwards the same
 # as the space-separated form.
@@ -468,6 +489,43 @@ log_contains "check-narration-comments.py --all" \
   "local-lint aggregate"
 log_contains "shellcheck cwd=$consumer_root args=-- scripts/a.sh" \
   "local-lint aggregate"
+
+# A shellcheck script failure alone fails the actionlint leg:
+# actionlint itself succeeds and the shellcheck --version probe
+# succeeds, so only shellcheck.sh losing its exit status could
+# pass here. Later selected legs still run.
+reset_stubs
+touch "$tmp/fail/shellcheck"
+status=0
+out=$(run_local --checks actionlint,typos,narration 2>&1) \
+  || status=$?
+expect_status nonzero "local-lint shellcheck only failure" "$status"
+out_contains "lint step failed: actionlint=failure" \
+  "local-lint shellcheck only failure"
+out_contains "ok: typos=success" \
+  "local-lint shellcheck only failure"
+out_contains "ok: narration=success" \
+  "local-lint shellcheck only failure"
+log_contains "shellcheck cwd=$consumer_root args=-- scripts/a.sh" \
+  "local-lint shellcheck only failure"
+log_exact "typos cwd=$consumer_root args=" \
+  "local-lint shellcheck only failure"
+log_contains "check-narration-comments.py --all" \
+  "local-lint shellcheck only failure"
+# The converse probe failure also fails the leg even when the
+# matched scripts check clean.
+reset_stubs
+touch "$tmp/fail/shellcheck-version"
+status=0
+out=$(run_local --checks actionlint,typos 2>&1) || status=$?
+expect_status nonzero "local-lint shellcheck version failure" \
+  "$status"
+out_contains "lint step failed: actionlint=failure" \
+  "local-lint shellcheck version failure"
+out_contains "ok: typos=success" \
+  "local-lint shellcheck version failure"
+log_contains "shellcheck cwd=$consumer_root args=-- scripts/a.sh" \
+  "local-lint shellcheck version failure"
 
 # A missing tool fails its leg naming the tool and the remedy,
 # never a silent pass; shellcheck presence is asserted for the
@@ -710,6 +768,23 @@ out_contains "lint step failed: validate-dependency-review=failure" \
   "local-lint dependency-review invalid"
 out_contains "dependency-review: not run locally" \
   "local-lint dependency-review invalid"
+# The typos validator stays skipped in the reverse direction:
+# an invalid typos-isolated value cannot fail a
+# dependency-review-only run, while its own validator runs.
+reset_stubs
+status=0
+out=$(run_local --checks dependency-review \
+  --typos-isolated bogus 2>&1) || status=$?
+expect_status zero "local-lint dependency-review only invalid typos" \
+  "$status"
+out_contains "ok: validate-dependency-review=success" \
+  "local-lint dependency-review only invalid typos"
+out_contains "dependency-review: not run locally" \
+  "local-lint dependency-review only invalid typos"
+log_contains "check-licenses.py" \
+  "local-lint dependency-review only invalid typos"
+log_lacks "typos cwd=" \
+  "local-lint dependency-review only invalid typos"
 
 # A validator failure does not stop the check it gates: the
 # typos leg still runs and the result names the validator.
@@ -935,17 +1010,19 @@ fi
 # The working directory scopes actionlint and narration; typos
 # and both validators run at the checkout root. The config
 # files exist only at the root and are named relatively, so a
-# validator running under sub fails its leg. The narration
-# checker is the python3 stub here, so its logged working
-# directory under sub is the narration leg's, and the
-# dependency-review validator's python3 line is at the root.
+# validator running under sub fails its leg. The typos-files
+# glob likewise expands at the root: under sub it would reach
+# typos as the literal pattern. The narration checker is the
+# python3 stub here, so its logged working directory under sub
+# is the narration leg's, and the dependency-review
+# validator's python3 line is at the root.
 printf 'allow-licenses: []\n' > "$consumer/dependency-review.yml"
 reset_stubs
 status=0
 out=$(run_local \
   --checks actionlint,typos,narration,dependency-review \
   --working-directory sub --shellcheck-globs 'scripts/*.sh' \
-  --typos-config typos.toml \
+  --typos-config typos.toml --typos-files 'src/*.rs' \
   --dependency-review-config-file dependency-review.yml \
   --narration-scan all 2>&1) || status=$?
 expect_status zero "local-lint working directory" "$status"
@@ -953,7 +1030,8 @@ log_contains "actionlint cwd=$consumer_root/sub" \
   "local-lint working directory"
 log_contains "shellcheck cwd=$consumer_root/sub args=-- scripts/b.sh" \
   "local-lint working directory"
-log_exact "typos cwd=$consumer_root args=--config typos.toml" \
+log_exact \
+  "typos cwd=$consumer_root args=--config typos.toml -- src/lib.rs" \
   "local-lint working directory"
 log_contains "python3 cwd=$consumer_root args=" \
   "local-lint working directory"
@@ -1063,13 +1141,34 @@ action_defaults=$(awk '
 test "$(printf '%s\n' "$action_inputs" | wc -l | tr -d ' ')" = \
   "$(printf '%s\n' "$action_defaults" | wc -l | tr -d ' ')" \
   || fail "lint action input without a default: $action_inputs"
-parser_flags=$(awk '
+# The space-separated and --flag=value arms are parsed
+# separately, and the assignment case after them separately
+# again: one combined flag list stays green when a flag drops
+# out of a single arm, because the other arms still name it.
+parser_case=$(awk '
     /^while \[ "\$#" -gt 0 \]/ { in_parser = 1 }
     in_parser { print }
-    in_parser && /^done$/ { exit }
-  ' "$here/local-lint.sh" \
+    in_parser && /^  esac$/ { exit }
+  ' "$here/local-lint.sh")
+test -n "$parser_case" || fail "no parser case parsed from local-lint"
+space_flags=$(printf '%s\n' "$parser_case" \
+  | grep -v '=\*' \
   | grep -oE -- '--[a-z0-9][a-z0-9-]*' | sort -u) || true
-test -n "$parser_flags" || fail "no parser flags parsed from local-lint"
+equals_flags=$(printf '%s\n' "$parser_case" \
+  | grep '=\*' \
+  | grep -oE -- '--[a-z0-9][a-z0-9-]*=\*' \
+  | sed 's/=\*$//' | sort -u) || true
+assignment_flags=$(awk '
+    /^while \[ "\$#" -gt 0 \]/ { in_parser = 1 }
+    in_parser && /^  esac$/ { in_assign = 1; next }
+    in_assign { print }
+    in_assign && /^done$/ { exit }
+  ' "$here/local-lint.sh" \
+  | grep -oE '^    --[a-z0-9][a-z0-9-]*' \
+  | sed 's/^ *//' | sort -u) || true
+test -n "$space_flags" || fail "no space-form parser flags parsed"
+test -n "$equals_flags" || fail "no equals-form parser flags parsed"
+test -n "$assignment_flags" || fail "no assignment parser flags parsed"
 strip_quotes() {
   local value=$1
   case "$value" in
@@ -1078,8 +1177,12 @@ strip_quotes() {
   printf '%s' "$value"
 }
 for input in $action_inputs; do
-  grep -qx -- "--$input" <<< "$parser_flags" \
-    || fail "local-lint has no parser flag for lint input: $input"
+  grep -qx -- "--$input" <<< "$space_flags" \
+    || fail "local-lint space-form parser has no flag for lint input: $input"
+  grep -qx -- "--$input" <<< "$equals_flags" \
+    || fail "local-lint equals-form parser has no flag for lint input: $input"
+  grep -qx -- "--$input" <<< "$assignment_flags" \
+    || fail "local-lint parser does not assign lint input: $input"
   grep -qF "inputs.$input" "$action" \
     || fail "lint action does not wire its input: $input"
   env_name=INPUT_$(printf '%s' "$input" | tr 'a-z-' 'A-Z_')
@@ -1095,10 +1198,18 @@ for input in $action_inputs; do
     "$(strip_quotes "$action_default")" \
     || fail "local-lint $input default is '$local_default', action default is '$action_default'"
 done
-for flag in $parser_flags; do
+for flag in $space_flags; do
   test "$flag" = --help && continue
   grep -qx "${flag#--}" <<< "$action_inputs" \
-    || fail "local-lint parser flag is not a lint input: $flag"
+    || fail "local-lint space-form parser flag is not a lint input: $flag"
+done
+for flag in $equals_flags; do
+  grep -qx "${flag#--}" <<< "$action_inputs" \
+    || fail "local-lint equals-form parser flag is not a lint input: $flag"
+done
+for flag in $assignment_flags; do
+  grep -qx "${flag#--}" <<< "$action_inputs" \
+    || fail "local-lint assignment flag is not a lint input: $flag"
 done
 # The unpinned-local-versions note names the CI pins, parsed
 # from the action: a pin bump without the note fails here.
