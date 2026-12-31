@@ -191,7 +191,7 @@ assert_lines() {
   shift
   local line
   for line in "$@"; do
-    grep -qxF "$line" <<< "$block" \
+    grep -qxF -e "$line" <<< "$block" \
       || fail "step does not wire: $line"
   done
 }
@@ -293,5 +293,622 @@ assert_lines "$result_block" \
   '          dependency-review=${{ steps.dependency-review.outcome }}' \
   '          dependency-review-skip=${{ steps.dependency-review-skip.outcome }}' \
   '        ACTION_PATH: ${{ github.action_path }}'
+
+# local-lint.sh runs the selected checks against a consumer
+# checkout. Stub tools log their working directory and
+# arguments, so selection, wiring, aggregation, and the named
+# dependency-review skip are asserted without the real tools;
+# the narration leg also runs for real on a fixture checkout.
+stub=$tmp/stub-bin
+mkdir -p "$stub" "$tmp/fail"
+for tool in actionlint shellcheck typos python3; do
+  cat > "$stub/$tool" <<'STUB'
+#!/usr/bin/env bash
+name=$(basename "$0")
+printf '%s cwd=%s args=%s\n' "$name" "$PWD" "$*" >> "$STUB_LOG"
+printf 'env INPUT_FAIL_ON_SEVERITY=%s INPUT_COMMENT_SUMMARY_IN_PR=%s INPUT_CONFIG_FILE=%s INPUT_ALLOW_LICENSES=%s INPUT_ALLOW_DEPENDENCIES_LICENSES=%s INPUT_BASE=%s INPUT_SCAN=%s INPUT_ALLOWLIST_FILE=%s INPUT_SELF_TEST=%s EVENT_BASE_SHA=%s\n' \
+  "${INPUT_FAIL_ON_SEVERITY-<unset>}" \
+  "${INPUT_COMMENT_SUMMARY_IN_PR-<unset>}" \
+  "${INPUT_CONFIG_FILE-<unset>}" \
+  "${INPUT_ALLOW_LICENSES-<unset>}" \
+  "${INPUT_ALLOW_DEPENDENCIES_LICENSES-<unset>}" \
+  "${INPUT_BASE-<unset>}" "${INPUT_SCAN-<unset>}" \
+  "${INPUT_ALLOWLIST_FILE-<unset>}" \
+  "${INPUT_SELF_TEST-<unset>}" \
+  "${EVENT_BASE_SHA-<unset>}" >> "$STUB_LOG"
+if [ -e "$STUB_FAIL_DIR/$name" ]; then
+  echo "$name stub failure" >&2
+  exit 3
+fi
+STUB
+  chmod +x "$stub/$tool"
+done
+# The stub directory is the whole PATH for stub runs: the
+# stub tools plus symlinks to the core tools local-lint and
+# its siblings invoke, bash being the interpreter running
+# this suite. A runner image carrying a real shellcheck or
+# typos in /usr/bin cannot satisfy a leg or silently untest
+# a missing-tool case.
+for tool in cat dirname mktemp rm tr basename git; do
+  ln -s "$(command -v "$tool")" "$stub/$tool"
+done
+ln -s "$BASH" "$stub/bash"
+# hermetic_bin <dir> [excluded-tool...]: a PATH directory
+# like the stub directory minus the named tools, stub or
+# core, so a missing-tool case is missing on every runner.
+hermetic_bin() {
+  local dir=$1
+  shift
+  mkdir -p "$dir"
+  local tool
+  for tool in actionlint shellcheck typos python3; do
+    case " $* " in
+      *" $tool "*) ;;
+      *) cp "$stub/$tool" "$dir/$tool" ;;
+    esac
+  done
+  for tool in cat dirname mktemp rm tr basename git; do
+    case " $* " in
+      *" $tool "*) ;;
+      *) ln -s "$(command -v "$tool")" "$dir/$tool" ;;
+    esac
+  done
+  ln -s "$BASH" "$dir/bash"
+}
+consumer=$tmp/consumer
+mkdir -p "$consumer/.github/workflows" "$consumer/scripts" \
+  "$consumer/src" "$consumer/sub/scripts"
+printf 'name: ci\n' > "$consumer/.github/workflows/ci.yml"
+printf '#!/bin/sh\necho ok\n' > "$consumer/scripts/a.sh"
+printf '#!/bin/sh\necho ok\n' > "$consumer/sub/scripts/b.sh"
+printf 'fn main() {}\n' > "$consumer/src/lib.rs"
+printf '[default]\n' > "$consumer/typos.toml"
+git -C "$consumer" init -q -b main
+consumer_root=$(cd "$consumer" && pwd -P)
+run_local() {
+  (cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+    STUB_FAIL_DIR="$tmp/fail" PATH="$stub" \
+    bash "$here/local-lint.sh" "$@")
+}
+reset_stubs() {
+  : > "$tmp/stub.log"
+  rm -f "$tmp"/fail/*
+}
+expect_status() {
+  # expect_status <want: zero|nonzero> <label> <status>
+  if [ "$1" = zero ] && [ "$3" -ne 0 ]; then
+    fail "$2: status $3, output: $out"
+  fi
+  if [ "$1" = nonzero ] && [ "$3" -eq 0 ]; then
+    fail "$2: status 0, output: $out"
+  fi
+}
+out_contains() {
+  case "$out" in
+    *"$1"*) ;;
+    *) fail "$2: output lacks '$1': $out" ;;
+  esac
+}
+log_contains() {
+  grep -qF -e "$1" "$tmp/stub.log" \
+    || fail "$2: stub log lacks '$1': $(cat "$tmp/stub.log")"
+}
+log_lacks() {
+  if grep -qF -e "$1" "$tmp/stub.log"; then
+    fail "$2: stub log carries '$1': $(cat "$tmp/stub.log")"
+  fi
+}
+
+# The default selection runs every local leg in the consumer
+# checkout and reports the dependency-review skip by name.
+reset_stubs
+status=0; out=$(run_local 2>&1) || status=$?
+expect_status zero "local-lint default" "$status"
+log_contains "actionlint cwd=$consumer_root args=-pyflakes=" \
+  "local-lint default"
+log_contains 'unexpected key "queue" for "concurrency" section' \
+  "local-lint default"
+log_contains "shellcheck cwd=$consumer_root args=-- scripts/a.sh" \
+  "local-lint default"
+log_contains "typos cwd=$consumer_root args=" "local-lint default"
+log_contains "check-narration-comments.py --self-test" \
+  "local-lint default"
+log_contains "check-narration-comments.py --all" \
+  "local-lint default"
+log_contains "check-licenses.py" "local-lint default"
+out_contains "dependency-review: not run locally" \
+  "local-lint default"
+out_contains "ok: dependency-review=skipped" "local-lint default"
+
+# A narrowed selection runs only the named check.
+reset_stubs
+status=0; out=$(run_local --checks typos 2>&1) || status=$?
+expect_status zero "local-lint typos only" "$status"
+log_contains "typos cwd=$consumer_root" "local-lint typos only"
+log_lacks "actionlint cwd=" "local-lint typos only"
+log_lacks "check-narration-comments.py" "local-lint typos only"
+
+# Failing legs do not stop the rest, and the result names each
+# failed leg.
+reset_stubs
+touch "$tmp/fail/actionlint" "$tmp/fail/typos"
+status=0
+out=$(run_local --checks actionlint,typos,narration 2>&1) \
+  || status=$?
+expect_status nonzero "local-lint aggregate" "$status"
+out_contains "lint step failed: actionlint=failure" \
+  "local-lint aggregate"
+out_contains "lint step failed: typos=failure" \
+  "local-lint aggregate"
+out_contains "ok: narration=success" "local-lint aggregate"
+log_contains "check-narration-comments.py --all" \
+  "local-lint aggregate"
+log_contains "shellcheck cwd=$consumer_root args=-- scripts/a.sh" \
+  "local-lint aggregate"
+
+# A missing tool fails its leg naming the tool and the remedy,
+# never a silent pass; shellcheck presence is asserted for the
+# actionlint check even with the shellcheck step unselected.
+# Each PATH is hermetic: the named tool is absent even on a
+# runner image that installs it in /usr/bin.
+stub_no_typos=$tmp/stub-no-typos
+hermetic_bin "$stub_no_typos" typos
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub_no_typos" \
+  bash "$here/local-lint.sh" --checks typos 2>&1) || status=$?
+expect_status nonzero "local-lint missing typos" "$status"
+out_contains "typos is not installed" "local-lint missing typos"
+out_contains "cargo install typos-cli" "local-lint missing typos"
+out_contains "lint step failed: typos=failure" \
+  "local-lint missing typos"
+stub_no_shellcheck=$tmp/stub-no-shellcheck
+hermetic_bin "$stub_no_shellcheck" shellcheck
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub_no_shellcheck" \
+  bash "$here/local-lint.sh" --checks actionlint \
+    --shellcheck-globs '' 2>&1) || status=$?
+expect_status nonzero "local-lint missing shellcheck" "$status"
+out_contains "shellcheck is not installed" \
+  "local-lint missing shellcheck"
+out_contains "brew install shellcheck" \
+  "local-lint missing shellcheck"
+log_contains "actionlint cwd=$consumer_root" \
+  "local-lint missing shellcheck"
+stub_no_actionlint=$tmp/stub-no-actionlint
+hermetic_bin "$stub_no_actionlint" actionlint
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub_no_actionlint" \
+  bash "$here/local-lint.sh" --checks actionlint 2>&1) \
+  || status=$?
+expect_status nonzero "local-lint missing actionlint" "$status"
+out_contains "actionlint is not installed" \
+  "local-lint missing actionlint"
+out_contains "brew install actionlint" \
+  "local-lint missing actionlint"
+out_contains "lint step failed: actionlint=failure" \
+  "local-lint missing actionlint"
+log_contains "shellcheck cwd=$consumer_root args=-- scripts/a.sh" \
+  "local-lint missing actionlint"
+# python3 runs the dependency-review license validator and
+# the narration checker: missing, each leg fails naming the
+# remedy, and the dependency-review skip is still reported.
+stub_no_python3=$tmp/stub-no-python3
+hermetic_bin "$stub_no_python3" python3
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub_no_python3" \
+  bash "$here/local-lint.sh" --checks dependency-review \
+    2>&1) || status=$?
+expect_status nonzero "local-lint missing python3 validator" \
+  "$status"
+out_contains "python3 is not installed" \
+  "local-lint missing python3 validator"
+out_contains "brew install python" \
+  "local-lint missing python3 validator"
+out_contains "lint step failed: validate-dependency-review=failure" \
+  "local-lint missing python3 validator"
+out_contains "dependency-review: not run locally" \
+  "local-lint missing python3 validator"
+log_lacks "check-licenses.py" \
+  "local-lint missing python3 validator"
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub_no_python3" \
+  bash "$here/local-lint.sh" --checks narration \
+    --narration-scan all 2>&1) || status=$?
+expect_status nonzero "local-lint missing python3 narration" \
+  "$status"
+out_contains "python3 is not installed" \
+  "local-lint missing python3 narration"
+out_contains "lint step failed: narration=failure" \
+  "local-lint missing python3 narration"
+log_lacks "check-narration-comments.py" \
+  "local-lint missing python3 narration"
+# git derives the checkout root and runs the narration diff:
+# missing, the narration leg fails naming the remedy, and a
+# root-resolving leg names it and treats the working
+# directory as the root instead of silently resolving there.
+stub_no_git=$tmp/stub-no-git
+hermetic_bin "$stub_no_git" git
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub_no_git" \
+  bash "$here/local-lint.sh" --checks narration \
+    --narration-scan all 2>&1) || status=$?
+expect_status nonzero "local-lint missing git narration" \
+  "$status"
+out_contains "git is not installed" \
+  "local-lint missing git narration"
+out_contains "brew install git" \
+  "local-lint missing git narration"
+out_contains "lint step failed: narration=failure" \
+  "local-lint missing git narration"
+log_lacks "check-narration-comments.py" \
+  "local-lint missing git narration"
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub_no_git" \
+  bash "$here/local-lint.sh" --checks typos \
+    --working-directory sub 2>&1) || status=$?
+expect_status zero "local-lint missing git typos" "$status"
+out_contains "git is not installed" "local-lint missing git typos"
+out_contains "treating the working directory as the checkout root" \
+  "local-lint missing git typos"
+log_contains "typos cwd=$consumer_root/sub" \
+  "local-lint missing git typos"
+
+# dependency-review alone validates its inputs, reports the
+# named skip, and passes on the local legs; an invalid input
+# fails the validator leg and the skip is still reported.
+reset_stubs
+status=0
+out=$(run_local --checks dependency-review \
+  --dependency-review-fail-on-severity high \
+  --dependency-review-comment-summary-in-pr always \
+  --dependency-review-allow-licenses Apache-2.0 \
+  --dependency-review-allow-dependencies-licenses \
+    pkg:npm/example@1.0.0 \
+  --dependency-review-config-file typos.toml 2>&1) \
+  || status=$?
+expect_status zero "local-lint dependency-review" "$status"
+out_contains "dependency-review: not run locally" \
+  "local-lint dependency-review"
+log_contains "check-licenses.py" "local-lint dependency-review"
+# Every dependency-review input reaches the validator
+# environment under its own name: a swapped or dropped
+# variable fails here, not only a missing validator run.
+log_contains "INPUT_FAIL_ON_SEVERITY=high" \
+  "local-lint dependency-review"
+log_contains "INPUT_COMMENT_SUMMARY_IN_PR=always" \
+  "local-lint dependency-review"
+log_contains "INPUT_CONFIG_FILE=typos.toml" \
+  "local-lint dependency-review"
+log_contains "INPUT_ALLOW_LICENSES=Apache-2.0" \
+  "local-lint dependency-review"
+log_contains \
+  "INPUT_ALLOW_DEPENDENCIES_LICENSES=pkg:npm/example@1.0.0" \
+  "local-lint dependency-review"
+reset_stubs
+status=0
+out=$(run_local --checks dependency-review \
+  --dependency-review-fail-on-severity bogus 2>&1) || status=$?
+expect_status nonzero "local-lint dependency-review invalid" \
+  "$status"
+out_contains "lint step failed: validate-dependency-review=failure" \
+  "local-lint dependency-review invalid"
+out_contains "dependency-review: not run locally" \
+  "local-lint dependency-review invalid"
+
+# A validator failure does not stop the check it gates: the
+# typos leg still runs and the result names the validator.
+reset_stubs
+status=0
+out=$(run_local --checks typos --typos-config nope.toml 2>&1) \
+  || status=$?
+expect_status nonzero "local-lint typos config" "$status"
+out_contains "lint step failed: validate-typos=failure" \
+  "local-lint typos config"
+log_contains "typos cwd=$consumer_root args=--config nope.toml" \
+  "local-lint typos config"
+
+# Environment variables mirror the inputs and a flag wins over
+# the environment.
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub" \
+  INPUT_CHECKS=typos INPUT_TYPOS_ISOLATED=true \
+  INPUT_TYPOS_CONFIG=typos.toml INPUT_TYPOS_FILES='src/*.rs' \
+  bash "$here/local-lint.sh" 2>&1) || status=$?
+expect_status zero "local-lint env" "$status"
+log_contains \
+  "typos cwd=$consumer_root args=--isolated --config typos.toml src/lib.rs" \
+  "local-lint env"
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub" \
+  INPUT_CHECKS=typos \
+  bash "$here/local-lint.sh" --checks narration \
+    --narration-scan all 2>&1) || status=$?
+expect_status zero "local-lint flag over env" "$status"
+log_contains "check-narration-comments.py --all" \
+  "local-lint flag over env"
+log_lacks "typos cwd=" "local-lint flag over env"
+
+# A typos-files pattern matching no file reaches typos as a
+# literal path, where it fails naming the path.
+reset_stubs
+status=0
+out=$(run_local --checks typos --typos-files 'nope/*.rs' 2>&1) \
+  || status=$?
+expect_status zero "local-lint typos literal" "$status"
+log_contains "args=nope/*.rs" "local-lint typos literal"
+
+# The narration flags reach the checker: base, scan, paths,
+# allowlist, and the self-test, each under its own name. A
+# caller EVENT_BASE_SHA never leaks into the leg: with no
+# narration-base the diff leg derives its base in the
+# checkout, as the action derives it from the event.
+reset_stubs
+status=0
+out=$(EVENT_BASE_SHA=leaked run_local --checks narration \
+  --narration-scan both --narration-base abc123 \
+  --narration-paths "$(printf 'src\nscripts')" \
+  --narration-allowlist-file .narration-allowlist 2>&1) \
+  || status=$?
+expect_status zero "local-lint narration wiring" "$status"
+log_contains "check-narration-comments.py --self-test" \
+  "local-lint narration wiring"
+log_contains \
+  "--all --path=src --path=scripts --allowlist-file=.narration-allowlist" \
+  "local-lint narration wiring"
+log_contains \
+  "--base=abc123 --path=src --path=scripts --allowlist-file=.narration-allowlist" \
+  "local-lint narration wiring"
+log_contains "INPUT_BASE=abc123" "local-lint narration wiring"
+log_contains "INPUT_SCAN=both" "local-lint narration wiring"
+log_contains "INPUT_ALLOWLIST_FILE=.narration-allowlist" \
+  "local-lint narration wiring"
+log_contains "INPUT_SELF_TEST=true" \
+  "local-lint narration wiring"
+log_lacks "leaked" "local-lint narration wiring"
+grep -q 'EVENT_BASE_SHA=$' "$tmp/stub.log" \
+  || fail "local-lint narration wiring: EVENT_BASE_SHA not empty: $(cat "$tmp/stub.log")"
+reset_stubs
+status=0
+out=$(EVENT_BASE_SHA=leaked run_local --checks narration \
+  --narration-scan diff 2>&1) || status=$?
+expect_status zero "local-lint narration base leak" "$status"
+log_lacks "--base=" "local-lint narration base leak"
+log_lacks "leaked" "local-lint narration base leak"
+
+# A blank typos-files fails its leg instead of checking the
+# whole tree, and an empty working-directory exits 2 without
+# running a leg: empty is the tree and the default, blank and
+# empty values are typos in the caller's inputs.
+reset_stubs
+status=0
+out=$(run_local --checks typos --typos-files '   ' 2>&1) \
+  || status=$?
+expect_status nonzero "local-lint typos blank files" "$status"
+out_contains "typos-files is blank" \
+  "local-lint typos blank files"
+out_contains "lint step failed: typos=failure" \
+  "local-lint typos blank files"
+log_lacks "typos cwd=" "local-lint typos blank files"
+reset_stubs
+status=0
+out=$(run_local --checks typos --working-directory '' 2>&1) \
+  || status=$?
+test "$status" -eq 2 \
+  || fail "local-lint accepted empty working-directory: status $status: $out"
+test ! -s "$tmp/stub.log" \
+  || fail "local-lint ran a leg for empty working-directory"
+
+# A recursive typos-files glob expands under bash 4 globstar
+# and fails its leg naming the pattern under bash 3.2, where
+# ** would match a narrower set.
+reset_stubs
+status=0
+out=$(run_local --checks typos --typos-files 'src/**/*.rs' \
+  2>&1) || status=$?
+if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+  expect_status zero "local-lint typos recursive glob" "$status"
+  log_contains "args=src/lib.rs" \
+    "local-lint typos recursive glob"
+else
+  expect_status nonzero "local-lint typos recursive glob" \
+    "$status"
+  out_contains "recursive glob needs bash 4 globstar" \
+    "local-lint typos recursive glob"
+  log_lacks "typos cwd=" "local-lint typos recursive glob"
+fi
+
+# The working directory scopes actionlint and narration; typos
+# runs at the checkout root.
+reset_stubs
+status=0
+out=$(run_local --checks actionlint,typos \
+  --working-directory sub --shellcheck-globs 'scripts/*.sh' \
+  2>&1) || status=$?
+expect_status zero "local-lint working directory" "$status"
+log_contains "actionlint cwd=$consumer_root/sub" \
+  "local-lint working directory"
+log_contains "shellcheck cwd=$consumer_root/sub args=-- scripts/b.sh" \
+  "local-lint working directory"
+log_contains "typos cwd=$consumer_root args=" \
+  "local-lint working directory"
+
+# A shellcheck glob matching no file is a clean no-op.
+reset_stubs
+status=0
+out=$(run_local --checks actionlint \
+  --shellcheck-globs 'nope/*.sh' 2>&1) || status=$?
+expect_status zero "local-lint shellcheck no match" "$status"
+out_contains "matched no file, skipping: nope/*.sh" \
+  "local-lint shellcheck no match"
+
+# Bad selections and arguments exit 2 without running a leg.
+for args in "--checks bogus" "--checks typos,typos" \
+    "--bogus" "--checks" "--working-directory nope"; do
+  reset_stubs
+  status=0
+  # The word splitting is the argument list under test.
+  # shellcheck disable=SC2086
+  out=$(run_local $args 2>&1) || status=$?
+  test "$status" -eq 2 \
+    || fail "local-lint accepted '$args': status $status: $out"
+  test ! -s "$tmp/stub.log" \
+    || fail "local-lint ran a leg for '$args'"
+done
+reset_stubs
+status=0; out=$(run_local --checks '' 2>&1) || status=$?
+test "$status" -eq 2 \
+  || fail "local-lint accepted empty checks: status $status: $out"
+status=0; out=$(run_local --help 2>&1) || status=$?
+expect_status zero "local-lint help" "$status"
+out_contains "dependency-review needs the GitHub" \
+  "local-lint help"
+
+# The narration leg runs the real checker: a storytelling
+# comment fails naming the file, the allowlist exempts the
+# exact path, and a clean tree passes.
+real_consumer=$tmp/real-consumer
+mkdir -p "$real_consumer/src"
+git -C "$real_consumer" init -q -b main
+git -C "$real_consumer" config user.name "Lint Test"
+git -C "$real_consumer" config user.email "lint@example.invalid"
+printf '// Previously this used to retry three times.\nfn main() {}\n' \
+  > "$real_consumer/src/lib.rs"
+git -C "$real_consumer" add src/lib.rs
+git -C "$real_consumer" commit -q -m fixture
+status=0
+out=$(cd "$real_consumer" && bash "$here/local-lint.sh" \
+  --checks narration --narration-scan all 2>&1) || status=$?
+expect_status nonzero "local-lint narration real" "$status"
+out_contains "src/lib.rs" "local-lint narration real"
+out_contains "lint step failed: narration=failure" \
+  "local-lint narration real"
+printf 'src/lib.rs\n' > "$real_consumer/.narration-allowlist"
+git -C "$real_consumer" add .narration-allowlist
+git -C "$real_consumer" commit -q -m allowlist
+status=0
+out=$(cd "$real_consumer" && bash "$here/local-lint.sh" \
+  --checks narration --narration-scan all \
+  --narration-allowlist-file .narration-allowlist 2>&1) \
+  || status=$?
+expect_status zero "local-lint narration allowlist" "$status"
+printf '// Retries are bounded.\nfn main() {}\n' \
+  > "$real_consumer/src/lib.rs"
+git -C "$real_consumer" add src/lib.rs
+git -C "$real_consumer" commit -q -m clean
+status=0
+out=$(cd "$real_consumer" && bash "$here/local-lint.sh" \
+  --checks narration --narration-scan all 2>&1) || status=$?
+expect_status zero "local-lint narration clean" "$status"
+
+# The local entrypoint mirrors the action contract, derived
+# from the action itself: every input the action declares
+# has a parser flag, an INPUT_* environment variable with
+# the action default, and a step wiring it, and every parser
+# flag is an action input. A new action input with no local
+# flag, a help-only flag mention, or a changed default fails
+# here instead of drifting.
+action_inputs=$(awk '
+  /^inputs:/ { in_inputs = 1; next }
+  /^runs:/ { in_inputs = 0 }
+  in_inputs && /^  [a-z0-9-]+:/ {
+    name = $1; sub(/:$/, "", name); print name
+  }
+' "$action")
+test -n "$action_inputs" || fail "no inputs parsed from lint action"
+action_defaults=$(awk '
+  /^inputs:/ { in_inputs = 1; next }
+  /^runs:/ { in_inputs = 0 }
+  in_inputs && /^  [a-z0-9-]+:/ {
+    name = $1; sub(/:$/, "", name); next
+  }
+  in_inputs && /^    default:/ {
+    value = $0; sub(/^    default: ?/, "", value)
+    print name "\t" value
+  }
+' "$action")
+test "$(printf '%s\n' "$action_inputs" | wc -l | tr -d ' ')" = \
+  "$(printf '%s\n' "$action_defaults" | wc -l | tr -d ' ')" \
+  || fail "lint action input without a default: $action_inputs"
+parser_flags=$(awk '
+    /^while \[ "\$#" -gt 0 \]/ { in_parser = 1 }
+    in_parser { print }
+    in_parser && /^done$/ { exit }
+  ' "$here/local-lint.sh" \
+  | grep -oE -- '--[a-z0-9][a-z0-9-]*' | sort -u)
+test -n "$parser_flags" || fail "no parser flags parsed from local-lint"
+strip_quotes() {
+  local value=$1
+  case "$value" in
+    \'*\'|\"*\") value=${value#?}; value=${value%?} ;;
+  esac
+  printf '%s' "$value"
+}
+for input in $action_inputs; do
+  grep -qx -- "--$input" <<< "$parser_flags" \
+    || fail "local-lint has no parser flag for lint input: $input"
+  grep -qF "inputs.$input" "$action" \
+    || fail "lint action does not wire its input: $input"
+  env_name=INPUT_$(printf '%s' "$input" | tr 'a-z-' 'A-Z_')
+  local_init=$(grep -oE "\\$\\{$env_name-[^}]*\\}" \
+    "$here/local-lint.sh" | head -n 1)
+  test -n "$local_init" \
+    || fail "local-lint has no $env_name default for lint input: $input"
+  local_default=${local_init#"\${$env_name-"}
+  local_default=${local_default%\}}
+  action_default=$(printf '%s\n' "$action_defaults" \
+    | awk -F '\t' -v name="$input" '$1 == name { print $2 }')
+  test "$(strip_quotes "$local_default")" = \
+    "$(strip_quotes "$action_default")" \
+    || fail "local-lint $input default is '$local_default', action default is '$action_default'"
+done
+for flag in $parser_flags; do
+  test "$flag" = --help && continue
+  grep -qx "${flag#--}" <<< "$action_inputs" \
+    || fail "local-lint parser flag is not a lint input: $flag"
+done
+# The unpinned-local-versions note names the CI pins, parsed
+# from the action: a pin bump without the note fails here.
+actionlint_version=$(sed -n \
+  's/^        ACTIONLINT_VERSION: //p' "$action")
+typos_version=$(sed -n \
+  's/.*crate-ci\/typos@[^ ]* # v//p' "$action")
+test -n "$actionlint_version" || fail "no actionlint pin parsed"
+test -n "$typos_version" || fail "no typos pin parsed"
+for doc in "$here/local-lint.sh" "$here/../README.md"; do
+  grep -qF "actionlint $actionlint_version" "$doc" \
+    || fail "$doc does not name the CI actionlint pin"
+  grep -qF "typos $typos_version" "$doc" \
+    || fail "$doc does not name the CI typos pin"
+  grep -qF "bash 4" "$doc" \
+    || fail "$doc does not name the bash 4 recursive-glob need"
+done
+grep -qF -e \
+  "-ignore 'unexpected key \"queue\" for \"concurrency\" section\\. expected one of \"cancel-in-progress\", \"group\"'" \
+  "$here/local-lint.sh" \
+  || fail "local-lint queue ignore differs from the action"
+grep -qF -e \
+  "-ignore 'property \"(workflow_repository|workflow_sha)\" is not defined in object type \\{check_run_id: number; container:'" \
+  "$here/local-lint.sh" \
+  || fail "local-lint workflow property ignore differs"
+grep -qF -e 'actionlint -pyflakes=' "$here/local-lint.sh" \
+  || fail "local-lint does not disable pyflakes"
 
 echo "lint tests passed"

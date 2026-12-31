@@ -1354,6 +1354,45 @@ fails, and holds the copies to one value.
           shellcheck-globs: "scripts/*.sh"
 ```
 
+The same checks run locally against a consumer checkout with
+`lint/local-lint.sh` from a checkout of this repository, so a
+local gate covers the narration and actionlint legs a
+format/clippy/typos/shellcheck gate misses. Flags and
+`INPUT_*` environment variables mirror the action inputs and
+defaults (`--help` lists them); run from the consumer
+checkout root, or name it with `--working-directory`, passing
+the inputs the consumer lint workflow passes:
+
+```sh
+bash ../shared-ci-actions/lint/local-lint.sh \
+  --shellcheck-globs 'scripts/*.sh .github/workflows/*.sh' \
+  --narration-allowlist-file .narration-allowlist \
+  --dependency-review-fail-on-severity high
+```
+
+actionlint and narration run in the working directory; typos
+and the input validators run at the checkout root, the git
+top level of the working directory, where their config paths
+resolve, so a working directory in a subdirectory resolves
+them at the enclosing checkout top level. Outside a git
+checkout the working directory is the root. Every selected
+check runs and the result names each failed leg.
+dependency-review reads the GitHub pull-request dependency
+graph, so locally it validates its inputs and reports a
+named skip, and the exit status reflects the local legs. A
+missing tool (`actionlint`, `shellcheck`, `typos`,
+`python3`) fails its leg naming the tool and the install
+remedy; a missing `git` fails the narration leg and, for
+the typos and dependency-review legs, names the remedy and
+treats the working directory as the checkout root. A blank
+`--typos-files` and an empty `--working-directory` fail.
+Recursive `shellcheck-globs` and `typos-files` patterns
+need bash 4 globstar: under stock macOS `/bin/bash` 3.2
+those legs fail naming the pattern and the other legs still
+run. Local tool versions are the installed ones, unpinned;
+CI pins actionlint 1.7.12 and typos 1.53.0, so a local pass
+with other versions is not the CI verdict.
+
 ### `docker-build`
 
 Builds a container image with buildx and the GitHub Actions

@@ -235,7 +235,13 @@ shared repository has no Cargo project for them to check.
   unknown, empty, or repeated `lint` check exits 2; the typos and dependency-review
   sibling validators run at the checkout root and only for a selected check, every
   selected check runs after an installer or validator failure, and the result step names
-  each failed step, installer and validators included. A `maintenance` pins entry
+  each failed step, installer and validators included. `lint/local-lint.sh` mirrors the
+  action inputs, defaults, validators, and aggregation against a consumer checkout; a
+  selected `dependency-review` validates its inputs and reports a named skip there, the
+  exit status reflects the local legs, and a missing tool fails its leg naming the tool
+  and the remedy; a missing `git` fails the narration leg and otherwise names the
+  remedy and treats the working directory as the checkout root, recursive globs need
+  bash 4, and local tool versions are unpinned against the CI pins. A `maintenance` pins entry
   missing or blank in `name`, `upstream`, `current-command`, `update-command`,
   `paths`, or `branch`, an `upstream` that is not `owner/name`, a `paths` value
   with no non-blank line, an invalid `branch` or one naming the default branch
