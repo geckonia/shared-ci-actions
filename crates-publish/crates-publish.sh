@@ -33,8 +33,10 @@ to_publish=""
 # publish will see: --allow-dirty on a dirty tree, --locked
 # only when publish-args carries it. Flags cargo package
 # shares with publish carry over; publish-only flags
-# (--dry-run, --token) and package-selection flags (the
-# preflight names its crate itself) stay out. An unknown
+# (--dry-run, --token) stay out. Package-selection flags
+# (-p/--package, --workspace, --exclude) refuse: selection
+# belongs to the crates input, and a selector here could
+# publish a crate the preflight never checked. An unknown
 # flag refuses: guessing its preflight form could list a
 # different package than publish ships. Parsed on first
 # need, so a re-run with nothing left to publish never
@@ -68,14 +70,14 @@ parse_package_args() {
         case "$arg" in *[!vqn-]*) fail "publish-args flag '$arg' is not a known cargo publish flag" ;; esac
         case "$arg" in *v*) package_args+=(-v) ;; esac
         case "$arg" in *q*) package_args+=(-q) ;; esac ;;
-      --dry-run|--workspace|--token=*|--exclude=*|\
-      --package=*|-p?*)
+      --dry-run|--token=*)
         ;;
-      --token|--exclude)
+      --token)
         [ $# -gt 0 ] || fail "publish-args flag '$arg' needs a value"
         shift ;;
-      -p|--package)
-        case "${1:-}" in ""|-*) ;; *) shift ;; esac ;;
+      -p*|--package|--package=*|--workspace|--workspace=*|\
+      --exclude|--exclude=*)
+        fail "publish-args flag '$arg' selects packages; package selection belongs to the crates input" ;;
       *)
         fail "publish-args flag '$arg' is not a known cargo publish flag; refusing to guess its license-preflight form" ;;
     esac
