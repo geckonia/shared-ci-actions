@@ -182,6 +182,10 @@ case "$working_directory" in
   *) work_dir=$PWD/$working_directory ;;
 esac
 if [ ! -d "$work_dir" ]; then
+  if [ -e "$work_dir" ] || [ -L "$work_dir" ]; then
+    echo "local-lint: working directory is not a directory: $working_directory" >&2
+    exit 2
+  fi
   # A path under a directory without execute permission stats
   # as missing; name the entry failure instead when the first
   # existing ancestor cannot be entered.

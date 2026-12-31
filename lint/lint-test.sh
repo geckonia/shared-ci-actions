@@ -401,6 +401,10 @@ log_contains() {
   grep -qF -e "$1" "$tmp/stub.log" \
     || fail "$2: stub log lacks '$1': $(cat "$tmp/stub.log")"
 }
+log_exact() {
+  grep -qxF -e "$1" "$tmp/stub.log" \
+    || fail "$2: stub log lacks exact line '$1': $(cat "$tmp/stub.log")"
+}
 log_lacks() {
   if grep -qF -e "$1" "$tmp/stub.log"; then
     fail "$2: stub log carries '$1': $(cat "$tmp/stub.log")"
@@ -418,7 +422,7 @@ log_contains 'unexpected key "queue" for "concurrency" section' \
   "local-lint default"
 log_contains "shellcheck cwd=$consumer_root args=-- scripts/a.sh" \
   "local-lint default"
-log_contains "typos cwd=$consumer_root args=" "local-lint default"
+log_exact "typos cwd=$consumer_root args=" "local-lint default"
 log_contains "check-narration-comments.py --self-test" \
   "local-lint default"
 log_contains "check-narration-comments.py --all" \
@@ -432,7 +436,7 @@ out_contains "ok: dependency-review=skipped" "local-lint default"
 reset_stubs
 status=0; out=$(run_local --checks typos 2>&1) || status=$?
 expect_status zero "local-lint typos only" "$status"
-log_contains "typos cwd=$consumer_root" "local-lint typos only"
+log_exact "typos cwd=$consumer_root args=" "local-lint typos only"
 log_lacks "actionlint cwd=" "local-lint typos only"
 log_lacks "check-narration-comments.py" "local-lint typos only"
 
@@ -583,7 +587,7 @@ expect_status zero "local-lint missing git typos" "$status"
 out_contains "git is not installed" "local-lint missing git typos"
 out_contains "treating the working directory as the checkout root" \
   "local-lint missing git typos"
-log_contains "typos cwd=$consumer_root/sub" \
+log_exact "typos cwd=$consumer_root/sub args=" \
   "local-lint missing git typos"
 # A git lookup that fails (git refusing the repository, not
 # merely a missing git) preserves the diagnostic and reports
@@ -609,8 +613,48 @@ out_contains "detected dubious ownership" \
   "local-lint git lookup failure"
 out_contains "treating the working directory as the checkout root" \
   "local-lint git lookup failure"
-log_contains "typos cwd=$consumer_root/sub" \
+log_exact "typos cwd=$consumer_root/sub args=" \
   "local-lint git lookup failure"
+# dependency-review alone is a root-resolving leg too: the
+# fallback diagnostic and the validator working directory
+# bind under both a missing git and a failing lookup, so
+# dropping it from checkout detection fails here.
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub_no_git" \
+  bash "$here/local-lint.sh" --checks dependency-review \
+    --working-directory sub 2>&1) || status=$?
+expect_status zero "local-lint missing git dependency-review" \
+  "$status"
+out_contains "git is not installed" \
+  "local-lint missing git dependency-review"
+out_contains "treating the working directory as the checkout root" \
+  "local-lint missing git dependency-review"
+out_contains "dependency-review: not run locally" \
+  "local-lint missing git dependency-review"
+log_contains "python3 cwd=$consumer_root/sub args=" \
+  "local-lint missing git dependency-review"
+log_contains "check-licenses.py" \
+  "local-lint missing git dependency-review"
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub_bad_git" \
+  bash "$here/local-lint.sh" --checks dependency-review \
+    --working-directory sub 2>&1) || status=$?
+expect_status zero "local-lint git lookup dependency-review" \
+  "$status"
+out_contains "detected dubious ownership" \
+  "local-lint git lookup dependency-review"
+out_contains "treating the working directory as the checkout root" \
+  "local-lint git lookup dependency-review"
+out_contains "dependency-review: not run locally" \
+  "local-lint git lookup dependency-review"
+log_contains "python3 cwd=$consumer_root/sub args=" \
+  "local-lint git lookup dependency-review"
+log_contains "check-licenses.py" \
+  "local-lint git lookup dependency-review"
 # With no root-resolving leg selected the lookup does not run
 # and its diagnostic does not print.
 reset_stubs
@@ -693,7 +737,7 @@ out_contains "lint step failed: validate-typos=failure" \
   "local-lint typos isolated invalid"
 out_lacks "lint step failed: typos=failure" \
   "local-lint typos isolated invalid"
-log_contains "typos cwd=$consumer_root args=" \
+log_exact "typos cwd=$consumer_root args=" \
   "local-lint typos isolated invalid"
 log_lacks "--isolated" "local-lint typos isolated invalid"
 
@@ -825,6 +869,20 @@ test "$status" -eq 2 \
   || fail "local-lint accepted empty working-directory: status $status: $out"
 test ! -s "$tmp/stub.log" \
   || fail "local-lint ran a leg for empty working-directory"
+# An existing file named as the working directory is not a
+# missing path: exit 2 naming that, without running a leg.
+reset_stubs
+status=0
+out=$(run_local --checks typos \
+  --working-directory src/lib.rs 2>&1) || status=$?
+test "$status" -eq 2 \
+  || fail "local-lint accepted file working-directory: status $status: $out"
+out_contains \
+  "working directory is not a directory: src/lib.rs" \
+  "local-lint file working directory"
+out_lacks "does not exist" "local-lint file working directory"
+test ! -s "$tmp/stub.log" \
+  || fail "local-lint ran a leg for file working-directory"
 # A working directory that exists but cannot be entered
 # exits 2 naming the requested path, without running a leg
 # against the launching checkout. Root enters regardless, so
@@ -875,20 +933,33 @@ else
 fi
 
 # The working directory scopes actionlint and narration; typos
-# runs at the checkout root. The narration checker is the
-# python3 stub here, so its logged working directory under
-# sub is the narration leg's.
+# and both validators run at the checkout root. The config
+# files exist only at the root and are named relatively, so a
+# validator running under sub fails its leg. The narration
+# checker is the python3 stub here, so its logged working
+# directory under sub is the narration leg's, and the
+# dependency-review validator's python3 line is at the root.
+printf 'allow-licenses: []\n' > "$consumer/dependency-review.yml"
 reset_stubs
 status=0
-out=$(run_local --checks actionlint,typos,narration \
+out=$(run_local \
+  --checks actionlint,typos,narration,dependency-review \
   --working-directory sub --shellcheck-globs 'scripts/*.sh' \
+  --typos-config typos.toml \
+  --dependency-review-config-file dependency-review.yml \
   --narration-scan all 2>&1) || status=$?
 expect_status zero "local-lint working directory" "$status"
 log_contains "actionlint cwd=$consumer_root/sub" \
   "local-lint working directory"
 log_contains "shellcheck cwd=$consumer_root/sub args=-- scripts/b.sh" \
   "local-lint working directory"
-log_contains "typos cwd=$consumer_root args=" \
+log_exact "typos cwd=$consumer_root args=--config typos.toml" \
+  "local-lint working directory"
+log_contains "python3 cwd=$consumer_root args=" \
+  "local-lint working directory"
+log_contains "check-licenses.py" \
+  "local-lint working directory"
+log_contains "INPUT_CONFIG_FILE=dependency-review.yml" \
   "local-lint working directory"
 log_contains "python3 cwd=$consumer_root/sub args=" \
   "local-lint working directory"
@@ -1037,13 +1108,20 @@ typos_version=$(sed -n \
   's/.*crate-ci\/typos@[^ ]* # v//p' "$action")
 test -n "$actionlint_version" || fail "no actionlint pin parsed"
 test -n "$typos_version" || fail "no typos pin parsed"
-for doc in "$here/local-lint.sh" "$here/../README.md"; do
-  grep -qF "actionlint $actionlint_version" "$doc" \
-    || fail "$doc does not name the CI actionlint pin"
-  grep -qF "typos $typos_version" "$doc" \
-    || fail "$doc does not name the CI typos pin"
-  grep -qF "bash 4" "$doc" \
-    || fail "$doc does not name the bash 4 recursive-glob need"
+# The README checks scope to the local-lint documentation:
+# the installer and portability sections elsewhere in the
+# README carry the same strings and must not satisfy them.
+readme_local=$(sed -n \
+  '/^The same checks run locally/,/^### /p' \
+  "$here/../README.md")
+test -n "$readme_local" \
+  || fail "no local-lint documentation parsed from README"
+for needle in "actionlint $actionlint_version" \
+    "typos $typos_version" "bash 4"; do
+  grep -qF "$needle" "$here/local-lint.sh" \
+    || fail "local-lint.sh does not name: $needle"
+  grep -qF "$needle" <<< "$readme_local" \
+    || fail "README local-lint documentation does not name: $needle"
 done
 grep -qF -e \
   "-ignore 'unexpected key \"queue\" for \"concurrency\" section\\. expected one of \"cancel-in-progress\", \"group\"'" \
