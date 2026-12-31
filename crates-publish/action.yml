@@ -28,9 +28,10 @@ inputs:
     description: >-
       Extra arguments for cargo publish. Packaging flags cargo
       package shares (--allow-dirty, --locked, --features, ...)
-      also reach the license preflight; publish-only and
-      package-selection flags do not, and an unknown flag
-      refuses.
+      also reach the license preflight; publish-only flags do
+      not. Package-selection flags (-p/--package, --workspace,
+      --exclude) refuse: the crates input owns selection. An
+      unknown flag refuses.
     required: false
     default: "--locked"
   working-directory:

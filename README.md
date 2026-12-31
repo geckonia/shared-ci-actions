@@ -710,8 +710,11 @@ with nothing published; a version already on crates.io skips
 the check, so a partial-publish re-run still completes.
 Packaging flags in `publish-args` that `cargo package`
 shares (`--allow-dirty`, `--locked`, `--features`, ...) also
-reach that license preflight; publish-only and
-package-selection flags do not, and an unknown flag refuses.
+reach that license preflight; publish-only flags do not.
+Package-selection flags (`-p`/`--package`, `--workspace`,
+`--exclude`) refuse: the `crates` input owns selection, so
+`publish-args` cannot publish a crate the preflight never
+checked. An unknown flag refuses.
 
 ```yaml
       - uses: geckonia/shared-ci-actions/crates-publish@<full-commit-sha> # v2.0.0
@@ -1696,7 +1699,7 @@ and PR.
 | `attest-provenance` | `subject-path` | empty | Artifacts to attest, or subject-name/subject-digest. |
 | `attest-provenance` | `push-to-registry` | `false` | Push the attestation bundle to the registry. |
 | `crates-publish` | `crates` / `version` / `token` | required | Crates in dependency order, bare `X.Y.Z` or `X.Y.Z-prerelease` version, crates.io token. |
-| `crates-publish` | `publish-args` | `--locked` | Extra cargo publish arguments; shared packaging flags also reach the license preflight, unknown flags refuse. |
+| `crates-publish` | `publish-args` | `--locked` | Extra cargo publish arguments; shared packaging flags also reach the license preflight, package-selection and unknown flags refuse. |
 | `crates-publish` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `release-package` | `name` / `version` / `binaries` | required | Tarball prefix, bare version, newline-separated binary names. |
 | `release-package` | `version-prefix` | empty | Prefix before the version in the tarball name, for example `v`. |

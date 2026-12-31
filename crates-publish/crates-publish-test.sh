@@ -146,14 +146,14 @@ publish -p bbb --locked'
 
 # publish-args override: packaging flags cargo package
 # shares reach the preflight (no --locked is invented when
-# the override drops it); publish-only and selection flags
-# stay out of the preflight and still reach publish.
+# the override drops it); publish-only flags stay out of
+# the preflight and still reach publish.
 : >"$tmp/cargo.log"
-TEST_PUBLISH_ARGS='--allow-dirty --dry-run --workspace --exclude other --registry example --features feat --token sekrit -vn' \
+TEST_PUBLISH_ARGS='--allow-dirty --dry-run --registry example --features feat --token sekrit -vn' \
   run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "publish-args override"; }
 grep -qx 'package --list -p bbb --allow-dirty --registry example --features feat -v' \
   "$tmp/cargo.log" || fail "preflight did not carry packaging flags"
-grep -qx 'publish -p bbb --allow-dirty --dry-run --workspace --exclude other --registry example --features feat --token sekrit -vn' \
+grep -qx 'publish -p bbb --allow-dirty --dry-run --registry example --features feat --token sekrit -vn' \
   "$tmp/cargo.log" || fail "publish lost override flags"
 
 # Empty publish-args: neither command invents --locked.
@@ -174,5 +174,61 @@ grep -q 'not a known cargo publish flag' "$tmp/log" \
   || fail "unknown flag message"
 grep -q '^publish' "$tmp/cargo.log" \
   && fail "unknown flag reached publish" || true
+
+# Package selection belongs to the crates input: every
+# selector form in publish-args refuses before the preflight
+# lists or publish ships a crate the check never saw.
+for selector in '-p bbb' '--package bbb' '--package=bbb' \
+  '-pbbb' '-p=bbb' '--workspace' '--exclude bbb' \
+  '--exclude=bbb'; do
+  : >"$tmp/cargo.log"
+  TEST_PUBLISH_ARGS=$selector run >"$tmp/log" 2>&1 \
+    && fail "package selector '$selector' accepted"
+  grep -q 'selects packages' "$tmp/log" \
+    || fail "selector '$selector' message"
+  grep -q '^package --list' "$tmp/cargo.log" \
+    && fail "selector '$selector' reached preflight" || true
+  grep -q '^publish' "$tmp/cargo.log" \
+    && fail "selector '$selector' reached publish" || true
+done
+
+# Selector spellings cargo publish does not take refuse as
+# unknown flags rather than reaching publish.
+for selector in '-vpbbb' '--all' '-- -p bbb'; do
+  : >"$tmp/cargo.log"
+  TEST_PUBLISH_ARGS=$selector run >"$tmp/log" 2>&1 \
+    && fail "package selector '$selector' accepted"
+  grep -q 'not a known cargo publish flag' "$tmp/log" \
+    || fail "selector '$selector' message"
+  grep -q '^publish' "$tmp/cargo.log" \
+    && fail "selector '$selector' reached publish" || true
+done
+
+# Attached values carry into the preflight exactly as
+# publish receives them.
+: >"$tmp/cargo.log"
+TEST_PUBLISH_ARGS='--features=feat -j4' \
+  run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "attached values"; }
+grep -qx 'package --list -p bbb --features=feat -j4' \
+  "$tmp/cargo.log" || fail "attached values preflight argv"
+grep -qx 'publish -p bbb --features=feat -j4' \
+  "$tmp/cargo.log" || fail "attached values publish argv"
+
+# A value flag with no value and an unknown short flag in a
+# bundle refuse before publishing.
+: >"$tmp/cargo.log"
+TEST_PUBLISH_ARGS='--registry' run >"$tmp/log" 2>&1 \
+  && fail "valueless --registry accepted"
+grep -q "flag '--registry' needs a value" "$tmp/log" \
+  || fail "valueless --registry message"
+grep -q '^publish' "$tmp/cargo.log" \
+  && fail "valueless --registry reached publish" || true
+: >"$tmp/cargo.log"
+TEST_PUBLISH_ARGS='-vx' run >"$tmp/log" 2>&1 \
+  && fail "unknown short flag -vx accepted"
+grep -q 'not a known cargo publish flag' "$tmp/log" \
+  || fail "-vx message"
+grep -q '^publish' "$tmp/cargo.log" \
+  && fail "-vx reached publish" || true
 
 echo "crates-publish tests passed"
