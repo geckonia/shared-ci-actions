@@ -699,6 +699,20 @@ caller supplies the token, from Trusted Publishing
 (`rust-lang/crates-io-auth-action`) or a stored secret; the
 existence check sends no credential.
 
+Every crate that still needs publishing must ship a license
+file in its package: a root `LICENSE`, `LICENCE`, `UNLICENSE`
+or `COPYING` file (case-insensitive, optional `-._` suffix
+such as `LICENSE-MIT`) or a file under `LICENSES/`;
+`LICENCES/` is not accepted, and a workspace-root license
+does not reach member crates. All crates are checked before
+any publish, so one license-less crate stops the whole batch
+with nothing published; a version already on crates.io skips
+the check, so a partial-publish re-run still completes.
+Packaging flags in `publish-args` that `cargo package`
+shares (`--allow-dirty`, `--locked`, `--features`, ...) also
+reach that license preflight; publish-only and
+package-selection flags do not, and an unknown flag refuses.
+
 ```yaml
       - uses: geckonia/shared-ci-actions/crates-publish@<full-commit-sha> # v2.0.0
         with:
@@ -1682,7 +1696,7 @@ and PR.
 | `attest-provenance` | `subject-path` | empty | Artifacts to attest, or subject-name/subject-digest. |
 | `attest-provenance` | `push-to-registry` | `false` | Push the attestation bundle to the registry. |
 | `crates-publish` | `crates` / `version` / `token` | required | Crates in dependency order, bare `X.Y.Z` or `X.Y.Z-prerelease` version, crates.io token. |
-| `crates-publish` | `publish-args` | `--locked` | Extra cargo publish arguments. |
+| `crates-publish` | `publish-args` | `--locked` | Extra cargo publish arguments; shared packaging flags also reach the license preflight, unknown flags refuse. |
 | `crates-publish` | `working-directory` | `.` | Directory holding the Cargo project. |
 | `release-package` | `name` / `version` / `binaries` | required | Tarball prefix, bare version, newline-separated binary names. |
 | `release-package` | `version-prefix` | empty | Prefix before the version in the tarball name, for example `v`. |

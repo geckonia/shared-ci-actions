@@ -18,12 +18,14 @@ cat >"$tmp/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$CARGO_LOG"
 if [ "$1" = package ]; then
-  if [ -n "${FAKE_NO_LICENSE:-}" ] || { [ -n "${FAKE_NO_LICENSE_BBB:-}" ] && [ "$4" = bbb ]; }; then
+  if [ -n "${FAKE_NO_LICENSE:-}" ] \
+    || { [ -n "${FAKE_NO_LICENSE_AAA:-}" ] && [ "$4" = aaa ]; } \
+    || { [ -n "${FAKE_NO_LICENSE_BBB:-}" ] && [ "$4" = bbb ]; }; then
     printf 'Cargo.toml\nsrc/lib.rs\n'
   else
     printf 'Cargo.toml\n%s\nsrc/lib.rs\n' "${FAKE_LICENSE_FILE:-LICENSE}"
   fi
-  exit 0
+  exit "${FAKE_PACKAGE_EXIT:-0}"
 fi
 if [ "$1" = metadata ]; then
   printf '{"packages":[{"name":"aaa","version":"%s"},{"name":"bbb","version":"%s"}]}' \
@@ -34,7 +36,7 @@ EOF
 chmod +x "$tmp/bin/curl" "$tmp/bin/cargo"
 run() {
   PATH="$tmp/bin:$PATH" CARGO_LOG="$tmp/cargo.log" CRATES='aaa
-bbb' VERSION=1.2.3 CARGO_REGISTRY_TOKEN=test PUBLISH_ARGS=--locked \
+bbb' VERSION=1.2.3 CARGO_REGISTRY_TOKEN=test PUBLISH_ARGS=${TEST_PUBLISH_ARGS---locked} \
     WORKING_DIRECTORY=. CRATES_PUBLISH_RETRY_SLEEP=0 \
     bash "$here/crates-publish.sh"
 }
@@ -103,5 +105,74 @@ done
 : >"$tmp/cargo.log"
 FAKE_AAA=404 FAKE_NO_LICENSE_BBB=1 run >"$tmp/log" 2>&1 && fail "preflight license-less published"
 grep -q '^publish' "$tmp/cargo.log" && fail "preflight reached publish" || true
+
+# LICENCES/ is not an accepted license home.
+FAKE_LICENSE_FILE=LICENCES/MIT.txt run >"$tmp/log" 2>&1 \
+  && fail "LICENCES/ accepted"
+grep -q 'ships no license file' "$tmp/log" || fail "LICENCES/ message"
+
+# A listing that fails after naming a license file still
+# fails: the exit status, not the partial output, judges.
+: >"$tmp/cargo.log"
+FAKE_PACKAGE_EXIT=101 run >"$tmp/log" 2>&1 \
+  && fail "failed listing published"
+grep -q 'cannot list package files' "$tmp/log" \
+  || fail "failed listing message"
+grep -q '^publish' "$tmp/cargo.log" \
+  && fail "failed listing reached publish" || true
+
+# Partial re-run: an already-published crate skips the
+# license check, so its missing license cannot block the
+# crate still to publish.
+: >"$tmp/cargo.log"
+FAKE_NO_LICENSE_AAA=1 run >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "partial re-run blocked"; }
+grep -q '^package --list -p aaa' "$tmp/cargo.log" \
+  && fail "published crate license-checked" || true
+grep -qx 'publish -p bbb --locked' "$tmp/cargo.log" \
+  || fail "partial re-run did not publish"
+
+# Two crates to publish: every license preflight runs
+# before the first publish, publishes in the named order.
+: >"$tmp/cargo.log"
+FAKE_AAA=404 run >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "two-crate publish"; }
+order=$(grep -E '^(package|publish) ' "$tmp/cargo.log")
+expected='package --list -p aaa --locked
+package --list -p bbb --locked
+publish -p aaa --locked
+publish -p bbb --locked'
+[ "$order" = "$expected" ] || fail "two-crate order: $order"
+
+# publish-args override: packaging flags cargo package
+# shares reach the preflight (no --locked is invented when
+# the override drops it); publish-only and selection flags
+# stay out of the preflight and still reach publish.
+: >"$tmp/cargo.log"
+TEST_PUBLISH_ARGS='--allow-dirty --dry-run --workspace --exclude other --registry example --features feat --token sekrit -vn' \
+  run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "publish-args override"; }
+grep -qx 'package --list -p bbb --allow-dirty --registry example --features feat -v' \
+  "$tmp/cargo.log" || fail "preflight did not carry packaging flags"
+grep -qx 'publish -p bbb --allow-dirty --dry-run --workspace --exclude other --registry example --features feat --token sekrit -vn' \
+  "$tmp/cargo.log" || fail "publish lost override flags"
+
+# Empty publish-args: neither command invents --locked.
+: >"$tmp/cargo.log"
+TEST_PUBLISH_ARGS='' run >"$tmp/log" 2>&1 \
+  || { cat "$tmp/log"; fail "empty publish-args"; }
+grep -qx 'package --list -p bbb' "$tmp/cargo.log" \
+  || fail "empty publish-args preflight argv"
+grep -qx 'publish -p bbb' "$tmp/cargo.log" \
+  || fail "empty publish-args publish argv"
+
+# An unknown publish-args flag refuses before publishing
+# rather than guessing its preflight form.
+: >"$tmp/cargo.log"
+TEST_PUBLISH_ARGS='--frobnicate' run >"$tmp/log" 2>&1 \
+  && fail "unknown publish-args flag accepted"
+grep -q 'not a known cargo publish flag' "$tmp/log" \
+  || fail "unknown flag message"
+grep -q '^publish' "$tmp/cargo.log" \
+  && fail "unknown flag reached publish" || true
 
 echo "crates-publish tests passed"

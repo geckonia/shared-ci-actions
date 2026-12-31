@@ -28,6 +28,59 @@ for pkg in json.load(sys.stdin)["packages"]:
 ') || fail "cannot read crate versions from cargo metadata"
 seen=" "
 to_publish=""
+# The license preflight runs `cargo package --list` for the
+# crate about to publish, so it must see the packaging flags
+# publish will see: --allow-dirty on a dirty tree, --locked
+# only when publish-args carries it. Flags cargo package
+# shares with publish carry over; publish-only flags
+# (--dry-run, --token) and package-selection flags (the
+# preflight names its crate itself) stay out. An unknown
+# flag refuses: guessing its preflight form could list a
+# different package than publish ships. Parsed on first
+# need, so a re-run with nothing left to publish never
+# judges publish-args it will not use.
+package_args=()
+package_args_parsed=""
+parse_package_args() {
+  [ -n "$package_args_parsed" ] && return 0
+  package_args_parsed=1
+  set -f
+  # shellcheck disable=SC2086
+  set -- ${PUBLISH_ARGS---locked}
+  set +f
+  while [ $# -gt 0 ]; do
+    arg=$1; shift
+    case "$arg" in
+      --allow-dirty|--no-verify|--all-features|\
+      --no-default-features|--locked|--offline|--frozen|\
+      --keep-going|--quiet|--verbose)
+        package_args+=("$arg") ;;
+      --index|--registry|--color|--config|--features|\
+      --jobs|--target|--target-dir|--manifest-path|\
+      -F|-j|-m|-Z)
+        [ $# -gt 0 ] || fail "publish-args flag '$arg' needs a value"
+        package_args+=("$arg" "$1"); shift ;;
+      --index=*|--registry=*|--color=*|--config=*|\
+      --features=*|--jobs=*|--target=*|--target-dir=*|\
+      --manifest-path=*|-F?*|-j?*|-m?*|-Z?*)
+        package_args+=("$arg") ;;
+      -[vqn]*)
+        case "$arg" in *[!vqn-]*) fail "publish-args flag '$arg' is not a known cargo publish flag" ;; esac
+        case "$arg" in *v*) package_args+=(-v) ;; esac
+        case "$arg" in *q*) package_args+=(-q) ;; esac ;;
+      --dry-run|--workspace|--token=*|--exclude=*|\
+      --package=*|-p?*)
+        ;;
+      --token|--exclude)
+        [ $# -gt 0 ] || fail "publish-args flag '$arg' needs a value"
+        shift ;;
+      -p|--package)
+        case "${1:-}" in ""|-*) ;; *) shift ;; esac ;;
+      *)
+        fail "publish-args flag '$arg' is not a known cargo publish flag; refusing to guess its license-preflight form" ;;
+    esac
+  done
+}
 while IFS= read -r crate; do
   crate=${crate#"${crate%%[![:space:]]*}"}; crate=${crate%"${crate##*[![:space:]]}"}
   [ -n "$crate" ] || continue
@@ -65,7 +118,9 @@ while IFS= read -r crate; do
     404)
       # The published .crate must carry the license text: a
       # workspace-root LICENSE does not reach member crates.
-      package_files=$(cargo package --list -p "$crate" --locked) \
+      parse_package_args
+      package_files=$(cargo package --list -p "$crate" \
+        ${package_args[@]+"${package_args[@]}"}) \
         || fail "cannot list package files for crate '$crate'"
       grep -qiE '^((UN)?LICEN[CS]E|COPYING)([-._].*)?$|^LICENSES/.+' <<<"$package_files" \
         || fail "crate '$crate' package ships no license file; add LICENSE to the crate root"
