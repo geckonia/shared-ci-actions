@@ -27,6 +27,7 @@ for pkg in json.load(sys.stdin)["packages"]:
     print(pkg["name"], pkg["version"])
 ') || fail "cannot read crate versions from cargo metadata"
 seen=" "
+to_publish=""
 while IFS= read -r crate; do
   crate=${crate#"${crate%%[![:space:]]*}"}; crate=${crate%"${crate##*[![:space:]]}"}
   [ -n "$crate" ] || continue
@@ -66,15 +67,21 @@ while IFS= read -r crate; do
       # workspace-root LICENSE does not reach member crates.
       package_files=$(cargo package --list -p "$crate" --locked) \
         || fail "cannot list package files for crate '$crate'"
-      grep -qiE '^(LICENSE|LICENCE|COPYING)([-._].*)?$' <<<"$package_files" \
+      grep -qiE '^((UN)?LICEN[CS]E|COPYING)([-._].*)?$|^LICENSES/.+' <<<"$package_files" \
         || fail "crate '$crate' package ships no license file; add LICENSE to the crate root"
-      echo "publishing $crate $VERSION"
-      # Arguments split on whitespace by design: flags, not
-      # paths. Globbing is off so a flag value cannot expand.
-      set -f
-      # shellcheck disable=SC2086
-      cargo publish -p "$crate" ${PUBLISH_ARGS---locked}
-      set +f ;;
+      to_publish="$to_publish $crate" ;;
     *) fail "crates.io lookup for $crate $VERSION returned HTTP $status after 3 attempts; refusing to publish on unknown state" ;;
   esac
 done <<<"$CRATES"
+# Publish only after every crate passed the registry and
+# license checks, so a bad later crate cannot leave a partial
+# publish behind.
+for crate in $to_publish; do
+  echo "publishing $crate $VERSION"
+  # Arguments split on whitespace by design: flags, not
+  # paths. Globbing is off so a flag value cannot expand.
+  set -f
+  # shellcheck disable=SC2086
+  cargo publish -p "$crate" ${PUBLISH_ARGS---locked}
+  set +f
+done

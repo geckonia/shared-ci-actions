@@ -9,7 +9,7 @@ cat >"$tmp/bin/curl" <<'EOF'
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
 case "$*" in
-  *"/crates/aaa/"*) printf '{"version":{"yanked":%s}}' "${FAKE_YANKED:-false}" >"$out"; printf '200' ;;
+  *"/crates/aaa/"*) printf '{"version":{"yanked":%s}}' "${FAKE_YANKED:-false}" >"$out"; printf '%s' "${FAKE_AAA:-200}" ;;
   *"/crates/bbb/"*) printf '%s' "${FAKE_BBB:-404}" ;;
   *) printf '500' ;;
 esac
@@ -18,8 +18,11 @@ cat >"$tmp/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$CARGO_LOG"
 if [ "$1" = package ]; then
-  [ -n "${FAKE_NO_LICENSE:-}" ] || printf 'Cargo.toml\nLICENSE\nsrc/lib.rs\n'
-  [ -n "${FAKE_NO_LICENSE:-}" ] && printf 'Cargo.toml\nsrc/lib.rs\n'
+  if [ -n "${FAKE_NO_LICENSE:-}" ] || { [ -n "${FAKE_NO_LICENSE_BBB:-}" ] && [ "$4" = bbb ]; }; then
+    printf 'Cargo.toml\nsrc/lib.rs\n'
+  else
+    printf 'Cargo.toml\n%s\nsrc/lib.rs\n' "${FAKE_LICENSE_FILE:-LICENSE}"
+  fi
   exit 0
 fi
 if [ "$1" = metadata ]; then
@@ -88,5 +91,17 @@ grep -qF 'CRATES_PUBLISH_RETRY_SLEEP: ""' "$here/action.yml" \
 FAKE_NO_LICENSE=1 run >"$tmp/log" 2>&1 && fail "license-less crate published"
 grep -q 'ships no license file' "$tmp/log" || fail "license message"
 grep -q '^publish' "$tmp/cargo.log" && fail "license-less crate reached publish" || true
+
+grep -qx 'package --list -p bbb --locked' "$tmp/cargo.log" \
+  || fail "package list argv"
+# License file shapes beyond plain LICENSE pass.
+for f in UNLICENSE LICENSES/MIT.txt LICENSE-MIT licence; do
+  : >"$tmp/cargo.log"
+  FAKE_LICENSE_FILE=$f run >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "license shape $f refused"; }
+done
+# Preflight: a license-less later crate fails before any publish.
+: >"$tmp/cargo.log"
+FAKE_AAA=404 FAKE_NO_LICENSE_BBB=1 run >"$tmp/log" 2>&1 && fail "preflight license-less published"
+grep -q '^publish' "$tmp/cargo.log" && fail "preflight reached publish" || true
 
 echo "crates-publish tests passed"
