@@ -33,6 +33,8 @@ assert_outputs 'dependency-review narration' \
   actionlint=false typos=false narration=true dependency-review=true
 assert_outputs "$(printf 'actionlint\ndependency-review')" \
   actionlint=true typos=false narration=false dependency-review=true
+assert_outputs "$(printf 'typos\r\nnarration')" \
+  actionlint=false typos=true narration=true dependency-review=false
 for bad in '' 'bogus' 'typos,typos'; do
   if INPUT_CHECKS="$bad" bash "$here/validate.sh" > /dev/null 2>&1; then
     fail "accepted: '$bad'"
@@ -389,6 +391,12 @@ out_contains() {
     *) fail "$2: output lacks '$1': $out" ;;
   esac
 }
+out_lacks() {
+  case "$out" in
+    *"$1"*) fail "$2: output carries '$1': $out" ;;
+    *) ;;
+  esac
+}
 log_contains() {
   grep -qF -e "$1" "$tmp/stub.log" \
     || fail "$2: stub log lacks '$1': $(cat "$tmp/stub.log")"
@@ -427,6 +435,17 @@ expect_status zero "local-lint typos only" "$status"
 log_contains "typos cwd=$consumer_root" "local-lint typos only"
 log_lacks "actionlint cwd=" "local-lint typos only"
 log_lacks "check-narration-comments.py" "local-lint typos only"
+
+# The --flag=value parser form selects and forwards the same
+# as the space-separated form.
+reset_stubs
+status=0
+out=$(run_local --checks=typos --typos-files=src/lib.rs 2>&1) \
+  || status=$?
+expect_status zero "local-lint equals form" "$status"
+log_contains "typos cwd=$consumer_root args=-- src/lib.rs" \
+  "local-lint equals form"
+log_lacks "actionlint cwd=" "local-lint equals form"
 
 # Failing legs do not stop the rest, and the result names each
 # failed leg.
@@ -566,6 +585,45 @@ out_contains "treating the working directory as the checkout root" \
   "local-lint missing git typos"
 log_contains "typos cwd=$consumer_root/sub" \
   "local-lint missing git typos"
+# A git lookup that fails (git refusing the repository, not
+# merely a missing git) preserves the diagnostic and reports
+# the working-directory fallback instead of silently
+# resolving typos config in the subdirectory.
+stub_bad_git=$tmp/stub-bad-git
+hermetic_bin "$stub_bad_git"
+rm "$stub_bad_git/git"
+cat > "$stub_bad_git/git" <<'STUB'
+#!/usr/bin/env bash
+echo "fatal: detected dubious ownership in repository" >&2
+exit 128
+STUB
+chmod +x "$stub_bad_git/git"
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub_bad_git" \
+  bash "$here/local-lint.sh" --checks typos \
+    --working-directory sub 2>&1) || status=$?
+expect_status zero "local-lint git lookup failure" "$status"
+out_contains "detected dubious ownership" \
+  "local-lint git lookup failure"
+out_contains "treating the working directory as the checkout root" \
+  "local-lint git lookup failure"
+log_contains "typos cwd=$consumer_root/sub" \
+  "local-lint git lookup failure"
+# With no root-resolving leg selected the lookup does not run
+# and its diagnostic does not print.
+reset_stubs
+status=0
+out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
+  STUB_FAIL_DIR="$tmp/fail" PATH="$stub_bad_git" \
+  bash "$here/local-lint.sh" --checks actionlint \
+    --shellcheck-globs '' --working-directory sub 2>&1) \
+  || status=$?
+expect_status zero "local-lint git lookup unselected" "$status"
+out_lacks "dubious ownership" "local-lint git lookup unselected"
+out_lacks "treating the working directory" \
+  "local-lint git lookup unselected"
 
 # dependency-review alone validates its inputs, reports the
 # named skip, and passes on the local legs; an invalid input
@@ -620,6 +678,24 @@ out_contains "lint step failed: validate-typos=failure" \
   "local-lint typos config"
 log_contains "typos cwd=$consumer_root args=--config nope.toml" \
   "local-lint typos config"
+# An invalid isolated value is the validator's failure alone:
+# the typos leg still runs without --isolated, as the typos
+# action runs it, instead of a second local failure
+# suppressing the tool.
+reset_stubs
+status=0
+out=$(run_local --checks typos --typos-isolated bogus 2>&1) \
+  || status=$?
+expect_status nonzero "local-lint typos isolated invalid" "$status"
+out_contains "invalid isolated input: bogus" \
+  "local-lint typos isolated invalid"
+out_contains "lint step failed: validate-typos=failure" \
+  "local-lint typos isolated invalid"
+out_lacks "lint step failed: typos=failure" \
+  "local-lint typos isolated invalid"
+log_contains "typos cwd=$consumer_root args=" \
+  "local-lint typos isolated invalid"
+log_lacks "--isolated" "local-lint typos isolated invalid"
 
 # Environment variables mirror the inputs and a flag wins over
 # the environment.
@@ -632,7 +708,7 @@ out=$(cd "$consumer" && STUB_LOG="$tmp/stub.log" \
   bash "$here/local-lint.sh" 2>&1) || status=$?
 expect_status zero "local-lint env" "$status"
 log_contains \
-  "typos cwd=$consumer_root args=--isolated --config typos.toml src/lib.rs" \
+  "typos cwd=$consumer_root args=--isolated --config typos.toml -- src/lib.rs" \
   "local-lint env"
 reset_stubs
 status=0
@@ -647,13 +723,47 @@ log_contains "check-narration-comments.py --all" \
 log_lacks "typos cwd=" "local-lint flag over env"
 
 # A typos-files pattern matching no file reaches typos as a
-# literal path, where it fails naming the path.
+# literal path, where the real tool fails naming the path.
+# The stub exits successfully, so the first run is a literal
+# forwarding assertion; with the stub failing, the leg
+# result names typos.
 reset_stubs
 status=0
 out=$(run_local --checks typos --typos-files 'nope/*.rs' 2>&1) \
   || status=$?
 expect_status zero "local-lint typos literal" "$status"
-log_contains "args=nope/*.rs" "local-lint typos literal"
+log_contains "args=-- nope/*.rs" "local-lint typos literal"
+reset_stubs
+touch "$tmp/fail/typos"
+status=0
+out=$(run_local --checks typos --typos-files 'nope/*.rs' 2>&1) \
+  || status=$?
+expect_status nonzero "local-lint typos literal failure" "$status"
+out_contains "lint step failed: typos=failure" \
+  "local-lint typos literal failure"
+log_contains "args=-- nope/*.rs" "local-lint typos literal failure"
+
+# CRLF-separated typos-files resolve both paths, with no
+# carriage return left on the first pattern.
+reset_stubs
+status=0
+out=$(run_local --checks typos \
+  --typos-files "$(printf 'src/lib.rs\r\nscripts/a.sh')" 2>&1) \
+  || status=$?
+expect_status zero "local-lint typos CRLF files" "$status"
+log_contains "args=-- src/lib.rs scripts/a.sh" \
+  "local-lint typos CRLF files"
+
+# A leading-dash file matched by a glob reaches typos after
+# --, as a path and never as an option.
+printf 'notes\n' > "$consumer/-notes.rs"
+reset_stubs
+status=0
+out=$(run_local --checks typos --typos-files '*.rs' 2>&1) \
+  || status=$?
+expect_status zero "local-lint typos leading dash" "$status"
+log_contains "args=-- -notes.rs" "local-lint typos leading dash"
+rm "$consumer/-notes.rs"
 
 # The narration flags reach the checker: base, scan, paths,
 # allowlist, and the self-test, each under its own name. A
@@ -715,6 +825,35 @@ test "$status" -eq 2 \
   || fail "local-lint accepted empty working-directory: status $status: $out"
 test ! -s "$tmp/stub.log" \
   || fail "local-lint ran a leg for empty working-directory"
+# A working directory that exists but cannot be entered
+# exits 2 naming the requested path, without running a leg
+# against the launching checkout. Root enters regardless, so
+# the case only binds a non-root runner.
+if [ "$(id -u)" -ne 0 ]; then
+  mkdir -p "$consumer/noenter/sub"
+  chmod 000 "$consumer/noenter"
+  reset_stubs
+  status=0
+  out=$(run_local --checks typos --working-directory noenter \
+    2>&1) || status=$?
+  chmod 700 "$consumer/noenter"
+  test "$status" -eq 2 \
+    || fail "local-lint accepted unenterable working-directory: status $status: $out"
+  out_contains "cannot enter working directory: noenter" \
+    "local-lint unenterable working directory"
+  test ! -s "$tmp/stub.log" \
+    || fail "local-lint ran a leg for unenterable working-directory"
+  chmod 000 "$consumer/noenter"
+  reset_stubs
+  status=0
+  out=$(run_local --checks typos \
+    --working-directory noenter/sub 2>&1) || status=$?
+  chmod 700 "$consumer/noenter"
+  test "$status" -eq 2 \
+    || fail "local-lint accepted nested unenterable working-directory: status $status: $out"
+  out_contains "cannot enter working directory: noenter/sub" \
+    "local-lint nested unenterable working directory"
+fi
 
 # A recursive typos-files glob expands under bash 4 globstar
 # and fails its leg naming the pattern under bash 3.2, where
@@ -725,7 +864,7 @@ out=$(run_local --checks typos --typos-files 'src/**/*.rs' \
   2>&1) || status=$?
 if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
   expect_status zero "local-lint typos recursive glob" "$status"
-  log_contains "args=src/lib.rs" \
+  log_contains "args=-- src/lib.rs" \
     "local-lint typos recursive glob"
 else
   expect_status nonzero "local-lint typos recursive glob" \
@@ -736,18 +875,24 @@ else
 fi
 
 # The working directory scopes actionlint and narration; typos
-# runs at the checkout root.
+# runs at the checkout root. The narration checker is the
+# python3 stub here, so its logged working directory under
+# sub is the narration leg's.
 reset_stubs
 status=0
-out=$(run_local --checks actionlint,typos \
+out=$(run_local --checks actionlint,typos,narration \
   --working-directory sub --shellcheck-globs 'scripts/*.sh' \
-  2>&1) || status=$?
+  --narration-scan all 2>&1) || status=$?
 expect_status zero "local-lint working directory" "$status"
 log_contains "actionlint cwd=$consumer_root/sub" \
   "local-lint working directory"
 log_contains "shellcheck cwd=$consumer_root/sub args=-- scripts/b.sh" \
   "local-lint working directory"
 log_contains "typos cwd=$consumer_root args=" \
+  "local-lint working directory"
+log_contains "python3 cwd=$consumer_root/sub args=" \
+  "local-lint working directory"
+log_contains "check-narration-comments.py --all" \
   "local-lint working directory"
 
 # A shellcheck glob matching no file is a clean no-op.
@@ -852,7 +997,7 @@ parser_flags=$(awk '
     in_parser { print }
     in_parser && /^done$/ { exit }
   ' "$here/local-lint.sh" \
-  | grep -oE -- '--[a-z0-9][a-z0-9-]*' | sort -u)
+  | grep -oE -- '--[a-z0-9][a-z0-9-]*' | sort -u) || true
 test -n "$parser_flags" || fail "no parser flags parsed from local-lint"
 strip_quotes() {
   local value=$1
@@ -868,7 +1013,7 @@ for input in $action_inputs; do
     || fail "lint action does not wire its input: $input"
   env_name=INPUT_$(printf '%s' "$input" | tr 'a-z-' 'A-Z_')
   local_init=$(grep -oE "\\$\\{$env_name-[^}]*\\}" \
-    "$here/local-lint.sh" | head -n 1)
+    "$here/local-lint.sh" | head -n 1) || true
   test -n "$local_init" \
     || fail "local-lint has no $env_name default for lint input: $input"
   local_default=${local_init#"\${$env_name-"}
