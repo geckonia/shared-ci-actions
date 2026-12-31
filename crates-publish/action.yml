@@ -4,7 +4,15 @@ description: >-
   Publish crates to crates.io in the named order, skipping
   versions already published and failing on an unknown registry
   state. The caller supplies the token, from Trusted Publishing
-  or a stored secret.
+  or a stored secret. Every crate that still needs publishing
+  must ship a license file in its package: a root LICENSE,
+  LICENCE, UNLICENSE or COPYING file (case-insensitive, optional
+  -._ suffix such as LICENSE-MIT) or a file under LICENSES/;
+  LICENCES/ is not accepted, and a workspace-root license does
+  not reach member crates. All crates are checked before any
+  publish, so one license-less crate stops the whole batch
+  with nothing published; a version already on crates.io skips
+  the check, so a partial-publish re-run still completes.
 author: Tomáš Chvátal
 inputs:
   crates:
@@ -17,7 +25,12 @@ inputs:
     description: crates.io token for cargo publish.
     required: true
   publish-args:
-    description: Extra arguments for cargo publish.
+    description: >-
+      Extra arguments for cargo publish. Packaging flags cargo
+      package shares (--allow-dirty, --locked, --features, ...)
+      also reach the license preflight; publish-only and
+      package-selection flags do not, and an unknown flag
+      refuses.
     required: false
     default: "--locked"
   working-directory:
