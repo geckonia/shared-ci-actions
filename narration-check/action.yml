@@ -1,6 +1,8 @@
 ---
 name: narration-check
-description: Flag storytelling comments in a diff, a tree, or both.
+description: >-
+  Flag storytelling comments in a diff, a tree, or both, and
+  oversized Rust comment blocks when comment-length is on.
 author: Tomáš Chvátal
 inputs:
   base:
@@ -34,6 +36,32 @@ inputs:
     description: Run the checker sample self-test before scanning.
     required: false
     default: "true"
+  comment-length:
+    description: >-
+      Also flag oversized Rust comment blocks in src, crates,
+      and tests, in the same scan mode. A repository enables
+      it once its blocks fit the caps.
+    required: false
+    default: "false"
+  comment-max-width:
+    description: Comment line width cap, whole line included.
+    required: false
+    default: "100"
+  comment-max-lines:
+    description: Comment block line cap.
+    required: false
+    default: "40"
+  comment-max-words:
+    description: Comment block word cap.
+    required: false
+    default: "300"
+  comment-width-exempt-paths:
+    description: >-
+      Newline-separated exact paths whose doc comments skip
+      the width cap only, for clap help text. Empty names no
+      exempt path. The line and word caps still bind.
+    required: false
+    default: src/cli.rs
 runs:
   using: composite
   steps:
@@ -46,6 +74,11 @@ runs:
         INPUT_PATHS: ${{ inputs.paths }}
         INPUT_ALLOWLIST_FILE: ${{ inputs.allowlist-file }}
         INPUT_SELF_TEST: ${{ inputs.self-test }}
+        INPUT_COMMENT_LENGTH: ${{ inputs.comment-length }}
+        INPUT_COMMENT_MAX_WIDTH: ${{ inputs.comment-max-width }}
+        INPUT_COMMENT_MAX_LINES: ${{ inputs.comment-max-lines }}
+        INPUT_COMMENT_MAX_WORDS: ${{ inputs.comment-max-words }}
+        INPUT_COMMENT_WIDTH_EXEMPT_PATHS: ${{ inputs.comment-width-exempt-paths }}
         EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         ACTION_PATH: ${{ github.action_path }}
       run: |

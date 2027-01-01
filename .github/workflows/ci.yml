@@ -47,6 +47,7 @@ jobs:
         run: |
           python3 -m unittest discover -s narration-check/tests
           python3 narration-check/scripts/check-narration-comments.py --self-test
+          python3 narration-check/scripts/check-comment-length.py --self-test
       - name: Action script tests
         run: |
           python3 -m unittest discover -s read-rust-version
@@ -371,6 +372,45 @@ jobs:
           base: ${{ steps.fixture.outputs.base }}
           paths: fixtures
           allowlist-file: .narration-allowlist
+      - name: Comment-length fixture files
+        run: |
+          set -euo pipefail
+          printf '// %s\nfn main() {}\n' \
+            "$(printf 'word %.0s' $(seq 1 30))" \
+            > fixture-narration/src/wide.rs
+          printf '/// %s\nfn main() {}\n' \
+            "$(printf 'word %.0s' $(seq 1 30))" \
+            > fixture-narration/src/cli.rs
+          git -C fixture-narration add -A
+          git -C fixture-narration commit -q -m wide
+      - name: Action flags the wide comment
+        id: comment-length-flagged
+        continue-on-error: true
+        uses: ./narration-check
+        with:
+          working-directory: fixture-narration
+          base: ${{ steps.fixture.outputs.base }}
+          paths: src/wide.rs
+          comment-length: "true"
+      - name: Wide comment run failed
+        env:
+          OUTCOME: ${{ steps.comment-length-flagged.outcome }}
+        run: test "$OUTCOME" = failure
+      - name: Action with a wider cap
+        uses: ./narration-check
+        with:
+          working-directory: fixture-narration
+          base: ${{ steps.fixture.outputs.base }}
+          paths: src/wide.rs
+          comment-length: "true"
+          comment-max-width: "200"
+      - name: Action with exempt help text
+        uses: ./narration-check
+        with:
+          working-directory: fixture-narration
+          base: ${{ steps.fixture.outputs.base }}
+          paths: src/cli.rs
+          comment-length: "true"
 
       # Toolchain-pin fixture.
       - name: Fixture workflow

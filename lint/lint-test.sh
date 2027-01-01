@@ -4,6 +4,15 @@ here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# Every run below names the comment-length inputs it
+# exercises; ambient INPUT_NARRATION_COMMENT_* from the
+# caller must not leak into the default run.
+unset INPUT_NARRATION_COMMENT_LENGTH \
+  INPUT_NARRATION_COMMENT_MAX_WIDTH \
+  INPUT_NARRATION_COMMENT_MAX_LINES \
+  INPUT_NARRATION_COMMENT_MAX_WORDS \
+  INPUT_NARRATION_COMMENT_WIDTH_EXEMPT_PATHS
+
 : > "$tmp/out"
 GITHUB_OUTPUT="$tmp/out" INPUT_CHECKS='actionlint,typos narration' \
   bash "$here/validate.sh" > /dev/null || fail "valid checks"
@@ -179,6 +188,11 @@ assert_default narration-base '""'
 assert_default narration-scan both
 assert_default narration-paths '""'
 assert_default narration-allowlist-file '""'
+assert_default narration-comment-length '"false"'
+assert_default narration-comment-max-width '"100"'
+assert_default narration-comment-max-lines '"40"'
+assert_default narration-comment-max-words '"300"'
+assert_default narration-comment-width-exempt-paths src/cli.rs
 assert_default dependency-review-fail-on-severity '""'
 assert_default dependency-review-comment-summary-in-pr '""'
 assert_default dependency-review-allow-licenses '""'
@@ -259,6 +273,11 @@ assert_lines "$(step_lines '      id: narration')" \
   '        INPUT_SCAN: ${{ inputs.narration-scan }}' \
   '        INPUT_PATHS: ${{ inputs.narration-paths }}' \
   '        INPUT_ALLOWLIST_FILE: ${{ inputs.narration-allowlist-file }}' \
+  '        INPUT_COMMENT_LENGTH: ${{ inputs.narration-comment-length }}' \
+  '        INPUT_COMMENT_MAX_WIDTH: ${{ inputs.narration-comment-max-width }}' \
+  '        INPUT_COMMENT_MAX_LINES: ${{ inputs.narration-comment-max-lines }}' \
+  '        INPUT_COMMENT_MAX_WORDS: ${{ inputs.narration-comment-max-words }}' \
+  '        INPUT_COMMENT_WIDTH_EXEMPT_PATHS: ${{ inputs.narration-comment-width-exempt-paths }}' \
   '        EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}' \
   '        ACTION_PATH: ${{ github.action_path }}' \
   '        sibling="$action_path/../narration-check/narration.sh"' \
@@ -436,10 +455,60 @@ log_contains "check-narration-comments.py --self-test" \
   "local-lint default"
 log_contains "check-narration-comments.py --all" \
   "local-lint default"
+log_lacks "check-comment-length.py" "local-lint default"
 log_contains "check-licenses.py" "local-lint default"
 out_contains "dependency-review: not run locally" \
   "local-lint default"
 out_contains "ok: dependency-review=skipped" "local-lint default"
+
+# Enabling comment length forwards distinct caps and a
+# non-default exempt path to the length checker in the
+# narration scan mode, with the exact checker arguments: a
+# cap or exemption dropped or defaulted in the local layer
+# changes this line.
+reset_stubs
+status=0; out=$(run_local --checks narration \
+  --narration-comment-length true --narration-scan all \
+  --narration-comment-max-width 90 \
+  --narration-comment-max-lines 12 \
+  --narration-comment-max-words 34 \
+  --narration-comment-width-exempt-paths src/help.rs 2>&1) \
+  || status=$?
+expect_status zero "local-lint comment length" "$status"
+log_contains "check-comment-length.py --self-test" \
+  "local-lint comment length"
+grep -qE 'check-comment-length\.py --all --max-width=90 --max-lines=12 --max-words=34 --width-exempt-path=src/help\.rs$' \
+  "$tmp/stub.log" \
+  || fail "local-lint comment length: exact checker arguments: $(cat "$tmp/stub.log")"
+# An explicitly empty exempt-paths environment value names
+# no exempt path through local-lint: restoring the src/cli.rs
+# default in the local layer would add the argument back.
+reset_stubs
+export INPUT_NARRATION_COMMENT_WIDTH_EXEMPT_PATHS=''
+status=0; out=$(run_local --checks narration \
+  --narration-comment-length true --narration-scan all \
+  --narration-comment-max-width 90 \
+  --narration-comment-max-lines 12 \
+  --narration-comment-max-words 34 2>&1) || status=$?
+unset INPUT_NARRATION_COMMENT_WIDTH_EXEMPT_PATHS
+expect_status zero "local-lint empty exemptions" "$status"
+grep -qE 'check-comment-length\.py --all --max-width=90 --max-lines=12 --max-words=34$' \
+  "$tmp/stub.log" \
+  || fail "local-lint empty exemptions: exact checker arguments: $(cat "$tmp/stub.log")"
+log_lacks "--width-exempt-path" "local-lint empty exemptions"
+
+# An invalid cap through local-lint is the same setup
+# error: narration.sh validates enabled caps before either
+# scan, so no checker runs and the leg fails by name.
+reset_stubs
+status=0; out=$(run_local --checks narration \
+  --narration-comment-length true --narration-scan all \
+  --narration-comment-max-width= 2>&1) || status=$?
+expect_status nonzero "local-lint invalid cap" "$status"
+out_contains "invalid comment-max-width input:" \
+  "local-lint invalid cap"
+log_lacks "check-narration-comments.py" "local-lint invalid cap"
+log_lacks "check-comment-length.py" "local-lint invalid cap"
 
 # A narrowed selection runs only the named check.
 reset_stubs

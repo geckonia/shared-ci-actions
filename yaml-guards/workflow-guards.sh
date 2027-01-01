@@ -26,6 +26,7 @@ python3 yaml-guards/check.py no-trigger-paths \
 python3 yaml-guards/check.py coe .github/workflows/ci.yml \
   --allow-job macos-tests \
     --allow-step fixtures:flagged \
+    --allow-step fixtures:comment-length-flagged \
     --allow-step fixtures:typos-isolated \
     --allow-step fixtures:lockfile-base \
     --allow-step fixtures:read-rust-version-invalid \
