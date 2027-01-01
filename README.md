@@ -1030,7 +1030,12 @@ rotation refuses a diff scope, and a rotation index with
 rotation off refuses too. The step summary opens with the
 per-file `--list` counts (the total for a whole-workspace run)
 and closes with the verdict: counts, and the missed, timeout
-and unviable lists. The exit code keeps cargo-mutants'
+and unviable lists. The scope total is the combined `--list`
+count over the whole scope, cross-checked against the
+per-file sum (a second combined enumeration for a
+whole-workspace scope); a disagreement recounts once and a persistent
+one fails the shard before it runs, so a miscount cannot
+size a window no other shard computes. The exit code keeps cargo-mutants'
 distinction — 2 a mutant survived, 3 one timed out, 4 the
 unmutated tests failed, anything else cargo-mutants itself
 failed — and the `result` output (`caught`, `survivors`,

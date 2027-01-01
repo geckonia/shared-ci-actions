@@ -748,37 +748,96 @@ esac
 
 # --list does not build. It opens the summary so the scope size is
 # visible beside the verdict; a list failure is a tool failure and
-# never borrows the survivor (2) or timeout (3) exit.
-list_failed=0
+# never borrows the survivor (2) or timeout (3) exit. The scope
+# total is the combined list count over the same scope argv the
+# shard list and the run use, cross-checked against the
+# per-file sum (a second combined enumeration for a
+# whole-workspace scope, which has no per-file lists): the
+# two enumerations name the same mutants, so a
+# disagreement is a miscount in one of them, and sizing a slice
+# window from it would desync this shard from every other shard
+# of the run. A disagreement recounts once; a persistent one
+# fails closed instead of running a desynced shard.
+count_listing() {
+  if [ -n "$1" ]; then
+    listing_count=$(printf '%s' "$1" | awk 'END { print NR }')
+  else
+    listing_count=0
+  fi
+}
+enumerate_scope() {
+  list_failed=0; total=0; per_file_sum=0; file_counts=()
+  if [ "${#scope_files[@]}" -gt 0 ]; then
+    for path in ${scope_files[@]+"${scope_files[@]}"}; do
+      glob_escape "$path"
+      if listing=$("$mutants_bin" mutants --list ${list_args[@]+"${list_args[@]}"} "--file=$glob_escaped"); then
+        count_listing "$listing"
+        file_counts+=("$listing_count")
+        per_file_sum=$((per_file_sum + listing_count))
+      else
+        list_failed=1
+        file_counts+=("list failed")
+      fi
+    done
+  fi
+  if listing=$("$mutants_bin" mutants --list ${list_args[@]+"${list_args[@]}"} ${file_args[@]+"${file_args[@]}"}); then
+    count_listing "$listing"
+    total=$listing_count
+  else
+    list_failed=1
+  fi
+  if [ "${#scope_files[@]}" -eq 0 ]; then
+    if listing=$("$mutants_bin" mutants --list ${list_args[@]+"${list_args[@]}"}); then
+      count_listing "$listing"
+      per_file_sum=$listing_count
+    else
+      list_failed=1
+    fi
+  fi
+}
+recount_note=''
+enumerate_scope
+if [ "$list_failed" -eq 0 ] && [ "$per_file_sum" -ne "$total" ]; then
+  first_per_file_sum=$per_file_sum; first_total=$total
+  enumerate_scope
+  # A listing failure during the recount leaves no complete
+  # second count: the note keeps the first-pass numbers and
+  # reports the recount as failed, not done.
+  if [ "$list_failed" -eq 1 ]; then
+    recount_note="List counts disagreed on the first enumeration (cross-check enumeration holds $first_per_file_sum, combined list holds $first_total); recount failed."
+  else
+    recount_note="List counts disagreed on the first enumeration (cross-check enumeration holds $first_per_file_sum, combined list holds $first_total); recounted."
+  fi
+fi
+list_disagreed=0
+if [ "$list_failed" -eq 0 ] && [ "$per_file_sum" -ne "$total" ]; then
+  list_disagreed=1
+fi
+# A disputed total is labelled as the combined count it is:
+# the per-file rows sum to the cross-check enumeration, so a
+# bare total row would present the disputed count as that sum.
+# Both counts stay in the failure diagnostic below.
 if [ "${#scope_files[@]}" -gt 0 ]; then
   {
     echo '| file | mutants |'
     echo '| --- | --- |'
-  } | summary
-  total=0
-  for path in ${scope_files[@]+"${scope_files[@]}"}; do
-    glob_escape "$path"
-    if listing=$("$mutants_bin" mutants --list ${list_args[@]+"${list_args[@]}"} "--file=$glob_escaped"); then
-      n=$(printf '%s' "$listing" | awk 'END { print NR }')
-      [ -n "$listing" ] || n=0
-      total=$((total + n))
-      echo "| $(md_escape "$path") | $n |" | summary
-    else
-      list_failed=1
-      echo "| $(md_escape "$path") | list failed |" | summary
+    for ((i = 0; i < ${#scope_files[@]}; i++)); do
+      echo "| $(md_escape "${scope_files[i]}") | ${file_counts[i]} |"
+    done
+    if [ "$list_failed" -eq 0 ] && [ "$list_disagreed" -eq 1 ]; then
+      echo "| total (disputed, combined list) | $total |"
+    elif [ "$list_failed" -eq 0 ]; then
+      echo "| total | $total |"
     fi
-  done
-  if [ "$list_failed" -eq 0 ]; then
-    { echo "| total | $total |"; echo; } | summary
-  fi
-else
-  if listing=$("$mutants_bin" mutants --list ${list_args[@]+"${list_args[@]}"}); then
-    total=$(printf '%s' "$listing" | awk 'END { print NR }')
-    [ -n "$listing" ] || total=0
-    { echo "total mutants: $total"; echo; } | summary
-  else
-    list_failed=1
-  fi
+    echo
+  } | summary
+elif [ "$list_failed" -eq 0 ] && [ "$list_disagreed" -eq 1 ]; then
+  { echo "total mutants (disputed, combined list): $total"; echo; } | summary
+elif [ "$list_failed" -eq 0 ]; then
+  { echo "total mutants: $total"; echo; } | summary
+fi
+if [ -n "$recount_note" ]; then
+  { echo "- $recount_note"; echo; } | summary
 fi
 # Slice sizing by construction: with rotation on and a scope
 # over the shards x cap budget, the scope splits into virtual
@@ -792,7 +851,8 @@ fi
 # listed share.
 effective_shard=$MUTANTS_SHARD
 effective_shards=$MUTANTS_SHARDS
-if [ "$list_failed" -eq 0 ] && [ "$rotate_slice" = true ] \
+if [ "$list_failed" -eq 0 ] && [ "$list_disagreed" -eq 0 ] \
+    && [ "$rotate_slice" = true ] \
     && [ "$total" -gt $((MUTANTS_SHARDS * max_mutants)) ]; then
   effective_shards=$(( (total + max_mutants - 1) / max_mutants ))
   window_start=$(( (rotation % effective_shards) \
@@ -807,7 +867,8 @@ if [ "$list_failed" -eq 0 ] && [ "$rotate_slice" = true ] \
   done
   applied_window="$applied_window/$effective_shards"
   { echo "slice rotation $rotation: virtual shard $effective_shard/$effective_shards of $total scope mutants (budget $((MUTANTS_SHARDS * max_mutants)) a run)"; echo; } | summary
-elif [ "$list_failed" -eq 0 ] && [ "$rotate_slice" = true ] \
+elif [ "$list_failed" -eq 0 ] && [ "$list_disagreed" -eq 0 ] \
+    && [ "$rotate_slice" = true ] \
     && [ "$total" -lt $((MUTANTS_SHARDS * max_mutants)) ]; then
   # Undersized is the other sizing failure: the per-shard
   # baseline build dominates and the budget goes unspent.
@@ -821,11 +882,11 @@ fi
 # The cap is per shard, so the shard share is listed exactly:
 # --list with --shard names only this shard's mutants.
 shard_total=0
-if [ "$list_failed" -eq 0 ]; then
+if [ "$list_failed" -eq 0 ] && [ "$list_disagreed" -eq 0 ]; then
   if shard_listing=$("$mutants_bin" mutants --list ${list_args[@]+"${list_args[@]}"} \
       --shard "$effective_shard/$effective_shards" ${file_args[@]+"${file_args[@]}"}); then
-    shard_total=$(printf '%s' "$shard_listing" | awk 'END { print NR }')
-    [ -n "$shard_listing" ] || shard_total=0
+    count_listing "$shard_listing"
+    shard_total=$listing_count
     { echo "shard mutants: $shard_total"; echo; } | summary
   else
     list_failed=1
@@ -834,6 +895,9 @@ fi
 flush_summary
 if [ "$list_failed" -eq 1 ]; then
   fail "cargo-mutants --list failed; the shard did not run"
+fi
+if [ "$list_disagreed" -eq 1 ]; then
+  fail "mutant list counts disagree: cross-check enumeration holds $per_file_sum, combined list holds $total; the shard did not run"
 fi
 
 if [ "$shard_total" -gt "$max_mutants" ]; then
