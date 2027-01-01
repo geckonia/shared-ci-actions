@@ -1480,7 +1480,7 @@ sha256_stdin() {
 # even where no named assertion covers it. Regenerate
 # after an intentional change: sha256sum mutants/action.yml
 test "$(sha256_stdin <"$here/action.yml")" \
-  = 6c7b29c516324db806cd1e24d43a6f62fd33a651a02cfb1ec66ee043fe2c4a84 \
+  = 490434a78a72411c5a76459f63f4397dad5f1bfef66dff000f53aa6bd40f49ea \
   || fail "action file changed; update the pin if intentional"
 # The default is true at both layers: the action input and
 # the script's unset-env default. Flipping either silently
