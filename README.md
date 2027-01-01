@@ -164,6 +164,35 @@ scanned by its own comment syntax when it has one; a name with no
 known comment syntax, such as `.narration-allowlist`, is not
 scanned.
 
+With `comment-length: "true"`, the same scan mode also flags
+oversized Rust comment blocks: `.rs` files under the top-level
+`src`, `crates`, and `tests` directories, outside any `target`
+directory. Caps bind together, line width
+(`comment-max-width`, default `100`, whole line included), block
+lines (`comment-max-lines`, default `40`), and block words
+(`comment-max-words`, default `300`), so widening lines cannot
+cheat the line cap. Standalone, trailing, and block comments
+and `#[doc = ".."]` text form blocks merged across blank lines.
+Doc comments in a `comment-width-exempt-paths` path (default
+`src/cli.rs`, one exact path per line, empty names none) skip
+the width cap only, for clap help text where wrapping changes
+the short help; the line and word caps still bind them. Diff
+mode scans the whole current content of each changed in-scope
+file, because a block cap is a whole-block property. `paths`
+and the allowlist bound this scan the same way. A finding
+reports as `path:line: comment length (width 123 > 100)`. The
+checker is `narration-check/scripts/check-comment-length.py`
+and also runs outside the action, in any git checkout:
+`--self-test`, `--all`, or `--base origin/main`, with
+`--max-width`, `--max-lines`, `--max-words`, and repeatable
+`--width-exempt-path`. The lint action forwards the same
+inputs as `narration-comment-length`,
+`narration-comment-max-width`, `narration-comment-max-lines`,
+`narration-comment-max-words`, and
+`narration-comment-width-exempt-paths`. A repository enables
+the check once its blocks fit the caps; the default is off, so
+a pin bump alone turns no repository red.
+
 ### `read-rust-version`
 
 Reads `rust-version` from a Cargo manifest (`package.rust-version`
@@ -1661,6 +1690,11 @@ and PR.
 | `narration-check` | `allowlist-file` | empty | Repo-relative file listing exact paths to skip, one per line. Empty skips no path by allowlist. |
 | `narration-check` | `working-directory` | `.` | Directory holding the git checkout to scan. |
 | `narration-check` | `self-test` | `true` | Run the checker sample self-test before scanning. |
+| `narration-check` | `comment-length` | `false` | Also flag oversized Rust comment blocks in `src`, `crates`, and `tests`, in the same scan mode. |
+| `narration-check` | `comment-max-width` | `100` | Comment line width cap, whole line included. |
+| `narration-check` | `comment-max-lines` | `40` | Comment block line cap. |
+| `narration-check` | `comment-max-words` | `300` | Comment block word cap. |
+| `narration-check` | `comment-width-exempt-paths` | `src/cli.rs` | Newline-separated exact paths whose doc comments skip the width cap only, for clap help text. Empty names no exempt path; the line and word caps still bind. |
 | `read-rust-version` | `manifest` | `Cargo.toml` | Cargo manifest holding `rust-version`. |
 | `read-rust-version` | `working-directory` | `.` | Directory holding the manifest. |
 | `read-rust-version` | `export-rustup-toolchain` | `true` | Export `RUSTUP_TOOLCHAIN` for later steps in the job. |
@@ -1795,6 +1829,11 @@ and PR.
 | `lint` | `shellcheck-globs` | `scripts/*.sh .github/workflows/*.sh` | Shellcheck globs; empty skips shellcheck. |
 | `lint` | `typos-files` / `typos-config` / `typos-isolated` | empty / empty / `false` | Typos inputs, as the `typos` action. |
 | `lint` | `narration-base` / `narration-scan` / `narration-paths` / `narration-allowlist-file` | empty / `both` / empty / empty | Narration inputs, as the `narration-check` action. |
+| `lint` | `narration-comment-length` | `false` | Also flag oversized Rust comment blocks in `src`, `crates`, and `tests`, in the narration scan mode. |
+| `lint` | `narration-comment-max-width` | `100` | Comment line width cap, whole line included. |
+| `lint` | `narration-comment-max-lines` | `40` | Comment block line cap. |
+| `lint` | `narration-comment-max-words` | `300` | Comment block word cap. |
+| `lint` | `narration-comment-width-exempt-paths` | `src/cli.rs` | Newline-separated exact paths whose doc comments skip the width cap only, for clap help text. Empty names no exempt path. |
 | `lint` | `dependency-review-fail-on-severity` / `dependency-review-comment-summary-in-pr` / `dependency-review-allow-licenses` / `dependency-review-allow-dependencies-licenses` / `dependency-review-config-file` | empty | Dependency review inputs, as the `dependency-review` action. Pull request events only. |
 | `lint` | `working-directory` | `.` | Directory holding the checkout to check. Applies to actionlint and narration; typos, dependency-review, and their validation run at the checkout root. |
 | `docker-build` | `context` / `file` / `tags` / `platforms` / `push` / `load` / `build-args` / `target` / `cache-scope` / `cache-mode` / `cache-write` / `cache-restore` / `cache-save-if-main` / `provenance` | `.` / empty / empty / empty / `false` / `false` / empty / empty / `docker` / `max` / `true` / `true` / `true` / `false` | Image build with scoped `type=gha` layer cache, exported only from `main` by default. `cache-restore: "false"` builds without `cache-from` (tag runs re-verify cold). `push` and `load` require `tags` and exclude each other; `load` takes one platform. An explicitly empty `context`, `push`, `load`, `cache-scope`, `cache-mode`, `cache-write`, `cache-restore`, `cache-save-if-main`, or `provenance` fails. |

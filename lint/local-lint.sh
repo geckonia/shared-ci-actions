@@ -58,6 +58,22 @@ environment variable in brackets, and a flag wins over it:
       newline-separated paths in scope
   --narration-allowlist-file FILE
                            [INPUT_NARRATION_ALLOWLIST_FILE]
+  --narration-comment-length BOOL
+                           [INPUT_NARRATION_COMMENT_LENGTH]
+      also flag oversized Rust comment blocks; default false
+  --narration-comment-max-width N
+                           [INPUT_NARRATION_COMMENT_MAX_WIDTH]
+      comment line width cap; default 100
+  --narration-comment-max-lines N
+                           [INPUT_NARRATION_COMMENT_MAX_LINES]
+      comment block line cap; default 40
+  --narration-comment-max-words N
+                           [INPUT_NARRATION_COMMENT_MAX_WORDS]
+      comment block word cap; default 300
+  --narration-comment-width-exempt-paths PATHS
+                           [INPUT_NARRATION_COMMENT_WIDTH_EXEMPT_PATHS]
+      newline-separated exact paths whose doc comments skip
+      the width cap only; default src/cli.rs, empty names none
   --dependency-review-fail-on-severity LEVEL
                            [INPUT_DEPENDENCY_REVIEW_FAIL_ON_SEVERITY]
   --dependency-review-comment-summary-in-pr MODE
@@ -90,6 +106,11 @@ narration_base=${INPUT_NARRATION_BASE-}
 narration_scan=${INPUT_NARRATION_SCAN-both}
 narration_paths=${INPUT_NARRATION_PATHS-}
 narration_allowlist_file=${INPUT_NARRATION_ALLOWLIST_FILE-}
+narration_comment_length=${INPUT_NARRATION_COMMENT_LENGTH-false}
+narration_comment_max_width=${INPUT_NARRATION_COMMENT_MAX_WIDTH-100}
+narration_comment_max_lines=${INPUT_NARRATION_COMMENT_MAX_LINES-40}
+narration_comment_max_words=${INPUT_NARRATION_COMMENT_MAX_WORDS-300}
+narration_comment_width_exempt_paths=${INPUT_NARRATION_COMMENT_WIDTH_EXEMPT_PATHS-src/cli.rs}
 dependency_review_fail_on_severity=${INPUT_DEPENDENCY_REVIEW_FAIL_ON_SEVERITY-}
 dependency_review_comment_summary_in_pr=${INPUT_DEPENDENCY_REVIEW_COMMENT_SUMMARY_IN_PR-}
 dependency_review_allow_licenses=${INPUT_DEPENDENCY_REVIEW_ALLOW_LICENSES-}
@@ -106,6 +127,9 @@ while [ "$#" -gt 0 ]; do
     --checks|--shellcheck-globs|--typos-files|--typos-config|\
     --typos-isolated|--narration-base|--narration-scan|\
     --narration-paths|--narration-allowlist-file|\
+    --narration-comment-length|--narration-comment-max-width|\
+    --narration-comment-max-lines|--narration-comment-max-words|\
+    --narration-comment-width-exempt-paths|\
     --dependency-review-fail-on-severity|\
     --dependency-review-comment-summary-in-pr|\
     --dependency-review-allow-licenses|\
@@ -123,6 +147,11 @@ while [ "$#" -gt 0 ]; do
     --typos-config=*|--typos-isolated=*|--narration-base=*|\
     --narration-scan=*|--narration-paths=*|\
     --narration-allowlist-file=*|\
+    --narration-comment-length=*|\
+    --narration-comment-max-width=*|\
+    --narration-comment-max-lines=*|\
+    --narration-comment-max-words=*|\
+    --narration-comment-width-exempt-paths=*|\
     --dependency-review-fail-on-severity=*|\
     --dependency-review-comment-summary-in-pr=*|\
     --dependency-review-allow-licenses=*|\
@@ -148,6 +177,12 @@ while [ "$#" -gt 0 ]; do
     --narration-scan) narration_scan=$value ;;
     --narration-paths) narration_paths=$value ;;
     --narration-allowlist-file) narration_allowlist_file=$value ;;
+    --narration-comment-length) narration_comment_length=$value ;;
+    --narration-comment-max-width) narration_comment_max_width=$value ;;
+    --narration-comment-max-lines) narration_comment_max_lines=$value ;;
+    --narration-comment-max-words) narration_comment_max_words=$value ;;
+    --narration-comment-width-exempt-paths)
+      narration_comment_width_exempt_paths=$value ;;
     --dependency-review-fail-on-severity)
       dependency_review_fail_on_severity=$value ;;
     --dependency-review-comment-summary-in-pr)
@@ -483,6 +518,11 @@ if [ "$want_narration" -eq 1 ]; then
     (cd "$work_dir" && INPUT_BASE=$narration_base \
       INPUT_SCAN=$narration_scan INPUT_PATHS=$narration_paths \
       INPUT_ALLOWLIST_FILE=$narration_allowlist_file \
+      INPUT_COMMENT_LENGTH=$narration_comment_length \
+      INPUT_COMMENT_MAX_WIDTH=$narration_comment_max_width \
+      INPUT_COMMENT_MAX_LINES=$narration_comment_max_lines \
+      INPUT_COMMENT_MAX_WORDS=$narration_comment_max_words \
+      INPUT_COMMENT_WIDTH_EXEMPT_PATHS=$narration_comment_width_exempt_paths \
       INPUT_SELF_TEST=true EVENT_BASE_SHA='' \
       bash "$script_dir/../narration-check/narration.sh") \
       || status=$?
