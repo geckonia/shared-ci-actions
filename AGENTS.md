@@ -209,7 +209,8 @@ shared repository has no Cargo project for them to check.
   (`timeout`, `gtimeout` or `gnutimeout` naming GNU
   coreutils; a no-scope diff needs none), mutants outcome
   counts not adding up to the shard list count on a completed
-  run, a mutants report
+  run, mutants per-file and combined list counts disagreeing
+  after one recount, a mutants report
   shard result outside
   the result set, an empty mutants
   report event, a malformed mutants report repository, run

@@ -22,6 +22,15 @@ printf 'mutants %s\n' "$*" >>"$CARGO_LOG"
 for arg in "$@"; do
   if [ "$arg" = "--list" ]; then
     if [ "${LIST_RC:-0}" -ne 0 ]; then exit "$LIST_RC"; fi
+    if [ -e "$CARGO_LOG.fail-next-list" ]; then
+      fail_skip=$(cat "$CARGO_LOG.fail-next-list")
+      if [ "$fail_skip" -gt 0 ]; then
+        echo $((fail_skip - 1)) >"$CARGO_LOG.fail-next-list"
+      else
+        rm -f "$CARGO_LOG.fail-next-list"
+        exit 2
+      fi
+    fi
     case " $* " in
       *" --shard "*)
         if [ "${LIST_SHARD_RC:-0}" -ne 0 ]; then exit "$LIST_SHARD_RC"; fi
@@ -52,11 +61,61 @@ for arg in "$@"; do
         exit 0
         ;;
     esac
-    case "$*" in
-      *"--file=src/lib.rs"*) n=${LIST_LIB_COUNT:-3} ;;
-      *"--file=src/other.rs"*) n=${LIST_OTHER_COUNT:-2} ;;
-      *) n=${LIST_TOTAL_COUNT:-5} ;;
-    esac
+    # The combined list sums the per-file counts; a list naming
+    # no file is the whole-workspace count. LIST_DROP_ONCE and
+    # LIST_DROP_ALWAYS model an enumeration naming at most one
+    # file returning one mutant short, once or every time;
+    # LIST_DROP_COMBINED_ONCE/ALWAYS shorten only a multi-file
+    # combined listing, leaving per-file counts correct, and
+    # LIST_DROP_WORKSPACE_TOTAL_ALWAYS shortens the first of
+    # each whole-workspace pair (the total, not its cross-check)
+    # on every enumeration. LIST_FAIL_RECOUNT fails the first
+    # listing of the recount a dropped count provokes: armed by
+    # a combined drop at once, or by a workspace total drop
+    # after the cross-check that establishes the disagreement.
+    n=0; file_count=0
+    for a in "$@"; do
+      case "$a" in
+        --file=src/lib.rs)
+          n=$((n + ${LIST_LIB_COUNT:-3})); file_count=$((file_count + 1)) ;;
+        --file=src/other.rs)
+          n=$((n + ${LIST_OTHER_COUNT:-2})); file_count=$((file_count + 1)) ;;
+        --file=*) n=$((n + 1)); file_count=$((file_count + 1)) ;;
+      esac
+    done
+    if [ "$file_count" -eq 0 ]; then
+      n=${LIST_TOTAL_COUNT:-5}
+    fi
+    if [ "$file_count" -ge 2 ]; then
+      if [ "${LIST_DROP_COMBINED_ALWAYS:-0}" = 1 ]; then
+        n=$((n - 1))
+      elif [ "${LIST_DROP_COMBINED_ONCE:-0}" = 1 ] \
+          && [ ! -e "$CARGO_LOG.drop-combined-once" ]; then
+        : >"$CARGO_LOG.drop-combined-once"
+        n=$((n - 1))
+        if [ "${LIST_FAIL_RECOUNT:-0}" = 1 ]; then
+          echo 0 >"$CARGO_LOG.fail-next-list"
+        fi
+      fi
+    elif [ "$file_count" -eq 0 ] \
+        && [ "${LIST_DROP_WORKSPACE_TOTAL_ALWAYS:-0}" = 1 ]; then
+      workspace_listings=0
+      [ -e "$CARGO_LOG.workspace-listings" ] \
+        && workspace_listings=$(cat "$CARGO_LOG.workspace-listings")
+      workspace_listings=$((workspace_listings + 1))
+      echo "$workspace_listings" >"$CARGO_LOG.workspace-listings"
+      [ $((workspace_listings % 2)) -eq 1 ] && n=$((n - 1))
+    elif [ "${LIST_DROP_ALWAYS:-0}" = 1 ]; then
+      n=$((n - 1))
+    elif [ "${LIST_DROP_ONCE:-0}" = 1 ] \
+        && [ ! -e "$CARGO_LOG.drop-once" ]; then
+      : >"$CARGO_LOG.drop-once"
+      n=$((n - 1))
+      if [ "$file_count" -eq 0 ] \
+          && [ "${LIST_FAIL_RECOUNT:-0}" = 1 ]; then
+        echo 1 >"$CARGO_LOG.fail-next-list"
+      fi
+    fi
     i=0
     while [ "$i" -lt "$n" ]; do
       echo "m$i"; i=$((i + 1))
@@ -115,6 +174,12 @@ run() {
     LIST_LIB_COUNT="${LIST_LIB_COUNT:-}" \
     LIST_OTHER_COUNT="${LIST_OTHER_COUNT:-}" \
     LIST_SHARD_RC="${LIST_SHARD_RC:-0}" \
+    LIST_DROP_ONCE="${LIST_DROP_ONCE:-0}" \
+    LIST_DROP_ALWAYS="${LIST_DROP_ALWAYS:-0}" \
+    LIST_DROP_COMBINED_ONCE="${LIST_DROP_COMBINED_ONCE:-0}" \
+    LIST_DROP_COMBINED_ALWAYS="${LIST_DROP_COMBINED_ALWAYS:-0}" \
+    LIST_DROP_WORKSPACE_TOTAL_ALWAYS="${LIST_DROP_WORKSPACE_TOTAL_ALWAYS:-0}" \
+    LIST_FAIL_RECOUNT="${LIST_FAIL_RECOUNT:-0}" \
     STUB_TIMEOUT_RC="${STUB_TIMEOUT_RC:-124}" \
     STUB_VERSION="${STUB_VERSION:-25.3.1}" LIST_RC="${LIST_RC:-0}" \
     MUTANTS_RC="${MUTANTS_RC:-0}" CAUGHT="${CAUGHT:-2}" \
@@ -129,10 +194,10 @@ run() {
 reset_case() {
   : >"$tmp/cargo.log"; : >"$tmp/summary.md"; : >"$tmp/output.txt"
   rm -rf "$tmp/mutants.out" "$tmp/sub/mutants.out"
-  rm -f "$tmp/bin/timeout" "$tmp/bin/gtimeout" "$tmp/bin/gnutimeout" "$tmp/bin/date" "$tmp/bin/python3" "$tmp/bin/stat" "$tmp/bin/mktemp" "$tmp/cargo.log.date-count"
+  rm -f "$tmp/bin/timeout" "$tmp/bin/gtimeout" "$tmp/bin/gnutimeout" "$tmp/bin/date" "$tmp/bin/python3" "$tmp/bin/stat" "$tmp/bin/mktemp" "$tmp/cargo.log.date-count" "$tmp/cargo.log.drop-once" "$tmp/cargo.log.drop-combined-once" "$tmp/cargo.log.fail-next-list" "$tmp/cargo.log.workspace-listings"
   unset SUMMARY OUTPUT SHARD SHARDS ROTATE ROTATION FILES ARGS DIFF_BASE MAX_SHARDS MAX_MUTANTS BUDGET STUB_VERSION LIST_RC MUTANTS_RC \
     CAUGHT MISSED TIMEDOUT UNVIABLE MISSED_UNTERMINATED UNREADABLE_CAUGHT UNREADABLE_MISSED CAUGHT_DIR \
-    WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES COPY_VCS VALIDATE_ONLY LIST_SHARD_COUNT LIST_TOTAL_COUNT LIST_LIB_COUNT LIST_OTHER_COUNT LIST_SHARD_RC STUB_TIMEOUT_RC PATH_OVERRIDE
+    WD CACHE CACHE_SHARED_KEY CACHE_WORKSPACES COPY_VCS VALIDATE_ONLY LIST_SHARD_COUNT LIST_TOTAL_COUNT LIST_LIB_COUNT LIST_OTHER_COUNT LIST_SHARD_RC LIST_DROP_ONCE LIST_DROP_ALWAYS LIST_DROP_COMBINED_ONCE LIST_DROP_COMBINED_ALWAYS LIST_DROP_WORKSPACE_TOTAL_ALWAYS LIST_FAIL_RECOUNT STUB_TIMEOUT_RC PATH_OVERRIDE
 }
 expect_rc() {
   local want=$1; shift
@@ -216,7 +281,7 @@ grep_q 'workspace shard 1/16 (exit 0)' "$tmp/summary.md"
 # Duplicate scope files count once.
 reset_case; FILES=$'src/lib.rs\nsrc/lib.rs\nsrc/other.rs' expect_rc 0
 grep_q '| total | 5 |' "$tmp/summary.md"
-[ "$(grep -c -- '--file=src/lib.rs' "$tmp/cargo.log")" -eq 3 ] \
+[ "$(grep -c -- '--file=src/lib.rs' "$tmp/cargo.log")" -eq 4 ] \
   || { cat "$tmp/cargo.log"; fail "duplicate file not deduped"; }
 
 reset_case; FILES=$'src/lib.rs\n./src/lib.rs' expect_rc 0
@@ -705,6 +770,76 @@ reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 \
 grep_q '| total | 116 |' "$tmp/summary.md"
 grep -qx 'mutants --no-shuffle --copy-vcs=true --output . --shard 0/10 --file=src/lib.rs --file=src/other.rs' \
   "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "uneven files window"; }
+# The scope total is the combined list count, cross-checked
+# against the per-file sum: a per-file enumeration returning
+# short once recounts and the window uses the agreed total,
+# and a persistent disagreement fails closed before the run
+# instead of sizing a window no other shard computes.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 \
+  FILES=$'src/lib.rs\nsrc/other.rs' LIST_LIB_COUNT=100 LIST_OTHER_COUNT=16 \
+  LIST_DROP_ONCE=1 ROTATE=true ROTATION=0 CAUGHT=12 UNVIABLE=0 expect_rc 0
+grep -qx 'mutants --list --file=src/lib.rs --file=src/other.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "combined list run"; }
+grep_q '| total | 116 |' "$tmp/summary.md"
+grep -qx 'window=0,1,2,3,4,5,6,7/10' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "recount window output"; }
+grep_q 'recounted' "$tmp/summary.md"
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 \
+  FILES=$'src/lib.rs\nsrc/other.rs' LIST_LIB_COUNT=100 LIST_OTHER_COUNT=16 \
+  LIST_DROP_ALWAYS=1 ROTATE=true ROTATION=0 expect_rc 1
+grep_q 'result=tool-failed' "$tmp/output.txt"
+grep_q 'mutant list counts disagree: cross-check enumeration holds 114, combined list holds 116' "$tmp/log"
+grep_q '| src/lib.rs | 99 |' "$tmp/summary.md"
+grep_q '| src/other.rs | 15 |' "$tmp/summary.md"
+grep_q '| total (disputed, combined list) | 116 |' "$tmp/summary.md"
+grep -qF '| total |' "$tmp/summary.md" \
+  && fail "disputed total presented as the per-file sum"
+grep -q -- '--shard' "$tmp/cargo.log" && fail "disagreeing lists listed a shard"
+grep -q -- '--output' "$tmp/cargo.log" && fail "disagreeing lists ran the shard"
+# The combined listing itself can return short while the
+# per-file counts are correct: 109 against a cap of 12 is 10
+# virtual shards, the short 108 only 9, so the window catches
+# sizing from the stale first count. A persistent short
+# combined count fails closed with its total labelled disputed
+# under the correct per-file rows.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 \
+  FILES=$'src/lib.rs\nsrc/other.rs' LIST_LIB_COUNT=100 LIST_OTHER_COUNT=9 \
+  LIST_DROP_COMBINED_ONCE=1 ROTATE=true ROTATION=0 CAUGHT=11 UNVIABLE=0 expect_rc 0
+grep_q '| src/lib.rs | 100 |' "$tmp/summary.md"
+grep_q '| src/other.rs | 9 |' "$tmp/summary.md"
+grep_q '| total | 109 |' "$tmp/summary.md"
+grep -qx 'window=0,1,2,3,4,5,6,7/10' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "short combined recount window output"; }
+grep_q 'recounted' "$tmp/summary.md"
+grep -qx 'mutants --no-shuffle --copy-vcs=true --output . --shard 0/10 --file=src/lib.rs --file=src/other.rs' \
+  "$tmp/cargo.log" || { cat "$tmp/cargo.log"; fail "short combined recount shard"; }
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 \
+  FILES=$'src/lib.rs\nsrc/other.rs' LIST_LIB_COUNT=100 LIST_OTHER_COUNT=9 \
+  LIST_DROP_COMBINED_ALWAYS=1 ROTATE=true ROTATION=0 expect_rc 1
+grep_q 'result=tool-failed' "$tmp/output.txt"
+grep_q 'mutant list counts disagree: cross-check enumeration holds 109, combined list holds 108' "$tmp/log"
+grep_q '| src/lib.rs | 100 |' "$tmp/summary.md"
+grep_q '| src/other.rs | 9 |' "$tmp/summary.md"
+grep_q '| total (disputed, combined list) | 108 |' "$tmp/summary.md"
+grep -qF '| total |' "$tmp/summary.md" \
+  && fail "short combined total presented as the per-file sum"
+grep -q -- '--shard' "$tmp/cargo.log" && fail "short combined lists listed a shard"
+grep -q -- '--output' "$tmp/cargo.log" && fail "short combined lists ran the shard"
+# A listing failure during the recount is a tool failure with
+# no total row and no shard execution, not a disagreement.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 \
+  FILES=$'src/lib.rs\nsrc/other.rs' LIST_LIB_COUNT=100 LIST_OTHER_COUNT=9 \
+  LIST_DROP_COMBINED_ONCE=1 LIST_FAIL_RECOUNT=1 \
+  ROTATE=true ROTATION=0 expect_rc 1
+grep_q 'result=tool-failed' "$tmp/output.txt"
+grep_q 'cargo-mutants --list failed; the shard did not run' "$tmp/log"
+grep_q 'recount failed' "$tmp/summary.md"
+grep -q '; recounted' "$tmp/summary.md" \
+  && fail "failed recount reported as recounted"
+grep -qF '| total' "$tmp/summary.md" \
+  && fail "failed recount presented a total row"
+grep -q -- '--shard' "$tmp/cargo.log" && fail "failed recount listed a shard"
+grep -q -- '--output' "$tmp/cargo.log" && fail "failed recount ran the shard"
 # Exactly the budget needs no virtual shards; one mutant over
 # it rotates into a ninth virtual shard the next rotation runs.
 reset_case; SHARD=7 SHARDS=8 MAX_SHARDS=8 LIST_LIB_COUNT=96 \
@@ -800,6 +935,39 @@ reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 FILES='' LIST_TOTAL_COUNT=116 \
 grep -qx 'mutants --no-shuffle --copy-vcs=true --output . --shard 8/10' "$tmp/cargo.log" \
   || { cat "$tmp/cargo.log"; fail "workspace rotation"; }
 grep_q 'slice rotation 1: virtual shard 8/10 of 116 scope mutants' "$tmp/summary.md"
+# A whole-workspace scope cross-checks the combined list
+# against a second combined enumeration: one short count
+# recounts and the window uses the agreed total.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 FILES='' LIST_TOTAL_COUNT=116 \
+  LIST_DROP_ONCE=1 ROTATE=true ROTATION=1 CAUGHT=11 UNVIABLE=0 expect_rc 0
+grep_q 'recounted' "$tmp/summary.md"
+grep -qx 'window=8,9,0,1,2,3,4,5/10' "$tmp/output.txt" \
+  || { cat "$tmp/output.txt"; fail "workspace recount window output"; }
+# A whole-workspace total short on every enumeration stays
+# disputed against its cross-check: the summary labels it and
+# the shard does not run.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 FILES='' LIST_TOTAL_COUNT=116 \
+  LIST_DROP_WORKSPACE_TOTAL_ALWAYS=1 ROTATE=true ROTATION=1 expect_rc 1
+grep_q 'result=tool-failed' "$tmp/output.txt"
+grep_q 'mutant list counts disagree: cross-check enumeration holds 116, combined list holds 115' "$tmp/log"
+grep_q 'total mutants (disputed, combined list): 115' "$tmp/summary.md"
+grep -qF 'total mutants:' "$tmp/summary.md" \
+  && fail "disputed workspace total presented as agreed"
+grep -q -- '--shard' "$tmp/cargo.log" && fail "disputed workspace lists listed a shard"
+grep -q -- '--output' "$tmp/cargo.log" && fail "disputed workspace lists ran the shard"
+# A listing failure during a workspace recount is a tool
+# failure with no total line and no shard execution.
+reset_case; SHARD=0 SHARDS=8 MAX_SHARDS=8 FILES='' LIST_TOTAL_COUNT=116 \
+  LIST_DROP_ONCE=1 LIST_FAIL_RECOUNT=1 ROTATE=true ROTATION=1 expect_rc 1
+grep_q 'result=tool-failed' "$tmp/output.txt"
+grep_q 'cargo-mutants --list failed; the shard did not run' "$tmp/log"
+grep_q 'recount failed' "$tmp/summary.md"
+grep -q '; recounted' "$tmp/summary.md" \
+  && fail "failed workspace recount reported as recounted"
+grep -qF 'total mutants' "$tmp/summary.md" \
+  && fail "failed workspace recount presented a total"
+grep -q -- '--shard' "$tmp/cargo.log" && fail "failed workspace recount listed a shard"
+grep -q -- '--output' "$tmp/cargo.log" && fail "failed workspace recount ran the shard"
 # The default budget wraps the run: the stub timeout records
 # its argv and execs the shard command.
 reset_case
